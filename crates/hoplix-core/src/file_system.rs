@@ -67,6 +67,10 @@ pub trait FileSystem: Debug + Send + Sync {
         true
     }
 
+    fn can_set_modified(&self) -> bool {
+        false
+    }
+
     fn set_modified(&self, path: &str, _modified: SystemTime) -> BoxFuture<'_, Result<()>> {
         let path = path.to_string();
         Box::pin(async move { Err(Error::new(ErrorKind::Other, format!("{path}: unsupported"))) })

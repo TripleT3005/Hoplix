@@ -39,6 +39,8 @@ pub struct CompareOptions {
     pub time_tolerance: Duration,
     pub skip_hidden: bool,
     pub exclude: Vec<Pattern>,
+    pub left_keeps_modified: bool,
+    pub right_keeps_modified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,11 +239,36 @@ impl Default for CompareOptions {
             time_tolerance: DEFAULT_TIME_TOLERANCE,
             skip_hidden: false,
             exclude: Vec::new(),
+            left_keeps_modified: true,
+            right_keeps_modified: true,
         }
     }
 }
 
 impl CompareOptions {
+    #[must_use]
+    pub fn with_modified_support(mut self, left: bool, right: bool) -> Self {
+        self.left_keeps_modified &= left;
+        self.right_keeps_modified &= right;
+        self
+    }
+
+    #[must_use]
+    pub fn for_endpoints(self, left: &SyncEndpoint, right: &SyncEndpoint) -> Self {
+        self.with_modified_support(
+            left.file_system.can_set_modified(),
+            right.file_system.can_set_modified(),
+        )
+    }
+
+    pub fn ignores_modified(&self, side: Side) -> bool {
+        !self.size_only
+            && match side {
+                Side::Left => !self.left_keeps_modified,
+                Side::Right => !self.right_keeps_modified,
+            }
+    }
+
     pub fn includes(&self, name: &str, path: &str) -> bool {
         if self.skip_hidden && name.starts_with('.') {
             return false;
@@ -267,10 +294,11 @@ impl CompareOptions {
             && let (Some(a), Some(b)) = (left.modified, right.modified)
         {
             let (a, b) = coarsen(a, b);
-            if newer(a, b, self.time_tolerance) {
+            let same_size = left.size.is_some() && left.size == right.size;
+            if newer(a, b, self.time_tolerance) && (self.left_keeps_modified || !same_size) {
                 return CompareStatus::NewerLeft;
             }
-            if newer(b, a, self.time_tolerance) {
+            if newer(b, a, self.time_tolerance) && (self.right_keeps_modified || !same_size) {
                 return CompareStatus::NewerRight;
             }
         }
@@ -590,6 +618,33 @@ impl SyncSummary {
     }
 }
 
+impl SyncOptions {
+    #[must_use]
+    pub fn with_modified_support(mut self, left: bool, right: bool) -> Self {
+        let left = left || self.direction != SyncDirection::RightToLeft;
+        let right = right || self.direction != SyncDirection::LeftToRight;
+        self.compare = self.compare.with_modified_support(left, right);
+        self
+    }
+
+    #[must_use]
+    pub fn for_endpoints(self, left: &SyncEndpoint, right: &SyncEndpoint) -> Self {
+        self.with_modified_support(
+            left.file_system.can_set_modified(),
+            right.file_system.can_set_modified(),
+        )
+    }
+
+    pub fn target_ignores_modified(&self) -> Option<Side> {
+        match self.direction {
+            SyncDirection::LeftToRight => Some(Side::Right),
+            SyncDirection::RightToLeft => Some(Side::Left),
+            SyncDirection::Both => None,
+        }
+        .filter(|side| self.compare.ignores_modified(*side))
+    }
+}
+
 // Running
 
 impl SyncEndpoint {
@@ -615,8 +670,9 @@ pub async fn plan(
     right: &SyncEndpoint,
     options: &SyncOptions,
 ) -> Result<SyncPlan> {
+    let options = options.clone().for_endpoints(left, right);
     let entries = compare(left, right, &options.compare).await?;
-    Ok(build_plan(&entries, options))
+    Ok(build_plan(&entries, &options))
 }
 
 pub async fn execute_plan(
@@ -728,9 +784,15 @@ mod tests {
     #[derive(Debug, Default)]
     struct MemoryFileSystem {
         folders: HashMap<String, Vec<Entry>>,
+        upload_times: bool,
     }
 
     impl MemoryFileSystem {
+        fn with_upload_times(mut self) -> Self {
+            self.upload_times = true;
+            self
+        }
+
         fn with(mut self, folder: &str, entries: Vec<Entry>) -> Self {
             self.folders.insert(folder.to_string(), entries);
             self
@@ -754,6 +816,10 @@ mod tests {
                 .cloned()
                 .ok_or_else(|| Error::new(ErrorKind::NotFound, path));
             Box::pin(async move { found })
+        }
+
+        fn can_set_modified(&self) -> bool {
+            !self.upload_times
         }
 
         fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
@@ -986,6 +1052,108 @@ mod tests {
             options.status(Some(&exact(10)), Some(&exact(0))),
             CompareStatus::NewerLeft
         );
+    }
+
+    #[test]
+    fn newer_times_on_sides_without_modification_times_count_only_with_other_sizes() {
+        let left = [
+            file("edited.txt", 5, 900),
+            file("grown.txt", 6, 0),
+            file("same.txt", 5, 0),
+        ];
+        let right = [
+            file("edited.txt", 5, 500),
+            file("grown.txt", 5, 500),
+            file("same.txt", 5, 500),
+        ];
+        let options = CompareOptions::default().with_modified_support(true, false);
+        assert!(options.ignores_modified(Side::Right));
+        assert!(!options.ignores_modified(Side::Left));
+        assert_eq!(
+            statuses(&compare_entries("", &left, &right, &options)),
+            [
+                ("edited.txt", CompareStatus::NewerLeft),
+                ("grown.txt", CompareStatus::NewerRight),
+                ("same.txt", CompareStatus::Equal),
+            ]
+        );
+        assert_eq!(
+            statuses(&compare_entries(
+                "",
+                &left,
+                &right,
+                &CompareOptions::default()
+            )),
+            [
+                ("edited.txt", CompareStatus::NewerLeft),
+                ("grown.txt", CompareStatus::NewerRight),
+                ("same.txt", CompareStatus::NewerRight),
+            ]
+        );
+        let size_only = CompareOptions {
+            size_only: true,
+            ..options
+        };
+        assert!(!size_only.ignores_modified(Side::Right));
+    }
+
+    #[test]
+    fn only_sync_targets_without_modification_times_ignore_newer_times() {
+        let mirror = |direction| options(direction, SyncMode::Mirror, false);
+        let to_right = mirror(SyncDirection::LeftToRight).with_modified_support(false, false);
+        assert!(to_right.compare.left_keeps_modified);
+        assert!(!to_right.compare.right_keeps_modified);
+        assert_eq!(to_right.target_ignores_modified(), Some(Side::Right));
+        let to_left = mirror(SyncDirection::RightToLeft).with_modified_support(true, false);
+        assert!(to_left.compare.right_keeps_modified);
+        assert_eq!(to_left.target_ignores_modified(), None);
+        let both = mirror(SyncDirection::Both).with_modified_support(false, false);
+        assert_eq!(both.compare, mirror(SyncDirection::Both).compare);
+        assert_eq!(both.target_ignores_modified(), None);
+    }
+
+    #[tokio::test]
+    async fn mirroring_to_targets_without_modification_times_is_repeatable() {
+        let left = MemoryFileSystem::default().with(
+            "/l",
+            vec![file("old.txt", 4, 0), file("edited.txt", 4, 900)],
+        );
+        let right = MemoryFileSystem::default().with_upload_times().with(
+            "/r",
+            vec![file("old.txt", 4, 500), file("edited.txt", 4, 500)],
+        );
+        let left = SyncEndpoint::new(Arc::new(left), "/l");
+        let right = SyncEndpoint::new(Arc::new(right), "/r");
+        let mirror = options(SyncDirection::LeftToRight, SyncMode::Mirror, true);
+        let planned = plan(&left, &right, &mirror).await.expect("planning failed");
+        assert_eq!(
+            planned.actions,
+            [SyncAction::Copy {
+                from: Side::Left,
+                path: "edited.txt".to_string(),
+                size: 4,
+                modified: Some(at(900))
+            }]
+        );
+        let compared = compare(
+            &left,
+            &right,
+            &CompareOptions::default().for_endpoints(&left, &right),
+        )
+        .await
+        .expect("comparing failed");
+        assert_eq!(
+            statuses(&compared),
+            [
+                ("edited.txt", CompareStatus::NewerLeft),
+                ("old.txt", CompareStatus::Equal),
+            ]
+        );
+        let backwards = options(SyncDirection::RightToLeft, SyncMode::Mirror, false);
+        let planned = plan(&left, &right, &backwards)
+            .await
+            .expect("planning failed");
+        assert_eq!(planned.summary().to_left, 2);
     }
 
     #[test]
