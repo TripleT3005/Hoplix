@@ -69,14 +69,14 @@ fi
 
 garage_cli bucket info "$bucket" >/dev/null 2>&1 || garage_cli bucket create "$bucket"
 if [ -f "$state/test.env" ]; then
-    if ! garage_cli key info "$key_name" >/dev/null 2>&1; then
+    access_key=$(sed -n 's/^HOPLIX_S3_ACCESS_KEY=//p' "$state/test.env")
+    if ! garage_cli key info "$access_key" >/dev/null 2>&1; then
         echo "importing the key from test.env"
-        access_key=$(sed -n 's/^HOPLIX_S3_ACCESS_KEY=//p' "$state/test.env")
         secret=$(sed -n 's/^HOPLIX_S3_SECRET=//p' "$state/test.env")
         garage_cli key import --yes -n "$key_name" "$access_key" "$secret" >/dev/null
-        garage_cli bucket allow --read --write --owner "$bucket" --key "$key_name" >/dev/null
         unset secret
     fi
+    garage_cli bucket allow --read --write --owner "$bucket" --key "$access_key" >/dev/null
 else
     if garage_cli key info "$key_name" >/dev/null 2>&1; then
         details=$(garage_cli key info --show-secret "$key_name")
