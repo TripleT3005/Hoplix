@@ -8,8 +8,8 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use crate::rate::RateLimiter;
 use crate::{
-    ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, can_resume, shown_child,
-    verify_copy,
+    ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, can_resume, fallback_name,
+    is_safe_name, shown_child, verify_copy,
 };
 
 // Constants
@@ -533,10 +533,7 @@ impl TransferQueue {
         options: JobOptions,
         restore: Option<ResumePoint>,
     ) -> JobId {
-        let name = request
-            .target_name
-            .clone()
-            .unwrap_or_else(|| request.source.file_name(&request.source_path).to_string());
+        let name = job_name(&request);
         let target_path = request.target.join(&request.target_directory, &name);
         let direction = TransferDirection::of(request.source.as_ref(), request.target.as_ref());
         let mut state = self.state();
@@ -632,10 +629,7 @@ impl TransferQueue {
                 TransferDirection::of(job.request.source.as_ref(), job.request.target.as_ref());
             if job.plan.is_none() {
                 let request = &job.request;
-                job.snapshot.name = request
-                    .target_name
-                    .clone()
-                    .unwrap_or_else(|| request.source.file_name(&request.source_path).to_string());
+                job.snapshot.name = job_name(request);
                 job.snapshot.target_path = request
                     .target
                     .join(&request.target_directory, &job.snapshot.name);
@@ -1434,6 +1428,21 @@ async fn wait_for_cancel(control: &mut watch::Receiver<Control>) -> Control {
             return Control::Cancel;
         }
     }
+}
+
+fn job_name(request: &TransferRequest) -> String {
+    if let Some(name) = &request.target_name {
+        return name.clone();
+    }
+    let source = request.source.as_ref();
+    let name = source.file_name(&request.source_path);
+    if source.parent(&request.source_path).is_none()
+        && !is_safe_name(name)
+        && let Some(fallback) = source.root_name().and_then(|root| fallback_name(&root))
+    {
+        return fallback;
+    }
+    name.to_string()
 }
 
 struct Scan {
@@ -2552,6 +2561,7 @@ mod tests {
 
     #[derive(Debug, Default)]
     struct ListedServer {
+        label: String,
         folders: HashMap<String, Vec<Entry>>,
     }
 
@@ -2584,7 +2594,11 @@ mod tests {
 
     impl FileSystem for ListedServer {
         fn label(&self) -> Option<String> {
-            Some("demo@files.example.test".to_string())
+            if self.label.is_empty() {
+                Some("demo@files.example.test".to_string())
+            } else {
+                Some(self.label.clone())
+            }
         }
 
         fn home(&self) -> BoxFuture<'_, Result<String>> {
@@ -2769,6 +2783,65 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn server_roots_are_downloaded_under_the_host_name() {
+        let directory = temporary_directory("server-root");
+        let target = directory.join("target");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let server = ListedServer::default()
+            .with("/", vec![listed_file("top.txt"), listed_folder("docs")])
+            .with("/docs", vec![listed_file("a.txt")]);
+
+        let queue = TransferQueue::default();
+        let mut events = start(&queue);
+        let id = queue.add(TransferRequest {
+            source: Arc::new(server),
+            source_path: "/".to_string(),
+            target: local(),
+            target_directory: text(&target),
+            target_name: None,
+        });
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert_eq!(done.status, JobStatus::Completed);
+        assert_eq!(done.name, "files.example.test");
+        let copied = target.join("files.example.test");
+        assert_eq!(done.target_path, text(&copied));
+        assert_eq!(
+            std::fs::read(copied.join("top.txt")).expect("top.txt missing"),
+            b"top.txt"
+        );
+        assert!(copied.join("docs").join("a.txt").is_file());
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn root_names_come_from_the_label_and_are_made_safe() {
+        let named = |label: &'static str, path: &str, target_name: Option<&str>| {
+            job_name(&TransferRequest {
+                source: Arc::new(ListedServer {
+                    label: label.to_string(),
+                    ..ListedServer::default()
+                }),
+                source_path: path.to_string(),
+                target: local(),
+                target_directory: String::new(),
+                target_name: target_name.map(str::to_string),
+            })
+        };
+        assert_eq!(
+            named("demo@files.example.test", "/", None),
+            "files.example.test"
+        );
+        assert_eq!(
+            named("demo@files.example.test:2222", "/", None),
+            "files.example.test_2222"
+        );
+        assert_eq!(named("demo@::1:2222", "/", None), "__1_2222");
+        assert_eq!(named("demo@files.example.test", "/docs", None), "docs");
+        assert_eq!(named("demo@files.example.test", "/docs/..", None), "..");
+        assert_eq!(named("demo@files.example.test", "/", Some("copy")), "copy");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn single_downloads_with_unsafe_names_fail_before_writing() {
         let directory = temporary_directory("unsafe-single");
         let target = directory.join("data").join("sub");
@@ -2779,7 +2852,7 @@ mod tests {
 
         let queue = TransferQueue::default();
         let mut events = start(&queue);
-        let mut names = vec!["/trav/..", "/"];
+        let mut names = vec!["/trav/..", "/trav/."];
         if cfg!(windows) {
             names.extend(["/trav/what?.txt", "/trav/a:b", "/trav/CON"]);
         }

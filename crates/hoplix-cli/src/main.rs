@@ -1322,7 +1322,155 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hoplix_core::HostAddress;
+    use hoplix_core::{BoxFuture, Entry, HostAddress, Reader, Writer};
+
+    // Server roots
+
+    #[derive(Debug)]
+    struct Mapped {
+        base: PathBuf,
+    }
+
+    impl Mapped {
+        fn local(&self, path: &str) -> String {
+            self.base
+                .join(path.trim_start_matches('/'))
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
+
+    impl FileSystem for Mapped {
+        fn label(&self) -> Option<String> {
+            Some("demo@files.example.test:2222".to_string())
+        }
+
+        fn home(&self) -> BoxFuture<'_, hoplix_core::Result<String>> {
+            Box::pin(async { Ok("/".to_string()) })
+        }
+
+        fn list(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<Vec<Entry>>> {
+            LocalFileSystem.list(&self.local(path))
+        }
+
+        fn metadata(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<Entry>> {
+            LocalFileSystem.metadata(&self.local(path))
+        }
+
+        fn create_directory(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+            LocalFileSystem.create_directory(&self.local(path))
+        }
+
+        fn remove_file(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+            LocalFileSystem.remove_file(&self.local(path))
+        }
+
+        fn remove_directory(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+            LocalFileSystem.remove_directory(&self.local(path))
+        }
+
+        fn rename(&self, from: &str, to: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+            LocalFileSystem.rename(&self.local(from), &self.local(to))
+        }
+
+        fn open_read(&self, path: &str, offset: u64) -> BoxFuture<'_, hoplix_core::Result<Reader>> {
+            LocalFileSystem.open_read(&self.local(path), offset)
+        }
+
+        fn open_write(
+            &self,
+            path: &str,
+            offset: u64,
+        ) -> BoxFuture<'_, hoplix_core::Result<Writer>> {
+            LocalFileSystem.open_write(&self.local(path), offset)
+        }
+
+        fn join(&self, base: &str, name: &str) -> String {
+            format!("{}/{name}", base.trim_end_matches('/'))
+        }
+
+        fn parent(&self, path: &str) -> Option<String> {
+            let trimmed = path.trim_end_matches('/');
+            match trimmed.rfind('/') {
+                _ if trimmed.is_empty() => None,
+                Some(0) => Some("/".to_string()),
+                Some(index) => Some(trimmed[..index].to_string()),
+                None => None,
+            }
+        }
+    }
+
+    fn server_root(name: &str) -> (PathBuf, Opened) {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let server = directory.join("server");
+        std::fs::create_dir_all(server.join("docs")).expect("creating failed");
+        std::fs::write(server.join("top.txt"), b"top").expect("writing failed");
+        std::fs::write(server.join("docs").join("a.txt"), b"a").expect("writing failed");
+        let opened = Opened {
+            file_system: Arc::new(Mapped { base: server }),
+            path: "/".to_string(),
+            max_transfers: None,
+        };
+        (directory, opened)
+    }
+
+    fn local_target(path: &Path) -> Opened {
+        Opened {
+            file_system: Arc::new(LocalFileSystem),
+            path: path.to_string_lossy().into_owned(),
+            max_transfers: None,
+        }
+    }
+
+    fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("no runtime")
+            .block_on(future)
+    }
+
+    #[test]
+    fn copying_a_server_root_uses_the_host_name() {
+        let (directory, source) = server_root("root-copy");
+        let target = directory.join("target");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let result = block_on(transfer(
+            &source,
+            &local_target(&target),
+            true,
+            &Options::default(),
+        ));
+        assert_eq!(result, Ok(()));
+        let copied = target.join("files.example.test_2222");
+        assert_eq!(
+            std::fs::read(copied.join("top.txt")).expect("top.txt missing"),
+            b"top"
+        );
+        assert!(copied.join("docs").join("a.txt").is_file());
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn synchronising_from_a_server_root_needs_no_name() {
+        let (directory, source) = server_root("root-sync");
+        let target = directory.join("mirror");
+        let result = block_on(synchronise(
+            &source,
+            &local_target(&target),
+            true,
+            &Options::default(),
+        ));
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            std::fs::read(target.join("top.txt")).expect("top.txt missing"),
+            b"top"
+        );
+        assert!(target.join("docs").join("a.txt").is_file());
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
 
     // Host key trust
 

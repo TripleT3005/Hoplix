@@ -1049,9 +1049,11 @@ async fn keys_with_empty_or_dot_segments_are_listed_but_never_downloaded() {
     let queue = crate::TransferQueue::default();
     let mut events = queue.subscribe();
     tokio::spawn(queue.clone().drive());
+    assert_eq!(file_system.root_name().as_deref(), Some(BUCKET));
     for (source, rejected) in [
         ("/odd", vec!["/odd/dbl/", "/odd/dot/."]),
         ("/trav4", vec!["/trav4/.."]),
+        ("/", vec!["/trav4/..", "/odd/dbl/", "/odd/dot/."]),
     ] {
         let id = queue.add(crate::TransferRequest {
             source: Arc::clone(&file_system),
@@ -1098,7 +1100,13 @@ async fn keys_with_empty_or_dot_segments_are_listed_but_never_downloaded() {
             }
         }
     }
-    assert_eq!(written, [target.join("trav4").join("ok.txt")]);
+    written.sort();
+    let mut expected = vec![
+        target.join("trav4").join("ok.txt"),
+        target.join(BUCKET).join("trav4").join("ok.txt"),
+    ];
+    expected.sort();
+    assert_eq!(written, expected);
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 

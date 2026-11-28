@@ -28,6 +28,15 @@ pub trait FileSystem: Debug + Send + Sync {
         None
     }
 
+    fn root_name(&self) -> Option<String> {
+        let label = self.label()?;
+        let host = label
+            .rsplit_once('@')
+            .map_or(label.as_str(), |(_, host)| host)
+            .trim();
+        (!host.is_empty()).then(|| host.to_string())
+    }
+
     fn home(&self) -> BoxFuture<'_, Result<String>>;
 
     fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>>;
@@ -249,6 +258,30 @@ pub fn is_safe_local_name(name: &str) -> bool {
     }
 }
 
+pub fn fallback_name(text: &str) -> Option<String> {
+    let replaced: String = text
+        .trim()
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                )
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let mut name = replaced.trim_end_matches(['.', ' ']).to_string();
+    if is_windows_reserved(&name) {
+        name.insert(0, '_');
+    }
+    is_safe_windows_name(&name).then_some(name)
+}
+
 pub fn invalid_name(name: &str) -> Error {
     Error::new(ErrorKind::InvalidName, name)
 }
@@ -391,6 +424,18 @@ mod tests {
         ] {
             assert!(!is_safe_windows_name(name), "{name:?}");
         }
+        assert_eq!(fallback_name("demo-bucket").as_deref(), Some("demo-bucket"));
+        assert_eq!(
+            fallback_name("files.example.test:2222").as_deref(),
+            Some("files.example.test_2222")
+        );
+        assert_eq!(fallback_name("::1:2222").as_deref(), Some("__1_2222"));
+        assert_eq!(fallback_name("con").as_deref(), Some("_con"));
+        assert_eq!(fallback_name("host.").as_deref(), Some("host"));
+        for text in ["", " ", ".", ".."] {
+            assert_eq!(fallback_name(text), None, "{text:?}");
+        }
+        assert_eq!(fallback_name("/").as_deref(), Some("_"));
         assert_eq!(is_safe_local_name("a:b"), !cfg!(windows));
         assert_eq!(invalid_name("..").kind(), ErrorKind::InvalidName);
     }

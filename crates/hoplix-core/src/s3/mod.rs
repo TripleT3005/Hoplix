@@ -467,6 +467,10 @@ impl FileSystem for S3FileSystem {
         Some(format!("s3://{}{path}", self.client.target().bucket))
     }
 
+    fn root_name(&self) -> Option<String> {
+        Some(self.client.target().bucket.clone())
+    }
+
     fn home(&self) -> BoxFuture<'_, Result<String>> {
         Box::pin(async { Ok("/".to_string()) })
     }
