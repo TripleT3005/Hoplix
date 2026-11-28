@@ -1,9 +1,11 @@
 mod date;
 mod xml;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol};
@@ -34,7 +36,8 @@ pub struct WebDavFileSystem {
     client: Arc<Client>,
     params: ConnectionParams,
     base: String,
-    owncloud: bool,
+    owncloud: Arc<AtomicBool>,
+    stamped: Arc<StdMutex<HashSet<(String, u64)>>>,
 }
 
 // Connecting
@@ -95,13 +98,15 @@ impl WebDavFileSystem {
             crate::update::user_agent(),
             params.label(),
         );
-        let mut file_system = Self {
+        let file_system = Self {
             client: Arc::new(client),
             params: params.clone(),
             base: normalize_base(&options.base_path),
-            owncloud: false,
+            owncloud: Arc::new(AtomicBool::new(false)),
+            stamped: Arc::new(StdMutex::new(HashSet::new())),
         };
         let root = file_system.base.clone();
+        file_system.notice_path(&root);
         let probe = file_system
             .propfind(&file_system.collection_target("/"), "0", PROBE, &root)
             .await;
@@ -115,7 +120,9 @@ impl WebDavFileSystem {
         if !first.collection {
             return Err(Error::new(ErrorKind::NotADirectory, root));
         }
-        file_system.owncloud = first.owncloud;
+        if first.owncloud {
+            file_system.owncloud.store(true, Ordering::Relaxed);
+        }
         Ok(file_system)
     }
 
@@ -187,6 +194,7 @@ impl WebDavFileSystem {
         body: &str,
         path: &str,
     ) -> Result<Vec<Resource>> {
+        self.notice_path(target);
         let headers = vec![
             ("Depth", depth.to_string()),
             ("Content-Type", XML_TYPE.to_string()),
@@ -257,37 +265,84 @@ impl WebDavFileSystem {
         }
     }
 
-    async fn write(&self, path: &str, offset: u64) -> Result<Writer> {
+    async fn write(
+        &self,
+        path: &str,
+        offset: u64,
+        length: Option<u64>,
+        modified: Option<SystemTime>,
+    ) -> Result<Writer> {
         if offset > 0 {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 format!("{path}: WebDAV cannot resume uploads"),
             ));
         }
-        let headers = vec![("Content-Type", "application/octet-stream".to_string())];
-        match self.client.upload(self.target(path), headers).await? {
+        let seconds = modified.and_then(unix_seconds);
+        let mut headers = vec![("Content-Type", "application/octet-stream".to_string())];
+        if let Some(seconds) = seconds {
+            headers.push(("X-OC-MTime", seconds.to_string()));
+        }
+        let length = length.filter(|length| *length > 0);
+        match self
+            .client
+            .upload(self.target(path), headers, length)
+            .await?
+        {
             Ok(upload) => {
                 let path = path.to_string();
+                let stamped = Arc::clone(&self.stamped);
+                let owncloud = Arc::clone(&self.owncloud);
                 Ok(upload.into_writer(move |head: &Head| {
-                    if head.is_success() {
-                        Ok(())
-                    } else {
-                        Err(status_error(head.status, &path))
+                    if !head.is_success() {
+                        return Err(status_error(head.status, &path));
                     }
+                    let accepted = head
+                        .header("x-oc-mtime")
+                        .is_some_and(|value| value.eq_ignore_ascii_case("accepted"));
+                    if let Some(seconds) = seconds.filter(|_| accepted) {
+                        owncloud.store(true, Ordering::Relaxed);
+                        stamped
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert((path, seconds));
+                    }
+                    Ok(())
                 }))
             }
             Err(head) => Err(status_error(head.status, path)),
         }
     }
 
+    fn notice_path(&self, full: &str) {
+        if full.contains("/remote.php/") {
+            self.owncloud.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) fn keeps_modified(&self) -> bool {
+        self.owncloud.load(Ordering::Relaxed)
+    }
+
+    fn sets_modified(&self, path: &str) -> bool {
+        self.notice_path(&self.full_path(path));
+        self.keeps_modified()
+    }
+
     async fn touch(&self, path: &str, modified: SystemTime) -> Result<()> {
-        if !self.owncloud {
+        let seconds = unix_seconds(modified)
+            .ok_or_else(|| Error::new(ErrorKind::Unsupported, path.to_string()))?;
+        let stamped = self
+            .stamped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(path.to_string(), seconds));
+        if stamped {
+            return Ok(());
+        }
+        if !self.sets_modified(path) {
             return Err(Error::new(ErrorKind::Unsupported, path.to_string()));
         }
-        let seconds = modified
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| Error::new(ErrorKind::Unsupported, path.to_string()))?
-            .as_secs();
         let body = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<d:propertyupdate xmlns:d=\"DAV:\">\
              <d:set><d:prop><d:lastmodified>{seconds}</d:lastmodified></d:prop></d:set>\
@@ -426,9 +481,14 @@ impl FileSystem for WebDavFileSystem {
         Box::pin(async move {
             let destination = format!("{}{}", self.client.origin(), self.target(&to));
             let headers = vec![("Destination", destination), ("Overwrite", "F".to_string())];
-            self.simple("MOVE", self.target(&from), headers, &from)
-                .await
-                .map(|_| ())
+            let response = self.send("MOVE", self.target(&from), headers, &[]).await?;
+            let status = response.head.status;
+            response.discard().await;
+            match status {
+                200..=299 if status != 207 => Ok(()),
+                409 | 412 => Err(status_error(status, &to)),
+                status => Err(status_error(status, &from)),
+            }
         })
     }
 
@@ -439,7 +499,18 @@ impl FileSystem for WebDavFileSystem {
 
     fn open_write(&self, path: &str, offset: u64) -> BoxFuture<'_, Result<Writer>> {
         let path = path.to_string();
-        Box::pin(async move { self.write(&path, offset).await })
+        Box::pin(async move { self.write(&path, offset, None, None).await })
+    }
+
+    fn open_write_sized(
+        &self,
+        path: &str,
+        offset: u64,
+        size: u64,
+        modified: Option<SystemTime>,
+    ) -> BoxFuture<'_, Result<Writer>> {
+        let path = path.to_string();
+        Box::pin(async move { self.write(&path, offset, Some(size), modified).await })
     }
 
     fn can_append(&self) -> bool {
@@ -447,7 +518,7 @@ impl FileSystem for WebDavFileSystem {
     }
 
     fn can_set_modified(&self) -> bool {
-        self.owncloud
+        self.keeps_modified()
     }
 
     fn set_modified(&self, path: &str, modified: SystemTime) -> BoxFuture<'_, Result<()>> {
@@ -536,6 +607,12 @@ fn is_unlisted_root(error: &Error) -> bool {
     )
 }
 
+fn unix_seconds(time: SystemTime) -> Option<u64> {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_secs())
+}
+
 fn range_start(head: &Head) -> Option<u64> {
     let range = head.header("content-range")?.trim();
     let range = range.strip_prefix("bytes")?.trim_start();
@@ -548,11 +625,12 @@ fn status_error(status: u16, path: &str) -> Error {
         403 | 423 => ErrorKind::PermissionDenied,
         404 | 409 | 410 => ErrorKind::NotFound,
         412 => ErrorKind::AlreadyExists,
+        413 | 507 => ErrorKind::InsufficientStorage,
         405 | 501 => ErrorKind::Unsupported,
         _ => ErrorKind::Other,
     };
     let detail = match status {
-        507 => format!("{path}: the server has no space left"),
+        413 | 507 => format!("{path} (HTTP {status})"),
         _ if kind == ErrorKind::Other => format!("{path}: HTTP {status}"),
         _ => path.to_string(),
     };

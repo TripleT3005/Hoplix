@@ -723,8 +723,8 @@ S3:
 
 Transfers:
   --resume                  Continue interrupted files (existing smaller files are
-                            completed, equal ones skipped; not with SCP, which
-                            copies them again); default: overwrite
+                            completed, equal ones skipped; SCP and WebDAV uploads
+                            copy smaller ones again); default: overwrite
   --skip-existing           Leave files that already exist untouched
   --keep-both               Store new files next to existing ones as name (1).ext
   --retries <n>             Retry a file this often when the connection drops
