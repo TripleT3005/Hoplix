@@ -18,9 +18,9 @@ use hoplix_core::{
     SharedPrompter, Side, Site, SiteExport, SiteList, SortKey, SortOrder, SpeedLimits, SyncAction,
     SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan, TransferEvent, TransferQueue,
     TransferRequest, TrustStore, Vault, Verification, Writer, can_resume, config_dir,
-    decrypt_export, encrypt_export, is_safe_name, jump_secret_name, mode_text, permission_text,
-    proxy_secret_name, remove_recursive, secret_name, set_permissions_with, shown_child,
-    sort_entries, unlock_vault, utc_date,
+    create_directory_all, decrypt_export, encrypt_export, is_safe_name, jump_secret_name,
+    mode_text, permission_text, proxy_secret_name, remove_recursive, secret_name,
+    set_permissions_with, shown_child, sort_entries, unlock_vault, utc_date,
 };
 
 use arguments::{Command, Invocation, Options, USAGE};
@@ -328,7 +328,13 @@ async fn transfer(
             return Err(format!("{} is a file, not a folder", target.path));
         }
         Ok(_) => split(target),
-        Err(error) if error.kind() == ErrorKind::NotFound => split(target),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let (directory, name) = split(target);
+            create_directory_all(target.file_system.as_ref(), &directory)
+                .await
+                .map_err(describe)?;
+            (directory, name)
+        }
         Err(error) => return Err(describe(error)),
     };
     if options.resume && !can_resume(source.file_system.as_ref(), target.file_system.as_ref()) {
@@ -538,9 +544,7 @@ async fn synchronise(
             )
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            target
-                .file_system
-                .create_directory(&target.path)
+            create_directory_all(target.file_system.as_ref(), &target.path)
                 .await
                 .map_err(describe)?;
             folder(target).await?
@@ -621,6 +625,42 @@ fn refused<T: Send + 'static>(path: &str) -> BoxFuture<'static, hoplix_core::Res
 }
 
 impl FileSystem for MissingFolder {
+    fn label(&self) -> Option<String> {
+        self.0.label()
+    }
+
+    fn url(&self, path: &str) -> Option<String> {
+        self.0.url(path)
+    }
+
+    fn can_read_from_offset(&self) -> bool {
+        self.0.can_read_from_offset()
+    }
+
+    fn can_append(&self) -> bool {
+        self.0.can_append()
+    }
+
+    fn can_set_modified(&self) -> bool {
+        self.0.can_set_modified()
+    }
+
+    fn can_set_permissions(&self) -> bool {
+        self.0.can_set_permissions()
+    }
+
+    fn check_name(&self, name: &str) -> hoplix_core::Result<()> {
+        self.0.check_name(name)
+    }
+
+    fn child(&self, base: &str, name: &str) -> hoplix_core::Result<String> {
+        self.0.child(base, name)
+    }
+
+    fn file_name<'a>(&self, path: &'a str) -> &'a str {
+        self.0.file_name(path)
+    }
+
     fn home(&self) -> BoxFuture<'_, hoplix_core::Result<String>> {
         refused("~")
     }
@@ -1578,6 +1618,121 @@ mod tests {
         );
         assert!(target.join("docs").join("a.txt").is_file());
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn synchronising_creates_every_missing_level_of_the_target() {
+        let (directory, source) = server_root("nested-sync");
+        let local = directory
+            .join("local")
+            .join("does")
+            .join("not")
+            .join("exist");
+        assert_eq!(
+            block_on(synchronise(
+                &source,
+                &local_target(&local),
+                true,
+                &Options::default()
+            )),
+            Ok(())
+        );
+        assert!(local.join("docs").join("a.txt").is_file());
+
+        let (server_directory, server) = server_root("nested-sync-server");
+        let remote = Opened {
+            path: "/x/a/b".to_string(),
+            ..server
+        };
+        let back = directory.join("back");
+        std::fs::create_dir_all(&back).expect("creating failed");
+        std::fs::write(back.join("b.txt"), b"b").expect("writing failed");
+        assert_eq!(
+            block_on(synchronise(
+                &local_target(&back),
+                &remote,
+                true,
+                &Options::default()
+            )),
+            Ok(())
+        );
+        assert!(server_directory.join("server/x/a/b/b.txt").is_file());
+        std::fs::remove_dir_all(server_directory).expect("cleaning up failed");
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn copies_into_missing_parent_folders_create_them() {
+        let (directory, source) = server_root("nested-copy");
+        let folder_target = directory.join("one").join("two").join("copy");
+        assert_eq!(
+            block_on(transfer(
+                &source,
+                &local_target(&folder_target),
+                true,
+                &Options::default()
+            )),
+            Ok(())
+        );
+        assert!(folder_target.join("docs").join("a.txt").is_file());
+
+        let file_source = Opened {
+            path: "/top.txt".to_string(),
+            ..source
+        };
+        let file_target = directory.join("three").join("four").join("top.txt");
+        assert_eq!(
+            block_on(transfer(
+                &file_source,
+                &local_target(&file_target),
+                false,
+                &Options::default()
+            )),
+            Ok(())
+        );
+        assert_eq!(std::fs::read(&file_target).expect("missing"), b"top");
+
+        let blocked = directory.join("blocker");
+        std::fs::write(&blocked, b"x").expect("writing failed");
+        let result = block_on(transfer(
+            &file_source,
+            &local_target(&blocked.join("sub").join("top.txt")),
+            false,
+            &Options::default(),
+        ));
+        assert!(result.is_err());
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn a_missing_target_keeps_the_abilities_of_its_file_system() {
+        let local = SyncEndpoint::new(Arc::new(LocalFileSystem), "source");
+        let missing = SyncEndpoint::new(
+            Arc::new(MissingFolder(Arc::new(LocalFileSystem))),
+            "missing",
+        );
+        let options = SyncOptions {
+            compare: CompareOptions::default(),
+            direction: SyncDirection::LeftToRight,
+            mode: SyncMode::Update,
+            delete_extra: false,
+        }
+        .for_endpoints(&local, &missing);
+        assert_eq!(options.target_ignores_modified(), None);
+        assert!(missing.file_system.can_set_modified());
+        assert_eq!(
+            missing.file_system.check_name("a:b").is_ok(),
+            LocalFileSystem.check_name("a:b").is_ok()
+        );
+
+        let remote = MissingFolder(Arc::new(Mapped {
+            base: PathBuf::from("unused"),
+        }));
+        assert_eq!(
+            remote.label().as_deref(),
+            Some("demo@files.example.test:2222")
+        );
+        assert!(remote.is_remote());
     }
 
     // Host key trust

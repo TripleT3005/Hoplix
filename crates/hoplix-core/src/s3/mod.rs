@@ -2,7 +2,7 @@ mod client;
 mod http;
 mod settings;
 mod sigv4;
-mod time;
+pub(crate) mod time;
 mod upload;
 mod xml;
 
