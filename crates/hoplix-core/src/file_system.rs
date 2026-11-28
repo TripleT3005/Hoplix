@@ -169,6 +169,42 @@ pub async fn remove_recursive(file_system: &dyn FileSystem, path: &str) -> Resul
     Ok(())
 }
 
+pub(crate) async fn ensure_directory(file_system: &dyn FileSystem, path: &str) -> Result<()> {
+    match file_system.create_directory(path).await {
+        Ok(()) => Ok(()),
+        Err(error) => match file_system.metadata(path).await {
+            Ok(entry) if entry.is_directory() => Ok(()),
+            _ => Err(error),
+        },
+    }
+}
+
+pub async fn create_directory_all(file_system: &dyn FileSystem, path: &str) -> Result<()> {
+    let mut missing = Vec::new();
+    let mut current = path.to_string();
+    loop {
+        match file_system.metadata(&current).await {
+            Ok(entry) if entry.is_directory() => break,
+            Ok(_) => return Err(Error::new(ErrorKind::NotADirectory, current)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let parent = file_system
+                    .parent(&current)
+                    .filter(|parent| !parent.is_empty() && parent.len() < current.len());
+                missing.push(current);
+                match parent {
+                    Some(parent) => current = parent,
+                    None => break,
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    for directory in missing.iter().rev() {
+        ensure_directory(file_system, directory).await?;
+    }
+    Ok(())
+}
+
 pub fn can_resume(source: &dyn FileSystem, target: &dyn FileSystem) -> bool {
     source.can_read_from_offset() && target.can_append()
 }
@@ -358,6 +394,30 @@ mod tests {
         );
         let missing = directory.join("missing").to_string_lossy().into_owned();
         assert!(read_head(&local, &missing, 4).await.is_err());
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test]
+    async fn missing_parent_folders_are_created() {
+        let directory = std::env::temp_dir().join(format!("hoplix-mkdirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("creating failed");
+        let nested = directory.join("a").join("b").join("c");
+        let text = nested.to_string_lossy().into_owned();
+
+        let local = LocalFileSystem;
+        assert_eq!(create_directory_all(&local, &text).await, Ok(()));
+        assert!(nested.is_dir());
+        assert_eq!(create_directory_all(&local, &text).await, Ok(()));
+
+        let file = directory.join("file.txt");
+        std::fs::write(&file, b"x").expect("writing failed");
+        let below_file = file.join("sub").to_string_lossy().into_owned();
+        assert!(create_directory_all(&local, &below_file).await.is_err());
+        let error = create_directory_all(&local, &file.to_string_lossy())
+            .await
+            .expect_err("a file is not a folder");
+        assert_eq!(error.kind(), ErrorKind::NotADirectory);
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 

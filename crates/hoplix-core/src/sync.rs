@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::file_system::ensure_directory;
 use crate::{
     ConflictPolicy, Entry, ErrorKind, FileSystem, JobId, JobOptions, Result, SiteLimit,
     TransferQueue, TransferRequest, compare_names, is_safe_name,
@@ -771,12 +772,7 @@ pub async fn execute_plan_with(
             SyncAction::CreateDirectory { side, path } => {
                 let target = endpoint(*side);
                 let full = target.resolve(path)?;
-                if let Err(error) = target.file_system.create_directory(&full).await {
-                    match target.file_system.metadata(&full).await {
-                        Ok(existing) if existing.is_directory() => {}
-                        _ => return Err(error),
-                    }
-                }
+                ensure_directory(target.file_system.as_ref(), &full).await?;
             }
             SyncAction::Copy {
                 from,
