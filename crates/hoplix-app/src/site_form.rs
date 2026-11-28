@@ -1,5 +1,5 @@
 use hoplix_core::{
-    Bookmarks, ConnectionOptions, FileNameEncoding, FtpMode, MAX_SITE_TRANSFERS, Site,
+    Bookmarks, ConnectionOptions, FileNameEncoding, FtpMode, MAX_SITE_TRANSFERS, SecretSlot, Site,
     normalize_folder, seconds_from_text, seconds_text,
 };
 use iced::widget::text_editor;
@@ -214,6 +214,23 @@ impl SiteForm {
             SiteField::Option(field) => self.options.apply(field),
         }
         self.invalid = None;
+    }
+
+    pub fn forget_saved(&mut self, slot: SecretSlot) {
+        match slot {
+            SecretSlot::Site => {
+                self.had_secret = false;
+                self.connection.save_password = false;
+            }
+            SecretSlot::Jump(_) => {
+                self.had_jump_secret = false;
+                self.connection.jump.save_password = false;
+            }
+            SecretSlot::Proxy => {
+                self.had_proxy_secret = false;
+                self.connection.proxy.save_password = false;
+            }
+        }
     }
 
     pub fn reveal_invalid(&mut self, invalid: SiteFormError) {

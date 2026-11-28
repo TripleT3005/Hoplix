@@ -406,12 +406,6 @@ impl Hoplix {
     }
 
     pub(crate) fn store_secrets(&mut self, secrets: Vec<(String, String)>) -> Task<Message> {
-        if secrets.is_empty() {
-            return Task::none();
-        }
-        if self.secret_backend == SecretBackend::Vault && self.vault.is_none() {
-            return self.request_vault(PendingAction::StoreSecrets(secrets));
-        }
         let mut tasks = Vec::new();
         for (name, secret) in secrets {
             tasks.push(self.store_secret(name, Some(secret)));

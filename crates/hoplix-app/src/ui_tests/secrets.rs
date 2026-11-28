@@ -190,3 +190,163 @@ fn switching_back_moves_secrets_into_the_keyring() {
     assert!(!Vault::exists(&harness.root.config()));
     assert_eq!(harness.keyring_secret(&id).as_deref(), Some(password()));
 }
+
+// Unavailable keyring
+
+fn stored_site(harness: &Harness) -> Site {
+    SiteList::load(&harness.root.config())
+        .expect("reading the sites failed")
+        .sites
+        .remove(0)
+}
+
+fn keyring_available(harness: &Harness, available: bool) {
+    harness.app.services.keyring.set_available(available);
+}
+
+fn without_saved_password(name: &str) -> Harness {
+    let mut harness = Harness::start(name, Layout::Modern, |root| {
+        let id = prepare(root, false);
+        let mut list = SiteList::load(&root.config()).expect("reading the sites failed");
+        if let Some(site) = list.sites.iter_mut().find(|site| site.id == id) {
+            site.save_secrets = false;
+        }
+        list.save(&root.config()).expect("saving the sites failed");
+    });
+    assert_eq!(harness.app.secret_backend, SecretBackend::Keyring);
+    harness.click("Sites");
+    harness
+}
+
+#[test]
+fn failed_keyring_saves_do_not_claim_a_saved_password() {
+    let mut harness = without_saved_password("keyring-save-failed");
+    keyring_available(&harness, false);
+    harness.click("Web");
+    harness.fill("Password", password());
+    harness.click("Save password");
+    harness.click("Save");
+    assert!(harness.contains("The password for “Web” could not be saved"));
+    assert!(harness.contains("Encrypted with a master password"));
+    assert!(!stored_site(&harness).save_secrets);
+    let form = harness.app.site_form.as_ref().expect("editor closed");
+    assert!(!form.had_secret);
+    assert!(!form.connection.save_password);
+
+    harness.click("Back");
+    harness.click("Sites");
+    harness.click("Web");
+    let form = harness.app.site_form.as_ref().expect("editor closed");
+    assert!(!form.had_secret && !form.connection.save_password);
+
+    keyring_available(&harness, true);
+    harness.double_click("Web");
+    assert_eq!(harness.app.page, Page::Connect);
+    assert!(harness.app.connect_form.password.is_empty());
+    harness.click("Save password");
+    harness.fill("Password", password());
+    harness.key(Named::Enter);
+    assert_eq!(harness.app.page, Page::Browser);
+    let site = stored_site(&harness);
+    assert!(site.save_secrets);
+    assert_eq!(
+        harness.keyring_secret(&site.id).as_deref(),
+        Some(password())
+    );
+}
+
+#[test]
+fn failed_keyring_saves_while_connecting_untick_the_saved_password() {
+    let mut harness = without_saved_password("keyring-connect-failed");
+    keyring_available(&harness, false);
+    harness.double_click("Web");
+    assert_eq!(harness.app.page, Page::Connect);
+    harness.click("Save password");
+    harness.fill("Password", password());
+    harness.key(Named::Enter);
+    assert_eq!(harness.app.page, Page::Browser);
+    assert!(harness.contains("The password for “Web” could not be saved"));
+    assert!(!stored_site(&harness).save_secrets);
+}
+
+#[test]
+fn unreadable_keyrings_ask_for_the_password_and_keep_it_saved() {
+    let mut id = String::new();
+    let mut harness = Harness::start("keyring-read-failed", Layout::Modern, |root| {
+        id = prepare(root, false);
+    });
+    harness.store_keyring_secret(&id, password());
+    keyring_available(&harness, false);
+    harness.click("Sites");
+    harness.double_click("Web");
+    assert_eq!(harness.app.page, Page::Connect);
+    assert!(harness.contains("The password could not be saved or read"));
+    assert!(harness.contains("Encrypted with a master password"));
+    assert!(harness.app.connect_form.password.is_empty());
+    assert!(harness.app.connect_form.save_password);
+    assert!(stored_site(&harness).save_secrets);
+
+    keyring_available(&harness, true);
+    harness.fill("Password", password());
+    harness.key(Named::Enter);
+    assert_eq!(harness.app.page, Page::Browser);
+    assert!(harness.has("Web: remote"));
+    assert!(stored_site(&harness).save_secrets);
+    assert_eq!(harness.keyring_secret(&id).as_deref(), Some(password()));
+}
+
+#[test]
+fn missing_keyring_entries_no_longer_count_as_saved() {
+    let mut harness = Harness::start("keyring-missing", Layout::Modern, |root| {
+        prepare(root, false);
+    });
+    harness.click("Sites");
+    harness.click("Web");
+    assert!(
+        harness
+            .app
+            .site_form
+            .as_ref()
+            .is_some_and(|form| form.had_secret)
+    );
+    harness.double_click("Web");
+    assert_eq!(harness.app.page, Page::Connect);
+    assert!(!stored_site(&harness).save_secrets);
+    assert!(harness.app.connect_form.save_password);
+    let form = harness.app.site_form.as_ref().expect("editor closed");
+    assert!(!form.had_secret && !form.connection.save_password);
+}
+
+#[test]
+fn a_master_password_works_while_the_keyring_is_unavailable() {
+    let mut id = String::new();
+    let mut harness = Harness::start("keyring-vault", Layout::Modern, |root| {
+        id = prepare(root, false);
+    });
+    harness.store_keyring_secret(&id, password());
+    keyring_available(&harness, false);
+    harness.click("Settings");
+    harness.pick_of("Saved passwords", 1, 2);
+    let chosen = test_password();
+    harness.type_text(&chosen);
+    confirm_input(&mut harness, &chosen);
+    harness.click("Set master password");
+    assert!(harness.app.dialog.is_none());
+    assert_eq!(harness.app.secret_backend, SecretBackend::Vault);
+    assert!(harness.contains("1 could not be read from the system keyring"));
+    assert!(!stored_site(&harness).save_secrets);
+
+    harness.click("Back");
+    harness.click("Sites");
+    harness.double_click("Web");
+    assert_eq!(harness.app.page, Page::Connect);
+    harness.click("Save password");
+    harness.fill("Password", password());
+    harness.key(Named::Enter);
+    assert_eq!(harness.app.page, Page::Browser);
+    let vault = Vault::unlock(&harness.root.config(), &chosen).expect("vault missing");
+    assert_eq!(
+        vault.get(&secret_name(&id)).expect("readable").as_deref(),
+        Some(password())
+    );
+}

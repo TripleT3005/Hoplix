@@ -40,6 +40,8 @@ pub enum SecretSlot {
 pub struct Moved<T> {
     pub target: T,
     pub leftovers: Vec<String>,
+    pub missing: Vec<String>,
+    pub unreadable: Vec<String>,
 }
 
 // Backends
@@ -175,10 +177,16 @@ pub async fn move_to_vault(
     names: &[String],
 ) -> Result<Moved<Vault>> {
     let mut moved = Vec::new();
+    let mut missing = Vec::new();
+    let mut unreadable = Vec::new();
     for name in names {
-        if let Some(secret) = keyring.get(name).await? {
-            vault.set(name, &secret)?;
-            moved.push(name.clone());
+        match keyring.get(name).await {
+            Ok(Some(secret)) => {
+                vault.set(name, &secret)?;
+                moved.push(name.clone());
+            }
+            Ok(None) => missing.push(name.clone()),
+            Err(_) => unreadable.push(name.clone()),
         }
     }
     let mut leftovers = Vec::new();
@@ -190,6 +198,8 @@ pub async fn move_to_vault(
     Ok(Moved {
         target: vault,
         leftovers,
+        missing,
+        unreadable,
     })
 }
 
@@ -204,6 +214,8 @@ pub async fn move_to_keyring(vault: Vault, keyring: &Keyring) -> Result<Moved<()
     Ok(Moved {
         target: (),
         leftovers: Vec::new(),
+        missing: Vec::new(),
+        unreadable: Vec::new(),
     })
 }
 
@@ -266,6 +278,46 @@ mod tests {
         );
         store.delete("site/a").await.expect("deleted");
         assert_eq!(store.get("site/a").await.expect("read"), None);
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test]
+    async fn unavailable_keyrings_still_allow_a_vault() {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-unavailable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("creating failed");
+        let keyring = Keyring::in_memory();
+        keyring.set("site/a", "alpha").await.expect("stored");
+        let vault =
+            Vault::create_with_iterations(&directory, &test_password(), 1_000).expect("created");
+        let names = vec!["site/a".to_string(), "site/missing".to_string()];
+
+        keyring.set_available(false);
+        let moved = move_to_vault(&keyring, vault, &names).await.expect("moved");
+        assert_eq!(moved.unreadable, names);
+        assert!(moved.missing.is_empty());
+        assert!(moved.leftovers.is_empty());
+        assert!(moved.target.names().is_empty());
+
+        keyring.set_available(true);
+        let moved = move_to_vault(&keyring, moved.target, &names)
+            .await
+            .expect("moved");
+        assert!(moved.unreadable.is_empty());
+        assert_eq!(moved.missing, ["site/missing"]);
+        assert_eq!(moved.target.names(), ["site/a"]);
+        assert_eq!(keyring.get("site/a").await.expect("read"), None);
+
+        keyring.set_available(false);
+        assert_eq!(
+            move_to_keyring(moved.target, &keyring)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.kind()),
+            Err(ErrorKind::SecretStorage)
+        );
+        assert!(Vault::exists(&directory));
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 
