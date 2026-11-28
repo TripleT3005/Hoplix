@@ -1,4 +1,4 @@
-use hoplix_core::{JumpHost, Protocol, ProxyKind};
+use hoplix_core::{ANONYMOUS_PASSWORD, ANONYMOUS_USER, JumpHost, Protocol, ProxyKind};
 use iced::widget::{
     Column, Space, button, checkbox, column, container, pick_list, row, rule, scrollable, text,
     text_input,
@@ -135,6 +135,8 @@ fn recent_list(app: &Hoplix) -> Option<Element<'_, Message>> {
             strings.format("connect.recent.key", &[("path", &entry.key_path)])
         } else if entry.uses_agent() {
             strings.get("connect.recent.agent").to_string()
+        } else if entry.is_anonymous() {
+            strings.get("connect.recent.anonymous").to_string()
         } else if entry.protocol.is_s3() {
             strings.get("connect.recent.access_key").to_string()
         } else {
@@ -194,6 +196,7 @@ fn method_choices(strings: &Strings) -> Vec<Choice<AuthMethod>> {
                     AuthMethod::Password => "connect.method.password",
                     AuthMethod::KeyFile => "connect.method.key",
                     AuthMethod::Agent => "connect.method.agent",
+                    AuthMethod::Anonymous => "connect.anonymous",
                 })
                 .to_string(),
         })
@@ -286,7 +289,13 @@ pub fn connection_fields<'a>(
         ),
         setting(
             strings.get(username_label),
-            input(strings.get(username_label), &form.username, Field::Username).into(),
+            if form.is_anonymous() {
+                text_input(strings.get(username_label), ANONYMOUS_USER)
+                    .padding(8)
+                    .into()
+            } else {
+                input(strings.get(username_label), &form.username, Field::Username).into()
+            },
         ),
     ];
     if s3 {
@@ -356,6 +365,19 @@ pub fn connection_fields<'a>(
             .into(),
         ));
     }
+    if form.protocol.supports_anonymous() {
+        fields.push(indented_checkbox(
+            strings.get("connect.anonymous"),
+            form.is_anonymous(),
+            enabled.then_some(move |anonymous| {
+                wrap(Field::Method(if anonymous {
+                    AuthMethod::Anonymous
+                } else {
+                    AuthMethod::Password
+                }))
+            }),
+        ));
+    }
 
     match form.effective_method() {
         AuthMethod::Password => fields.push(setting(
@@ -390,6 +412,15 @@ pub fn connection_fields<'a>(
             ));
         }
         AuthMethod::Agent => fields.push(hint(strings.get("connect.agent.hint"))),
+        AuthMethod::Anonymous => {
+            fields.push(setting(
+                strings.get(password_label),
+                text_input(strings.get(password_label), ANONYMOUS_PASSWORD)
+                    .padding(8)
+                    .into(),
+            ));
+            fields.push(hint(strings.get("connect.anonymous.hint")));
+        }
     }
     fields
 }
@@ -404,7 +435,7 @@ pub fn save_secret_checkbox<'a>(
         AuthMethod::Password if form.protocol.is_s3() => strings.get("connect.s3.save_secret"),
         AuthMethod::Password => strings.get("connect.save_password"),
         AuthMethod::KeyFile => strings.get("connect.save_passphrase"),
-        AuthMethod::Agent => return None,
+        AuthMethod::Agent | AuthMethod::Anonymous => return None,
     };
     Some(indented_checkbox(
         label,
@@ -562,7 +593,7 @@ fn jump_fields<'a>(
             ));
             Some(strings.get("connect.save_passphrase"))
         }
-        AuthMethod::Agent => {
+        AuthMethod::Agent | AuthMethod::Anonymous => {
             fields.push(hint(strings.get("connect.agent.hint")));
             None
         }

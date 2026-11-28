@@ -44,6 +44,7 @@ impl RecentConnection {
             Authentication::Agent if params.protocol.supports_key_files() => {
                 (SiteAuth::Agent, String::new())
             }
+            _ if params.is_anonymous() => (SiteAuth::Anonymous, String::new()),
             _ => (SiteAuth::Password, String::new()),
         };
         Self {
@@ -122,6 +123,10 @@ impl RecentConnection {
 
     pub fn uses_agent(&self) -> bool {
         self.protocol.supports_key_files() && self.auth == SiteAuth::Agent
+    }
+
+    pub fn is_anonymous(&self) -> bool {
+        self.auth.effective(self.protocol) == SiteAuth::Anonymous
     }
 
     pub(crate) fn from_section(section: &Section) -> Option<Self> {
@@ -364,6 +369,20 @@ mod tests {
             RecentList::default()
         );
         fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn anonymous_connections_are_remembered_as_anonymous() {
+        let mut anonymous = params("ftp.example.test", Authentication::anonymous());
+        anonymous.protocol = Protocol::Ftp;
+        anonymous.username = crate::ANONYMOUS_USER.to_string();
+        let entry = RecentConnection::from_params(&anonymous);
+        assert_eq!(entry.auth, SiteAuth::Anonymous);
+        assert!(entry.is_anonymous());
+        let text = key_value::write(&entry.pairs());
+        assert!(text.contains("auth = anonymous"));
+        anonymous.authentication = Authentication::Password(test_password());
+        assert!(!RecentConnection::from_params(&anonymous).is_anonymous());
     }
 
     #[test]
