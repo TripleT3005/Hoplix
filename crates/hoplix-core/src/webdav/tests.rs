@@ -367,7 +367,8 @@ async fn wrong_passwords_are_reported() {
     assert_eq!(server.requests().len(), 2);
 }
 
-fn digest_challenge(realm: &str, nonce: &str) -> Vec<u8> {
+fn digest_challenge(realm: &str) -> Vec<u8> {
+    let nonce = test_password();
     reply(
         "401 Unauthorized",
         &format!(
@@ -401,9 +402,9 @@ async fn mixed_server(password: String) -> Mock {
                 "",
             ),
             "/other/" if signed_in_for("other", authorization) => root("/other/"),
-            "/other/" => digest_challenge("other", "n2"),
+            "/other/" => digest_challenge("other"),
             _ if signed_in_for("main", authorization) => root("/"),
-            _ => digest_challenge("main", "n1"),
+            _ => digest_challenge("main"),
         }
     })
     .await
@@ -497,7 +498,7 @@ async fn folders_with_another_digest_realm_sign_in_again() {
 async fn wrong_passwords_in_the_same_realm_fail_without_extra_rounds() {
     let server = mock(|request| match request.target.as_str() {
         "/" if request.header("authorization").is_some() => root("/"),
-        _ => digest_challenge("main", "n2"),
+        _ => digest_challenge("main"),
     })
     .await;
     let file_system = connect_to(&server, "/").await.expect("connected");
