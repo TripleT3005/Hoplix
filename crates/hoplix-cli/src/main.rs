@@ -10,16 +10,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use hoplix_core::{
-    Authentication, ChecksumMode, CompareOptions, CompareStatus, ComparedEntry, ConflictPolicy,
-    ConnectionOptions, ConnectionParams, DEFAULT_PARALLELISM, Error, ErrorKind, ExportError,
-    ExportFile, ExportScope, FileSystem, HostKeyTrust, JobId, JobSnapshot, JobStatus, JumpHost,
-    Keyring, LocalFileSystem, PROMPT_UNAVAILABLE, Pattern, PermissionChange, ProxyCredentials,
-    RetryPolicy, Route, Search, SecretBackend, SharedPrompter, Side, Site, SiteExport, SiteList,
-    SortKey, SortOrder, SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode,
-    SyncOptions, SyncPlan, TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault,
-    Verification, can_resume, config_dir, decrypt_export, encrypt_export, is_safe_name,
-    jump_secret_name, mode_text, permission_text, proxy_secret_name, remove_recursive, secret_name,
-    set_permissions_with, shown_child, sort_entries, unlock_vault, utc_date,
+    Authentication, BoxFuture, ChecksumMode, CompareOptions, CompareStatus, ComparedEntry,
+    ConflictPolicy, ConnectionOptions, ConnectionParams, DEFAULT_PARALLELISM, Entry, Error,
+    ErrorKind, ExportError, ExportFile, ExportScope, FileSystem, HostKeyTrust, JobId, JobOptions,
+    JobSnapshot, JobStatus, JumpHost, Keyring, LocalFileSystem, PROMPT_UNAVAILABLE, Pattern,
+    PermissionChange, ProxyCredentials, Reader, RetryPolicy, Route, Search, SecretBackend,
+    SharedPrompter, Side, Site, SiteExport, SiteList, SortKey, SortOrder, SpeedLimits, SyncAction,
+    SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan, TransferEvent, TransferQueue,
+    TransferRequest, TrustStore, Vault, Verification, Writer, can_resume, config_dir,
+    decrypt_export, encrypt_export, is_safe_name, jump_secret_name, mode_text, permission_text,
+    proxy_secret_name, remove_recursive, secret_name, set_permissions_with, shown_child,
+    sort_entries, unlock_vault, utc_date,
 };
 
 use arguments::{Command, Invocation, Options, USAGE};
@@ -45,7 +46,7 @@ fn main() -> ExitCode {
     let invocation = match arguments::parse(std::env::args().skip(1)) {
         Ok(invocation) => invocation,
         Err(message) => {
-            eprintln!("hoplix-cli: {message}\n\n{USAGE}");
+            eprintln!("{}", arguments::usage_error(&message));
             return ExitCode::from(EXIT_USAGE);
         }
     };
@@ -239,7 +240,7 @@ async fn run(invocation: Invocation) -> Result<(), String> {
             recursive,
         } => {
             let source = open(&from, options).await?;
-            let target = open(&to, options).await?;
+            let target = open(&to, &options.for_second_target()).await?;
             let result = transfer(&source, &target, recursive, options).await;
             source.file_system.close().await;
             target.file_system.close().await;
@@ -251,7 +252,7 @@ async fn run(invocation: Invocation) -> Result<(), String> {
             recursive,
         } => {
             let left = open(&left, options).await?;
-            let right = open(&right, options).await?;
+            let right = open(&right, &options.for_second_target()).await?;
             let result = compare_folders(&left, &right, recursive, options).await;
             left.file_system.close().await;
             right.file_system.close().await;
@@ -266,7 +267,7 @@ async fn run(invocation: Invocation) -> Result<(), String> {
                 return Err("source and target are the same folder".to_string());
             }
             let source = open(&from, options).await?;
-            let target = open(&to, options).await?;
+            let target = open(&to, &options.for_second_target()).await?;
             let result = synchronise(&source, &target, recursive, options).await;
             source.file_system.close().await;
             target.file_system.close().await;
@@ -331,7 +332,9 @@ async fn transfer(
         Err(error) => return Err(describe(error)),
     };
     if options.resume && !can_resume(source.file_system.as_ref(), target.file_system.as_ref()) {
-        eprintln!("this connection cannot resume: existing files are copied again from the start");
+        eprintln!(
+            "this connection cannot resume: existing smaller files are copied again from the start"
+        );
     }
     let queue = queue_for(1, options);
     queue.set_policy(if options.resume {
@@ -346,13 +349,19 @@ async fn transfer(
     let mut events = queue.subscribe();
     let driver = tokio::spawn(queue.clone().drive());
     let verify = options.verify;
-    queue.add(TransferRequest {
-        source: Arc::clone(&source.file_system),
-        source_path: source.path.clone(),
-        target: Arc::clone(&target.file_system),
-        target_directory: directory,
-        target_name: name,
-    });
+    queue.add_with(
+        TransferRequest {
+            source: Arc::clone(&source.file_system),
+            source_path: source.path.clone(),
+            target: Arc::clone(&target.file_system),
+            target_directory: directory,
+            target_name: name,
+        },
+        JobOptions {
+            keep_modified: true,
+            ..JobOptions::default()
+        },
+    );
     let interactive = std::io::stderr().is_terminal();
     let mut last_line = Instant::now() - PROGRESS_INTERVAL;
     let result = loop {
@@ -376,18 +385,7 @@ async fn transfer(
                 if interactive {
                     eprint!("\r\x1b[2K");
                 }
-                let copied = job.files_done - job.skipped;
-                if job.skipped > 0 {
-                    println!(
-                        "{copied} file(s) copied to {}, {} skipped because they already exist",
-                        job.target_path, job.skipped
-                    );
-                } else {
-                    println!(
-                        "{copied} file(s), {} bytes copied to {}",
-                        job.transferred, job.target_path
-                    );
-                }
+                println!("{}", completed_line(&job));
                 break Ok(());
             }
             JobStatus::Failed(error)
@@ -532,7 +530,14 @@ async fn synchronise(
 ) -> Result<(), String> {
     let left = folder(source).await?;
     let right = match target.file_system.metadata(&target.path).await {
-        Err(error) if error.kind() == ErrorKind::NotFound && !options.dry_run => {
+        Err(error) if error.kind() == ErrorKind::NotFound && options.dry_run => {
+            println!("{}", missing_folder_line(&target.path));
+            SyncEndpoint::new(
+                Arc::new(MissingFolder(Arc::clone(&target.file_system))),
+                target.path.clone(),
+            )
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             target
                 .file_system
                 .create_directory(&target.path)
@@ -601,6 +606,65 @@ fn warn_skipped(path: &str) {
 
 fn skipped_summary(count: usize) -> String {
     format!("{count} name(s) were skipped because they are not allowed here")
+}
+
+fn missing_folder_line(path: &str) -> String {
+    format!("create    {path} (the target folder does not exist yet)")
+}
+
+#[derive(Debug)]
+struct MissingFolder(Arc<dyn FileSystem>);
+
+fn refused<T: Send + 'static>(path: &str) -> BoxFuture<'static, hoplix_core::Result<T>> {
+    let error = Error::new(ErrorKind::Unsupported, format!("{path}: dry run"));
+    Box::pin(async move { Err(error) })
+}
+
+impl FileSystem for MissingFolder {
+    fn home(&self) -> BoxFuture<'_, hoplix_core::Result<String>> {
+        refused("~")
+    }
+
+    fn list(&self, _path: &str) -> BoxFuture<'_, hoplix_core::Result<Vec<Entry>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn metadata(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<Entry>> {
+        let error = Error::new(ErrorKind::NotFound, path);
+        Box::pin(async move { Err(error) })
+    }
+
+    fn create_directory(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+        refused(path)
+    }
+
+    fn remove_file(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+        refused(path)
+    }
+
+    fn remove_directory(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+        refused(path)
+    }
+
+    fn rename(&self, from: &str, _to: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+        refused(from)
+    }
+
+    fn open_read(&self, path: &str, _offset: u64) -> BoxFuture<'_, hoplix_core::Result<Reader>> {
+        refused(path)
+    }
+
+    fn open_write(&self, path: &str, _offset: u64) -> BoxFuture<'_, hoplix_core::Result<Writer>> {
+        refused(path)
+    }
+
+    fn join(&self, base: &str, name: &str) -> String {
+        self.0.join(base, name)
+    }
+
+    fn parent(&self, path: &str) -> Option<String> {
+        self.0.parent(path)
+    }
 }
 
 fn plan_lines(plan: &SyncPlan) -> Vec<String> {
@@ -749,6 +813,27 @@ fn split(target: &Opened) -> (String, Option<String>) {
         .parent(&target.path)
         .unwrap_or_else(|| ".".to_string());
     (directory, Some(name))
+}
+
+fn completed_line(job: &JobSnapshot) -> String {
+    let copied = job.files_done - job.skipped;
+    let bytes = job.transferred.saturating_sub(job.existing_bytes);
+    if job.skipped > 0 {
+        format!(
+            "{copied} file(s), {bytes} bytes copied to {}, {} skipped because they already exist",
+            job.target_path, job.skipped
+        )
+    } else if job.existing_bytes > 0 {
+        format!(
+            "{copied} file(s), {bytes} bytes copied to {} (resumed after {} bytes that were already there)",
+            job.target_path, job.existing_bytes
+        )
+    } else {
+        format!(
+            "{copied} file(s), {bytes} bytes copied to {}",
+            job.target_path
+        )
+    }
 }
 
 fn progress_line(job: &JobSnapshot) -> String {
@@ -1333,6 +1418,9 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
         ErrorKind::ChecksumMismatch => {
             format!("the checksum of the copy does not match the original: {detail}")
         }
+        ErrorKind::InsufficientStorage => format!(
+            "the server refused the file: it is too large or there is not enough space: {detail}"
+        ),
         ErrorKind::InvalidName => format!("skipped, the name is not allowed here: {detail}"),
         ErrorKind::Unsupported => format!("not supported here: {detail}"),
         ErrorKind::Other => detail.to_string(),
@@ -1547,6 +1635,101 @@ mod tests {
         );
         let trusted = vec![trusted[0].clone(), target];
         assert!(next_trust(unknown("third.test", None), &trusted, 2, TARGET, &options).is_err());
+    }
+
+    // Transfers
+
+    fn finished(transferred: u64, existing_bytes: u64, skipped: usize) -> JobSnapshot {
+        JobSnapshot {
+            id: 1,
+            name: "demo.iso".to_string(),
+            source_path: "/srv/demo.iso".to_string(),
+            target_path: "demo.iso".to_string(),
+            is_directory: false,
+            status: hoplix_core::JobStatus::Completed,
+            transferred,
+            existing_bytes,
+            total: Some(transferred),
+            files_done: 1,
+            files_total: Some(1),
+            skipped,
+            rejected: Vec::new(),
+            bytes_per_second: 0.0,
+            current_file: None,
+            checksum: None,
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn resumed_copies_report_only_the_transferred_bytes() {
+        assert_eq!(
+            completed_line(&finished(1000, 0, 0)),
+            "1 file(s), 1000 bytes copied to demo.iso"
+        );
+        assert_eq!(
+            completed_line(&finished(1000, 400, 0)),
+            "1 file(s), 600 bytes copied to demo.iso (resumed after 400 bytes that were already there)"
+        );
+        assert_eq!(
+            completed_line(&finished(1000, 1000, 1)),
+            "0 file(s), 0 bytes copied to demo.iso, 1 skipped because they already exist"
+        );
+    }
+
+    // Synchronising
+
+    #[test]
+    fn a_dry_run_into_a_missing_folder_plans_everything_and_creates_nothing() {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-cli-dry-run-{}", std::process::id()));
+        let source = directory.join("source");
+        std::fs::create_dir_all(source.join("docs")).expect("creating failed");
+        std::fs::write(source.join("docs").join("a.txt"), b"demo").expect("writing failed");
+        let target = directory.join("missing");
+        let opened = |path: &Path| Opened {
+            file_system: Arc::new(LocalFileSystem),
+            path: path.to_string_lossy().into_owned(),
+            max_transfers: None,
+        };
+        let options = Options {
+            dry_run: true,
+            ..Options::default()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let missing = SyncEndpoint::new(
+                Arc::new(MissingFolder(Arc::new(LocalFileSystem))),
+                target.to_string_lossy().into_owned(),
+            );
+            let left = folder(&opened(&source)).await.expect("source");
+            let plan = hoplix_core::plan(
+                &left,
+                &missing,
+                &SyncOptions {
+                    compare: compare_options(true, &options),
+                    direction: SyncDirection::LeftToRight,
+                    mode: SyncMode::Update,
+                    delete_extra: false,
+                },
+            )
+            .await
+            .expect("plan");
+            assert_eq!(
+                plan_lines(&plan),
+                ["create    docs/", "copy      docs/a.txt (4 bytes)"]
+            );
+            assert_eq!(
+                synchronise(&opened(&source), &opened(&target), true, &options).await,
+                Ok(())
+            );
+        });
+        assert!(!target.exists());
+        assert!(missing_folder_line("backup").contains("does not exist yet"));
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 
     #[test]

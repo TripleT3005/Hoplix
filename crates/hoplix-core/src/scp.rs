@@ -520,6 +520,7 @@ impl FileSystem for ScpFileSystem {
         path: &str,
         offset: u64,
         size: u64,
+        _modified: Option<SystemTime>,
     ) -> BoxFuture<'_, Result<Writer>> {
         let path = path.to_string();
         Box::pin(async move {

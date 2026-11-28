@@ -8,9 +8,18 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Added
+
+- `hoplix-cli`: `--to-password-env <name>` reads the password of the second target in `get`, `put`, `cp`, `compare` and `sync`, so two servers with different passwords work without a terminal. `--from-password-env` is another name for `--password-env`.
+
 #### Changed
 
 - When an SSH server asks the same sign-in questions again, for example after a wrong one-time code or a wrong saved password, the dialog and `hoplix-cli` say that the server did not accept the answer.
+- Uploads, downloads and copies in the app (also by drag and drop) and `hoplix-cli get`, `put` and `cp` keep the modification time of the source where the target can set it, as the README describes; before, only synchronising did.
+- When a server asks for the password again after a wrong one-time code, Hoplix answers it with the saved or given password once more instead of asking you, and the hint that the server did not accept the answer appears also when the same question comes back later in the sign-in. A password the server rejected is never sent again.
+- `hoplix-cli` prints only the error and a pointer to `hoplix-cli help` after a mistake in the arguments instead of the whole help; for a `%` that is not written as `%25` in a URL it says so.
+- `hoplix-cli get --resume` reports the bytes that were actually transferred and how many were already there.
+- `hoplix-cli sync --dry-run` into a folder that does not exist yet says that the folder would be created and lists what would be copied instead of failing with "not found".
 
 #### Fixed
 
@@ -22,6 +31,13 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - S3: an unfinished multipart upload left behind by a crash or a forced exit is removed when the same file is uploaded again. The README now recommends a bucket lifecycle rule for other leftovers.
 - A folder download or synchronisation no longer stops at the first name that is not allowed on this system, such as `what?.txt` on Windows: the remaining files are still copied.
 - S3: folders whose keys contain an empty part (`//`) open as a normal folder, and downloading the folder above them no longer stops with *not found*.
+- WebDAV: an interrupted upload no longer leaves a shortened file on the server that looks complete, and a full quota is reported at once; uploads now announce their size.
+- WebDAV: a file the server refuses as too large (HTTP 413) or for lack of space (HTTP 507) is reported with a clear message at once instead of being retried as a lost connection.
+- WebDAV: modification times are kept on Nextcloud and ownCloud also with a plain `davs://…/remote.php/dav/files/…` address in `hoplix-cli`.
+- WebDAV: moving onto an existing name names the target in the error, not the source.
+- `--resume` and *Resume* skip files of the same size also where a connection cannot continue a file (WebDAV uploads, SCP) instead of copying them again.
+- `hoplix-cli`: pressing Ctrl+C at a hidden sign-in question no longer leaves the terminal without echo (on Windows the console kept the setting for every program started afterwards). A console that already had echo switched off gets it back.
+- `hoplix-cli` on Windows prints one line break after a hidden answer instead of two.
 - If the system keyring cannot store a password, for example when the Secret Service is not running on Linux, the site no longer claims a saved password: “Save password” stays unticked, Hoplix asks for the password when connecting and suggests the master password store under Settings → Passwords. If a saved password cannot be read, Hoplix asks for it and keeps it marked as saved. Switching to a master password now works even while the keyring is unavailable.
 
 #### Security
@@ -31,9 +47,18 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### Deutsch
 
+#### Neu
+
+- `hoplix-cli`: `--to-password-env <Name>` liest das Passwort des zweiten Ziels bei `get`, `put`, `cp`, `compare` und `sync`, damit zwei Server mit unterschiedlichen Passwörtern auch ohne Terminal funktionieren. `--from-password-env` ist ein anderer Name für `--password-env`.
+
 #### Geändert
 
 - Stellt ein SSH-Server dieselben Anmeldefragen erneut, etwa nach einem falschen Einmalcode oder einem falschen gespeicherten Passwort, weisen der Dialog und `hoplix-cli` darauf hin, dass der Server die Antwort nicht angenommen hat.
+- Uploads, Downloads und Kopien in der App (auch per Ziehen und Ablegen) sowie `hoplix-cli get`, `put` und `cp` behalten die Änderungszeit der Quelle, wo das Ziel sie setzen kann, wie in der README beschrieben; bisher tat das nur das Synchronisieren.
+- Fragt ein Server nach einem falschen Einmalcode erneut nach dem Passwort, beantwortet Hoplix das noch einmal mit dem gespeicherten oder angegebenen Passwort, statt dich zu fragen, und der Hinweis, dass der Server die Antwort nicht angenommen hat, erscheint auch, wenn dieselbe Frage später in der Anmeldung wiederkommt. Ein vom Server abgelehntes Passwort wird nie erneut gesendet.
+- `hoplix-cli` gibt nach einem Fehler in den Argumenten nur die Fehlermeldung und einen Hinweis auf `hoplix-cli help` aus statt der ganzen Hilfe; bei einem `%` in einer URL, das nicht als `%25` geschrieben ist, sagt es das.
+- `hoplix-cli get --resume` meldet die tatsächlich übertragenen Bytes und wie viele schon vorhanden waren.
+- `hoplix-cli sync --dry-run` in einen noch nicht vorhandenen Ordner sagt, dass der Ordner angelegt würde, und listet auf, was kopiert würde, statt mit „not found“ abzubrechen.
 
 #### Behoben
 
@@ -45,6 +70,13 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - S3: Ein unfertiger Multipart-Upload, der nach einem Absturz oder gewaltsamen Beenden liegen bleibt, wird entfernt, sobald dieselbe Datei erneut hochgeladen wird. Die README empfiehlt jetzt eine Lifecycle-Regel am Bucket für andere Überbleibsel.
 - Das Herunterladen oder Synchronisieren eines Ordners bricht nicht mehr beim ersten Namen ab, der auf diesem System nicht erlaubt ist, etwa `what?.txt` unter Windows: die übrigen Dateien werden trotzdem kopiert.
 - S3: Ordner, deren Schlüssel einen leeren Teil (`//`) enthalten, lassen sich normal öffnen, und das Herunterladen des Ordners darüber bricht nicht mehr mit *nicht gefunden* ab.
+- WebDAV: Ein abgebrochener Upload hinterlässt auf dem Server keine gekürzte Datei mehr, die vollständig aussieht, und ein volles Kontingent wird sofort gemeldet; Uploads nennen jetzt ihre Größe.
+- WebDAV: Lehnt der Server eine Datei als zu groß (HTTP 413) oder wegen fehlenden Platzes (HTTP 507) ab, erscheint sofort eine klare Meldung, statt dass Hoplix es als verlorene Verbindung erneut versucht.
+- WebDAV: Änderungszeiten bleiben bei Nextcloud und ownCloud auch mit einer einfachen Adresse `davs://…/remote.php/dav/files/…` in `hoplix-cli` erhalten.
+- WebDAV: Beim Verschieben auf einen vorhandenen Namen nennt der Fehler das Ziel statt der Quelle.
+- `--resume` und *Fortsetzen* überspringen gleich große Dateien auch dort, wo eine Verbindung eine Datei nicht fortsetzen kann (WebDAV-Uploads, SCP), statt sie neu zu kopieren.
+- `hoplix-cli`: Strg+C bei einer verdeckten Anmeldefrage lässt das Terminal nicht mehr ohne Echo zurück (unter Windows behielt die Konsole die Einstellung für alle danach gestarteten Programme). Eine Konsole, bei der das Echo schon ausgeschaltet war, bekommt es zurück.
+- `hoplix-cli` gibt unter Windows nach einer verdeckten Antwort einen Zeilenumbruch aus statt zwei.
 - Kann der Schlüsselbund des Systems ein Passwort nicht speichern, etwa weil unter Linux kein Secret Service läuft, gibt der Server nicht mehr vor, ein Passwort gespeichert zu haben: „Passwort speichern“ bleibt abgewählt, Hoplix fragt beim Verbinden nach dem Passwort und schlägt den Speicher mit Master-Passwort unter Einstellungen → Passwörter vor. Lässt sich ein gespeichertes Passwort nicht lesen, fragt Hoplix danach und lässt es als gespeichert markiert. Der Wechsel zum Master-Passwort klappt jetzt auch, solange der Schlüsselbund nicht verfügbar ist.
 
 #### Sicherheit
