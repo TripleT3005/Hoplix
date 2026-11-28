@@ -4,6 +4,34 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Added
+
+- The site editor has a folder chooser for *Local folder* (*…*): it shows only folders, goes up and into folders, takes a typed path and lists the drives on Windows.
+- *Use current folder* fills *Local folder* with the folder of the active local tab and *Remote folder* with the folder of an open tab connected to the site.
+
+#### Changed
+
+- Site folders are now called groups (*New group*, *Group*), so they are not mixed up with folders on the server. The *Group* field offers the existing groups and takes a new name, which is created when you save; `/` makes subgroups. Existing site lists keep their folders as groups. `hoplix-cli` accepts `--group`; `--folder` still works.
+- Short hints in the site editor explain the group, the folder on the server and the local folder.
+- In the modern layout, connecting to a site with a local folder no longer opens another local tab each time: a local tab that already shows the folder is kept, otherwise one opens next to the server tab, and the server tab stays in front.
+
+### Deutsch
+
+#### Neu
+
+- Der Servereditor hat eine Ordnerauswahl für *Lokaler Ordner* (*…*): Sie zeigt nur Ordner, geht nach oben und in Ordner hinein, nimmt einen eingetippten Pfad und listet unter Windows die Laufwerke.
+- *Aktuellen Ordner übernehmen* füllt *Lokaler Ordner* mit dem Ordner des aktiven lokalen Tabs und *Ordner auf dem Server* mit dem Ordner eines offenen Tabs, der mit dem Server verbunden ist.
+
+#### Geändert
+
+- Die Ordner der Serverliste heißen jetzt Gruppen (*Neue Gruppe*, *Gruppe*), damit man sie nicht mit Ordnern auf dem Server verwechselt. Das Feld *Gruppe* bietet die vorhandenen Gruppen an und nimmt einen neuen Namen, der beim Speichern angelegt wird; mit `/` entstehen Untergruppen. Vorhandene Serverlisten behalten ihre Ordner als Gruppen. `hoplix-cli` versteht `--group`; `--folder` funktioniert weiter.
+- Kurze Hinweise im Servereditor erklären die Gruppe, den Ordner auf dem Server und den lokalen Ordner.
+- In der modernen Ansicht öffnet das Verbinden mit einem Server mit lokalem Ordner nicht mehr jedes Mal einen weiteren lokalen Tab: Ein lokaler Tab, der den Ordner schon zeigt, bleibt, sonst öffnet sich einer neben dem Server-Tab, und der Server-Tab bleibt vorn.
+
 ## [0.6.1] – 2026-11-28
 
 ### English

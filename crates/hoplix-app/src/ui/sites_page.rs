@@ -1,7 +1,7 @@
 use hoplix_core::{FileNameEncoding, FtpMode, Site};
 use iced::widget::{
-    Column, Space, Text, button, checkbox, column, container, mouse_area, pick_list, row,
-    scrollable, text, text_editor, text_input,
+    Column, Space, Text, button, checkbox, column, combo_box, container, mouse_area, pick_list,
+    row, scrollable, text, text_editor, text_input, tooltip,
 };
 use iced::{Alignment, Element, Length};
 
@@ -23,6 +23,7 @@ const INDENT: f32 = 16.0;
 const NOTES_HEIGHT: f32 = 90.0;
 const ROW_PADDING: [u16; 2] = [4, 8];
 const NUMBER_WIDTH: f32 = 120.0;
+const TOOLTIP_WIDTH: f32 = 320.0;
 const DEFAULT_TIMEOUT: u32 = 20;
 const DEFAULT_SFTP_KEEPALIVE: u32 = 30;
 pub const EDITOR_SCROLL_ID: &str = "site-editor";
@@ -197,10 +198,8 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
                 .padding(8)
                 .into(),
         ),
-        setting(
-            strings.get("sites.folder"),
-            folder_picker(app, strings, form)
-        ),
+        setting(strings.get("sites.folder"), group_field(strings, form)),
+        hint(strings.get("sites.folder.help")),
     ]
     .spacing(12);
     for element in connection_fields(strings, &form.connection, wrap, true, None, form.had_secret) {
@@ -209,6 +208,8 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
     if let Some(checkbox) = save_secret_checkbox(strings, &form.connection, wrap, true) {
         content = content.push(checkbox);
     }
+    let remote_current = app.current_site_folder(&form.id);
+    let local_current = app.current_local_folder();
     content = content
         .push(setting(
             strings.get("sites.remote_path"),
@@ -217,12 +218,43 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
                 .padding(8)
                 .into(),
         ))
+        .push(hint(strings.get("sites.remote_path.help")))
+        .push(use_current(
+            strings,
+            remote_current.map(|path| Message::SiteField(SiteField::RemotePath(path))),
+            [
+                "sites.remote_path.use_current.tooltip",
+                "sites.remote_path.use_current.none",
+            ],
+        ))
         .push(setting(
             strings.get("sites.local_path"),
-            text_input(strings.get("sites.local_path.hint"), &form.local_path)
-                .on_input(|value| Message::SiteField(SiteField::LocalPath(value)))
-                .padding(8)
-                .into(),
+            row![
+                text_input(strings.get("sites.local_path.hint"), &form.local_path)
+                    .on_input(|value| Message::SiteField(SiteField::LocalPath(value)))
+                    .padding(8)
+                    .width(Length::Fill),
+                with_tooltip(
+                    button(text("…"))
+                        .style(theme::secondary_button)
+                        .padding([8, 12])
+                        .on_press(Message::SiteChooseLocalPath)
+                        .into(),
+                    strings.get("sites.local_path.choose"),
+                ),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into(),
+        ))
+        .push(hint(strings.get("sites.local_path.help")))
+        .push(use_current(
+            strings,
+            local_current.map(|path| Message::SiteField(SiteField::LocalPath(path))),
+            [
+                "sites.local_path.use_current.tooltip",
+                "sites.local_path.use_current.none",
+            ],
         ))
         .push(setting(
             strings.get("sites.notes"),
@@ -256,6 +288,38 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
         .id(EDITOR_SCROLL_ID)
         .height(Length::Fill)
         .into()
+}
+
+fn use_current<'a>(
+    strings: &'a Strings,
+    message: Option<Message>,
+    keys: [&'static str; 2],
+) -> Element<'a, Message> {
+    let tip = strings.get(if message.is_some() { keys[0] } else { keys[1] });
+    row![
+        Space::new().width(LABEL_WIDTH),
+        with_tooltip(
+            button(text(strings.get("sites.use_current")).size(13))
+                .style(theme::secondary_button)
+                .on_press_maybe(message)
+                .into(),
+            tip,
+        ),
+    ]
+    .spacing(12)
+    .into()
+}
+
+fn with_tooltip<'a>(content: Element<'a, Message>, tip: &'a str) -> Element<'a, Message> {
+    tooltip(
+        content,
+        container(text(tip).size(13))
+            .padding([4, 8])
+            .max_width(TOOLTIP_WIDTH)
+            .style(container::bordered_box),
+        tooltip::Position::Bottom,
+    )
+    .into()
 }
 
 // Advanced settings
@@ -437,33 +501,16 @@ fn subheading(label: &str) -> Element<'_, Message> {
     text(label).size(15).style(text::primary).into()
 }
 
-fn folder_picker<'a>(
-    app: &'a Hoplix,
-    strings: &'a Strings,
-    form: &'a SiteForm,
-) -> Element<'a, Message> {
-    let mut folders = vec![Choice {
-        value: String::new(),
-        label: strings.get("sites.folder.root").to_string(),
-    }];
-    folders.extend(app.sites.all_folders().into_iter().map(|folder| Choice {
-        label: folder.clone(),
-        value: folder,
-    }));
-    let current = hoplix_core::normalize_folder(&form.folder);
-    if !folders.iter().any(|choice| choice.value == current) {
-        folders.push(Choice {
-            label: current.clone(),
-            value: current.clone(),
-        });
-    }
-    let selected = folders
-        .iter()
-        .find(|choice| choice.value == current)
-        .cloned();
-    pick_list(folders, selected, |choice| {
-        Message::SiteField(SiteField::Folder(choice.value))
-    })
+fn group_field<'a>(strings: &'a Strings, form: &'a SiteForm) -> Element<'a, Message> {
+    let selection = Some(&form.folder).filter(|group| !group.trim().is_empty());
+    combo_box(
+        &form.groups,
+        strings.get("sites.folder.placeholder"),
+        selection,
+        |group| Message::SiteField(SiteField::GroupPicked(group)),
+    )
+    .on_input(|text| Message::SiteField(SiteField::Folder(text)))
+    .padding(8)
     .width(Length::Fill)
     .into()
 }

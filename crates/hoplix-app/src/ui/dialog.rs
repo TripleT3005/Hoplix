@@ -162,6 +162,12 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             ui::file_list::properties_confirm(properties),
             false,
         ),
+        Dialog::FolderChooser(chooser) => (
+            strings.get("chooser.title").to_string(),
+            ui::folder_chooser::body(app, chooser),
+            "chooser.confirm",
+            false,
+        ),
         Dialog::Bookmarks(bookmarks) => (
             strings.get("bookmarks.edit_title").to_string(),
             ui::file_list::bookmarks_body(app, bookmarks),
@@ -198,7 +204,10 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
     .width(
         if matches!(
             dialog,
-            Dialog::Conflict { .. } | Dialog::Sync(_) | Dialog::Properties(_)
+            Dialog::Conflict { .. }
+                | Dialog::Sync(_)
+                | Dialog::Properties(_)
+                | Dialog::FolderChooser(_)
         ) {
             CONFLICT_WIDTH
         } else {

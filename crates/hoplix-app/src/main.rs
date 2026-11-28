@@ -8,6 +8,7 @@ mod copy_path;
 mod edits;
 mod file_drop;
 mod file_list;
+mod folder_chooser;
 mod format;
 mod i18n;
 mod icon;

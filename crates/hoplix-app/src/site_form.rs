@@ -2,7 +2,7 @@ use hoplix_core::{
     Bookmarks, ConnectionOptions, FileNameEncoding, FtpMode, MAX_SITE_TRANSFERS, SecretSlot, Site,
     normalize_folder, seconds_from_text, seconds_text,
 };
-use iced::widget::text_editor;
+use iced::widget::{combo_box, text_editor};
 
 use crate::connect_form::{ConnectForm, Field, FormError};
 
@@ -29,6 +29,7 @@ pub struct SiteSecrets {
 pub enum SiteField {
     Name(String),
     Folder(String),
+    GroupPicked(String),
     RemotePath(String),
     LocalPath(String),
     Notes(text_editor::Action),
@@ -64,6 +65,7 @@ pub struct SiteForm {
     pub is_new: bool,
     pub name: String,
     pub folder: String,
+    pub groups: combo_box::State<String>,
     pub connection: ConnectForm,
     pub remote_path: String,
     pub local_path: String,
@@ -170,6 +172,7 @@ impl SiteForm {
             is_new: false,
             name: site.name.clone(),
             folder: site.folder.clone(),
+            groups: combo_box::State::default(),
             connection,
             remote_path: site.remote_path.clone(),
             local_path: site.local_path.clone(),
@@ -201,12 +204,24 @@ impl SiteForm {
         form
     }
 
+    pub fn with_groups(mut self, groups: Vec<String>) -> Self {
+        let current = normalize_folder(&self.folder);
+        let selection = Some(current).filter(|group| !group.is_empty());
+        self.groups = combo_box::State::with_selection(groups, selection.as_ref());
+        self
+    }
+
     // Editing
 
     pub fn apply(&mut self, field: SiteField) {
         match field {
             SiteField::Name(name) => self.name = name,
             SiteField::Folder(folder) => self.folder = folder,
+            SiteField::GroupPicked(group) => {
+                let groups = self.groups.options().to_vec();
+                self.groups = combo_box::State::with_selection(groups, Some(&group));
+                self.folder = group;
+            }
             SiteField::RemotePath(path) => self.remote_path = path,
             SiteField::LocalPath(path) => self.local_path = path,
             SiteField::Notes(action) => self.notes.perform(action),
