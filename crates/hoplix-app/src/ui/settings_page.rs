@@ -3,8 +3,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use hoplix_core::update::CURRENT_VERSION;
 use hoplix_core::{ChecksumMode, MAX_HISTORY_LIMIT, SecretBackend};
 use iced::widget::{
-    Column, Space, button, checkbox, column, container, pick_list, row, rule, scrollable, text,
-    text_input,
+    Column, Space, button, checkbox, column, container, pick_list, responsive, row, rule,
+    scrollable, text, text_input,
 };
 use iced::{Alignment, Element, Length};
 
@@ -18,6 +18,7 @@ use crate::settings::{
     Layout, MAX_PARALLEL_TRANSFERS, MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY, MIN_RETRY_DELAY, RateUnit,
     SpeedLimit, ThemePreference,
 };
+use crate::settings_navigation::{NavigationMessage, PAGE_PADDING, Section};
 use crate::theme;
 use crate::transfer_settings::TransferSetting;
 use crate::ui::Choice;
@@ -25,7 +26,10 @@ use crate::updates::{CheckState, UpdateMessage};
 
 // Constants
 
-pub const SCROLL_ID: &str = "settings-page";
+pub use crate::settings_navigation::SCROLL_ID;
+const CONTENT_WIDTH: f32 = 780.0;
+const NAVIGATION_WIDTH: f32 = 200.0;
+const NAVIGATION_MIN_WIDTH: f32 = 900.0;
 const LABEL_WIDTH: f32 = 160.0;
 const PICKER_WIDTH: f32 = 380.0;
 const AMOUNT_WIDTH: f32 = 140.0;
@@ -36,9 +40,26 @@ const HISTORY_LIMITS: [usize; 7] = [100, 250, 500, 1000, 2500, 5000, MAX_HISTORY
 // Page
 
 pub fn view(app: &Hoplix) -> Element<'_, Message> {
-    let strings = &app.strings;
+    responsive(move |size| {
+        let wide = size.width >= NAVIGATION_MIN_WIDTH;
+        let top = if wide {
+            Space::new().into()
+        } else {
+            picker(app)
+        };
+        let side = if wide {
+            navigation(app)
+        } else {
+            Space::new().into()
+        };
+        column![top, row![side, page(app)].height(Length::Fill)].into()
+    })
+    .into()
+}
+
+fn page(app: &Hoplix) -> Element<'_, Message> {
     let content = column![
-        text(strings.get("settings.title")).size(24),
+        text(app.strings.get("settings.title")).size(24),
         general(app),
         transfers(app),
         connections(app),
@@ -48,16 +69,72 @@ pub fn view(app: &Hoplix) -> Element<'_, Message> {
         updates(app),
     ]
     .spacing(32)
-    .max_width(780);
+    .max_width(CONTENT_WIDTH);
 
     scrollable(
         container(content)
-            .padding(24)
+            .padding(PAGE_PADDING)
             .width(Length::Fill)
             .center_x(Length::Fill),
     )
     .id(SCROLL_ID)
+    .on_scroll(|viewport| Message::SettingsNavigation(NavigationMessage::Scrolled(viewport)))
+    .width(Length::Fill)
     .height(Length::Fill)
+    .into()
+}
+
+// Navigation
+
+fn navigation(app: &Hoplix) -> Element<'_, Message> {
+    let active = app.settings_navigation.active;
+    let entries = Section::ALL.map(|section| {
+        button(text(app.strings.get(section.title_key())))
+            .width(Length::Fill)
+            .padding([6, 10])
+            .style(move |theme, status| theme::navigation_entry(theme, status, section == active))
+            .on_press(Message::SettingsNavigation(NavigationMessage::Jump(
+                section,
+            )))
+            .into()
+    });
+    row![
+        scrollable(
+            Column::with_children(entries)
+                .spacing(2)
+                .padding([PAGE_PADDING, 12.0]),
+        )
+        .width(NAVIGATION_WIDTH)
+        .height(Length::Fill),
+        rule::vertical(1),
+    ]
+    .into()
+}
+
+fn picker(app: &Hoplix) -> Element<'_, Message> {
+    let sections: Vec<Choice<Section>> = Section::ALL
+        .into_iter()
+        .map(|value| Choice {
+            value,
+            label: app.strings.get(value.title_key()).to_string(),
+        })
+        .collect();
+    let current = selected(&sections, &app.settings_navigation.active);
+    column![
+        container(
+            container(
+                pick_list(sections, current, |choice| {
+                    Message::SettingsNavigation(NavigationMessage::Jump(choice.value))
+                })
+                .width(Length::Fill),
+            )
+            .max_width(CONTENT_WIDTH),
+        )
+        .padding([12.0, PAGE_PADDING])
+        .width(Length::Fill)
+        .center_x(Length::Fill),
+        rule::horizontal(1),
+    ]
     .into()
 }
 
@@ -106,7 +183,8 @@ fn general(app: &Hoplix) -> Element<'_, Message> {
     let selected_layout = selected(&layouts, &app.settings.layout);
 
     section(
-        strings.get("settings.section.general"),
+        strings,
+        Section::General,
         vec![
             setting(
                 strings.get("settings.theme"),
@@ -159,7 +237,8 @@ fn transfers(app: &Hoplix) -> Element<'_, Message> {
     let strings = &app.strings;
     let settings = &app.settings;
     section(
-        strings.get("settings.section.transfers"),
+        strings,
+        Section::Transfers,
         vec![
             setting(
                 strings.get("settings.parallel_transfers"),
@@ -292,7 +371,8 @@ fn connections(app: &Hoplix) -> Element<'_, Message> {
     let selected_delay = selected(&delays, &settings.retry_delay);
 
     section(
-        strings.get("settings.section.connections"),
+        strings,
+        Section::Connections,
         vec![
             setting(
                 strings.get("settings.retries"),
@@ -373,13 +453,14 @@ fn passwords(app: &Hoplix) -> Element<'_, Message> {
     if app.services.portable {
         rows.push(hint(strings.get("settings.secrets.portable")));
     }
-    section(strings.get("settings.section.passwords"), rows)
+    section(strings, Section::Passwords, rows)
 }
 
 fn editor(app: &Hoplix) -> Element<'_, Message> {
     let strings = &app.strings;
     section(
-        strings.get("settings.section.editor"),
+        strings,
+        Section::Editor,
         vec![
             setting(
                 strings.get("settings.editor"),
@@ -420,7 +501,8 @@ fn preview(app: &Hoplix) -> Element<'_, Message> {
         .collect();
     let current = selected(&limits, &app.settings.preview_limit);
     section(
-        strings.get("settings.section.preview"),
+        strings,
+        Section::Preview,
         vec![
             setting(
                 strings.get("settings.preview.limit"),
@@ -482,7 +564,8 @@ fn updates(app: &Hoplix) -> Element<'_, Message> {
             |time| local_time::format(&time, strings.get("date.format")),
         );
     section(
-        strings.get("settings.section.updates"),
+        strings,
+        Section::Updates,
         vec![
             checkbox_row(
                 checkbox(app.settings.update_check)
@@ -568,13 +651,22 @@ fn speed_limit<'a>(
 
 // Layout
 
-fn section<'a>(title: &'a str, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    column![
-        text(title).size(18).style(text::primary),
-        rule::horizontal(1),
-        Column::with_children(rows).spacing(16),
-    ]
-    .spacing(12)
+fn section<'a>(
+    strings: &'a Strings,
+    section: Section,
+    rows: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    container(
+        column![
+            text(strings.get(section.title_key()))
+                .size(18)
+                .style(text::primary),
+            rule::horizontal(1),
+            Column::with_children(rows).spacing(16),
+        ]
+        .spacing(12),
+    )
+    .id(section.id())
     .into()
 }
 

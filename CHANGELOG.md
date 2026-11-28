@@ -4,6 +4,20 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Changed
+
+- The settings page has a list of its sections on the left: a click scrolls to the section, and the section you are looking at is highlighted while you scroll. In narrow windows a section picker at the top replaces the list.
+
+### Deutsch
+
+#### Geändert
+
+- Die Einstellungsseite hat links eine Liste ihrer Abschnitte: Ein Klick scrollt zum Abschnitt, und beim Scrollen ist der Abschnitt hervorgehoben, den du gerade siehst. In schmalen Fenstern ersetzt eine Abschnittsauswahl oben die Liste.
+
 ## [0.6.1] – 2026-11-28
 
 ### English
