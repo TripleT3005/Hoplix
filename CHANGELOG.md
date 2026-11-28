@@ -39,6 +39,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli`: pressing Ctrl+C at a hidden sign-in question no longer leaves the terminal without echo (on Windows the console kept the setting for every program started afterwards). A console that already had echo switched off gets it back.
 - `hoplix-cli` on Windows prints one line break after a hidden answer instead of two.
 - If the system keyring cannot store a password, for example when the Secret Service is not running on Linux, the site no longer claims a saved password: “Save password” stays unticked, Hoplix asks for the password when connecting and suggests the master password store under Settings → Passwords. If a saved password cannot be read, Hoplix asks for it and keeps it marked as saved. Switching to a master password now works even while the keyring is unavailable.
+- `hoplix-cli sync` creates every missing level of the target folder instead of failing with "not found" when more than the last folder is missing, on every kind of server. `get`, `put` and `cp` also create missing parent folders of the target.
+- `hoplix-cli sync --dry-run` into a folder that does not exist yet no longer claims that local folders, SFTP or FTP cannot keep modification times.
+- FTP: `hoplix-cli stat` and the properties dialog show the modification time also on servers without MLST, such as vsftpd; it is read with MDTM.
 
 #### Security
 
@@ -78,6 +81,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli`: Strg+C bei einer verdeckten Anmeldefrage lässt das Terminal nicht mehr ohne Echo zurück (unter Windows behielt die Konsole die Einstellung für alle danach gestarteten Programme). Eine Konsole, bei der das Echo schon ausgeschaltet war, bekommt es zurück.
 - `hoplix-cli` gibt unter Windows nach einer verdeckten Antwort einen Zeilenumbruch aus statt zwei.
 - Kann der Schlüsselbund des Systems ein Passwort nicht speichern, etwa weil unter Linux kein Secret Service läuft, gibt der Server nicht mehr vor, ein Passwort gespeichert zu haben: „Passwort speichern“ bleibt abgewählt, Hoplix fragt beim Verbinden nach dem Passwort und schlägt den Speicher mit Master-Passwort unter Einstellungen → Passwörter vor. Lässt sich ein gespeichertes Passwort nicht lesen, fragt Hoplix danach und lässt es als gespeichert markiert. Der Wechsel zum Master-Passwort klappt jetzt auch, solange der Schlüsselbund nicht verfügbar ist.
+- `hoplix-cli sync` legt alle fehlenden Ebenen des Zielordners an, statt mit „not found“ abzubrechen, wenn mehr als der letzte Ordner fehlt, bei jeder Art von Server. Auch `get`, `put` und `cp` legen fehlende übergeordnete Ordner des Ziels an.
+- `hoplix-cli sync --dry-run` in einen noch nicht vorhandenen Ordner behauptet nicht mehr, dass lokale Ordner, SFTP oder FTP keine Änderungszeiten übernehmen können.
+- FTP: `hoplix-cli stat` und der Eigenschaften-Dialog zeigen die Änderungszeit auch bei Servern ohne MLST wie vsftpd; sie wird per MDTM gelesen.
 
 #### Sicherheit
 

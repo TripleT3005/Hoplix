@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
+use crate::file_system::ensure_directory;
 use crate::rate::RateLimiter;
 use crate::{
     ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, can_resume, fallback_name,
@@ -1531,16 +1532,6 @@ async fn scan(
         is_directory: true,
         rejected,
     }))
-}
-
-async fn ensure_directory(file_system: &dyn FileSystem, path: &str) -> Result<()> {
-    match file_system.create_directory(path).await {
-        Ok(()) => Ok(()),
-        Err(error) => match file_system.metadata(path).await {
-            Ok(entry) if entry.is_directory() => Ok(()),
-            _ => Err(error),
-        },
-    }
 }
 
 async fn copy_stream(
