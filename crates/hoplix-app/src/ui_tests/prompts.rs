@@ -93,6 +93,34 @@ fn repeated_questions_say_the_answer_was_not_accepted() {
 }
 
 #[test]
+fn a_code_asked_again_after_a_wrong_code_shows_the_hint() {
+    let mut harness = Harness::new("prompt-code-again");
+    let hint = "The server did not accept the answer and asks again.";
+    let code = [("Verification code: ", false)];
+    let mut first = ask(
+        &mut harness,
+        request("demo@files.example.test", false, &code),
+    );
+    assert!(!harness.contains(hint));
+    let wrong = test_password();
+    harness.type_text(&wrong);
+    harness.key(Named::Enter);
+    assert_eq!(answered(&mut first), Some(Some(vec![wrong])));
+    assert!(harness.app.dialog.is_none());
+
+    let mut again = request("demo@files.example.test", false, &code);
+    again.repeated = true;
+    let mut second = ask(&mut harness, again);
+    assert!(harness.has(hint));
+    assert!(harness.has("Verification code:"));
+    assert!(!harness.has("Password:"));
+    let right = test_password();
+    harness.type_text(&right);
+    harness.click("Sign in");
+    assert_eq!(answered(&mut second), Some(Some(vec![right])));
+}
+
+#[test]
 fn jump_host_prompts_name_the_hop_and_enter_confirms() {
     let mut harness = Harness::new("prompt-jump");
     let mut answer = ask(

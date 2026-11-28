@@ -188,7 +188,7 @@ fn decode(text: &str) -> Result<String, String> {
             let value = text
                 .get(index + 1..index + 3)
                 .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .ok_or_else(|| format!("invalid escape in {text}"))?;
+                .ok_or_else(|| format!("invalid escape in {text} (write % as %25)"))?;
             result.push(value);
             index += 3;
         } else {
@@ -243,6 +243,12 @@ mod tests {
         assert_eq!(target.host, "::1");
         assert_eq!(target.port, 2200);
         assert_eq!(remote("sftp://demo@[fe80::1]/").port, 22);
+        let error = Target::parse("sftp://demo@host/~/100%.txt").expect_err("accepted");
+        assert!(error.contains("write % as %25"), "{error}");
+        assert_eq!(
+            remote("sftp://demo@host/~/100%25.txt").path,
+            RemotePath::Home("100%.txt".to_string())
+        );
     }
 
     #[test]

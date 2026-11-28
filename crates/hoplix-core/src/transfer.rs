@@ -125,6 +125,7 @@ pub struct JobSnapshot {
     pub is_directory: bool,
     pub status: JobStatus,
     pub transferred: u64,
+    pub existing_bytes: u64,
     pub total: Option<u64>,
     pub files_done: usize,
     pub files_total: Option<usize>,
@@ -552,6 +553,7 @@ impl TransferQueue {
                 JobStatus::Queued
             },
             transferred: 0,
+            existing_bytes: 0,
             total: None,
             files_done: 0,
             files_total: None,
@@ -942,6 +944,7 @@ impl TransferQueue {
                         job.snapshot.files_done = done.clone().count();
                         job.completed_bytes = done.sum();
                         job.snapshot.transferred = job.completed_bytes;
+                        job.snapshot.existing_bytes = job.completed_bytes;
                     }
                 }
                 job.plan = Some(plan);
@@ -1006,6 +1009,7 @@ impl TransferQueue {
                     job.snapshot.files_done += 1;
                     if skipped {
                         job.snapshot.skipped += 1;
+                        job.snapshot.existing_bytes += size;
                     }
                 }
             });
@@ -1043,6 +1047,9 @@ impl TransferQueue {
             Resolution::Copy { path, offset } => (path, if resumable { offset } else { 0 }),
         };
         self.change(id, |job| {
+            if !job.partial.contains_key(target) {
+                job.snapshot.existing_bytes += offset;
+            }
             job.partial.insert(target.to_string(), path.clone());
             if !job.snapshot.is_directory {
                 job.snapshot.target_path.clone_from(&path);
@@ -1861,11 +1868,11 @@ mod tests {
         let queue = TransferQueue::default();
         let mut events = start(&queue);
 
-        for (policy, before, after) in [
-            (ConflictPolicy::Skip, &b"old"[..], &b"old"[..]),
-            (ConflictPolicy::Overwrite, b"old", b"0123456789"),
-            (ConflictPolicy::Resume, b"0123", b"0123456789"),
-            (ConflictPolicy::Resume, b"ABCDEFGHIJKL", b"0123456789"),
+        for (policy, before, after, existing_bytes) in [
+            (ConflictPolicy::Skip, &b"old"[..], &b"old"[..], 10),
+            (ConflictPolicy::Overwrite, b"old", b"0123456789", 0),
+            (ConflictPolicy::Resume, b"0123", b"0123456789", 4),
+            (ConflictPolicy::Resume, b"ABCDEFGHIJKL", b"0123456789", 0),
         ] {
             std::fs::write(&existing, before).expect("writing failed");
             queue.set_policy(policy);
@@ -1878,6 +1885,8 @@ mod tests {
                 "{policy:?}"
             );
             assert_eq!(done.skipped, usize::from(policy == ConflictPolicy::Skip));
+            assert_eq!(done.transferred, 10, "{policy:?}");
+            assert_eq!(done.existing_bytes, existing_bytes, "{policy:?}");
         }
 
         queue.set_policy(ConflictPolicy::Rename);
@@ -2509,6 +2518,7 @@ mod tests {
             is_directory: false,
             status: JobStatus::Running,
             transferred: 1000,
+            existing_bytes: 0,
             total: Some(5000),
             files_done: 0,
             files_total: Some(1),
