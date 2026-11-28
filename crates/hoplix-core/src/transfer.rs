@@ -8,7 +8,8 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use crate::rate::RateLimiter;
 use crate::{
-    ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, can_resume, verify_copy,
+    ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, can_resume, fallback_name,
+    is_safe_name, shown_child, verify_copy,
 };
 
 // Constants
@@ -130,6 +131,7 @@ pub struct JobSnapshot {
     pub files_done: usize,
     pub files_total: Option<usize>,
     pub skipped: usize,
+    pub rejected: Vec<String>,
     pub bytes_per_second: f64,
     pub current_file: Option<String>,
     pub checksum: Option<Verification>,
@@ -532,10 +534,7 @@ impl TransferQueue {
         options: JobOptions,
         restore: Option<ResumePoint>,
     ) -> JobId {
-        let name = request
-            .target_name
-            .clone()
-            .unwrap_or_else(|| request.source.file_name(&request.source_path).to_string());
+        let name = job_name(&request);
         let target_path = request.target.join(&request.target_directory, &name);
         let direction = TransferDirection::of(request.source.as_ref(), request.target.as_ref());
         let mut state = self.state();
@@ -558,6 +557,7 @@ impl TransferQueue {
             files_done: 0,
             files_total: None,
             skipped: 0,
+            rejected: Vec::new(),
             bytes_per_second: 0.0,
             current_file: None,
             checksum: None,
@@ -631,10 +631,7 @@ impl TransferQueue {
                 TransferDirection::of(job.request.source.as_ref(), job.request.target.as_ref());
             if job.plan.is_none() {
                 let request = &job.request;
-                job.snapshot.name = request
-                    .target_name
-                    .clone()
-                    .unwrap_or_else(|| request.source.file_name(&request.source_path).to_string());
+                job.snapshot.name = job_name(request);
                 job.snapshot.target_path = request
                     .target
                     .join(&request.target_directory, &job.snapshot.name);
@@ -902,21 +899,34 @@ impl TransferQueue {
     // Execution
 
     async fn execute(&self, id: JobId) -> Result<Outcome> {
-        let Some((request, mut control, target_root, planned, direction)) =
-            self.with_job(id, |job| {
-                (
-                    job.request.clone(),
-                    job.control.subscribe(),
-                    job.snapshot.target_path.clone(),
-                    job.plan.is_some(),
-                    job.direction,
-                )
-            })
-        else {
+        let Some((request, mut control, name, planned, direction)) = self.with_job(id, |job| {
+            (
+                job.request.clone(),
+                job.control.subscribe(),
+                job.snapshot.name.clone(),
+                job.plan.is_some(),
+                job.direction,
+            )
+        }) else {
             return Ok(Outcome::Interrupted(Control::Cancel));
         };
         if !planned {
-            let Some((plan, is_directory)) = scan(&request, &target_root, &control).await? else {
+            let target_root = request
+                .target
+                .child(&request.target_directory, &name)
+                .map_err(|_| {
+                    let shown = match &request.target_name {
+                        Some(_) => name.clone(),
+                        None => request.source_path.clone(),
+                    };
+                    Error::new(ErrorKind::InvalidName, shown)
+                })?;
+            let Some(Scan {
+                plan,
+                is_directory,
+                rejected,
+            }) = scan(&request, &target_root, &control).await?
+            else {
                 return Ok(Outcome::Interrupted(*control.borrow()));
             };
             let total = plan
@@ -951,6 +961,7 @@ impl TransferQueue {
                 job.snapshot.is_directory = is_directory;
                 job.snapshot.total = Some(total);
                 job.snapshot.files_total = Some(files);
+                job.snapshot.rejected = rejected;
                 job.snapshot.status = JobStatus::Running;
             });
         }
@@ -967,7 +978,13 @@ impl TransferQueue {
                 })
                 .flatten()
             else {
-                return Ok(Outcome::Completed);
+                let rejected = self
+                    .with_job(id, |job| job.snapshot.rejected.clone())
+                    .unwrap_or_default();
+                if rejected.is_empty() {
+                    return Ok(Outcome::Completed);
+                }
+                return Err(Error::new(ErrorKind::InvalidName, rejected.join(", ")));
             };
             let mut skipped = false;
             match &item {
@@ -1420,11 +1437,32 @@ async fn wait_for_cancel(control: &mut watch::Receiver<Control>) -> Control {
     }
 }
 
+fn job_name(request: &TransferRequest) -> String {
+    if let Some(name) = &request.target_name {
+        return name.clone();
+    }
+    let source = request.source.as_ref();
+    let name = source.file_name(&request.source_path);
+    if source.parent(&request.source_path).is_none()
+        && !is_safe_name(name)
+        && let Some(fallback) = source.root_name().and_then(|root| fallback_name(&root))
+    {
+        return fallback;
+    }
+    name.to_string()
+}
+
+struct Scan {
+    plan: Vec<Item>,
+    is_directory: bool,
+    rejected: Vec<String>,
+}
+
 async fn scan(
     request: &TransferRequest,
     target_root: &str,
     control: &watch::Receiver<Control>,
-) -> Result<Option<(Vec<Item>, bool)>> {
+) -> Result<Option<Scan>> {
     let source = request.source.as_ref();
     let target = request.target.as_ref();
     let root = source.metadata(&request.source_path).await?;
@@ -1435,11 +1473,16 @@ async fn scan(
             size: root.size.unwrap_or(0),
             modified: root.modified,
         };
-        return Ok(Some((vec![item], false)));
+        return Ok(Some(Scan {
+            plan: vec![item],
+            is_directory: false,
+            rejected: Vec::new(),
+        }));
     }
     let mut plan = vec![Item::Directory {
         target: target_root.to_string(),
     }];
+    let mut rejected = Vec::new();
     let mut pending = VecDeque::from([(request.source_path.clone(), target_root.to_string(), 0)]);
     while let Some((source_directory, target_directory, depth)) = pending.pop_front() {
         if *control.borrow() != Control::Run {
@@ -1452,8 +1495,17 @@ async fn scan(
             crate::SortOrder::Ascending,
         );
         for entry in entries {
-            let source_path = source.join(&source_directory, &entry.name);
-            let target_path = target.join(&target_directory, &entry.name);
+            let paths = source
+                .child(&source_directory, &entry.name)
+                .and_then(|source_path| {
+                    target
+                        .child(&target_directory, &entry.name)
+                        .map(|target_path| (source_path, target_path))
+                });
+            let Ok((source_path, target_path)) = paths else {
+                rejected.push(shown_child(source, &source_directory, &entry.name));
+                continue;
+            };
             if entry.is_directory() {
                 if depth >= MAX_DEPTH || entry.is_link {
                     continue;
@@ -1472,7 +1524,11 @@ async fn scan(
             }
         }
     }
-    Ok(Some((plan, true)))
+    Ok(Some(Scan {
+        plan,
+        is_directory: true,
+        rejected,
+    }))
 }
 
 async fn ensure_directory(file_system: &dyn FileSystem, path: &str) -> Result<()> {
@@ -1734,6 +1790,10 @@ mod tests {
 
         fn join(&self, base: &str, name: &str) -> String {
             LocalFileSystem.join(base, name)
+        }
+
+        fn child(&self, base: &str, name: &str) -> Result<String> {
+            LocalFileSystem.child(base, name)
         }
 
         fn parent(&self, path: &str) -> Option<String> {
@@ -2506,6 +2566,324 @@ mod tests {
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 
+    // Unsafe names
+
+    #[derive(Debug, Default)]
+    struct ListedServer {
+        label: String,
+        folders: HashMap<String, Vec<Entry>>,
+    }
+
+    impl ListedServer {
+        fn with(mut self, folder: &str, entries: Vec<Entry>) -> Self {
+            self.folders.insert(folder.to_string(), entries);
+            self
+        }
+    }
+
+    fn listed(name: &str, kind: crate::EntryKind) -> Entry {
+        Entry {
+            name: name.to_string(),
+            kind,
+            size: (kind == crate::EntryKind::File).then_some(name.len() as u64),
+            modified: None,
+            is_link: false,
+            permissions: None,
+            owner: None,
+        }
+    }
+
+    fn listed_file(name: &str) -> Entry {
+        listed(name, crate::EntryKind::File)
+    }
+
+    fn listed_folder(name: &str) -> Entry {
+        listed(name, crate::EntryKind::Directory)
+    }
+
+    impl FileSystem for ListedServer {
+        fn label(&self) -> Option<String> {
+            if self.label.is_empty() {
+                Some("demo@files.example.test".to_string())
+            } else {
+                Some(self.label.clone())
+            }
+        }
+
+        fn home(&self) -> BoxFuture<'_, Result<String>> {
+            Box::pin(async { Ok("/".to_string()) })
+        }
+
+        fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
+            let found = self
+                .folders
+                .get(path)
+                .cloned()
+                .ok_or_else(|| Error::new(ErrorKind::NotFound, path));
+            Box::pin(async move { found })
+        }
+
+        fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
+            let name = self.file_name(path).to_string();
+            let entry = if self.folders.contains_key(path) {
+                listed_folder(&name)
+            } else {
+                listed_file(&name)
+            };
+            Box::pin(async move { Ok(entry) })
+        }
+
+        fn create_directory(&self, path: &str) -> BoxFuture<'_, Result<()>> {
+            let path = path.to_string();
+            Box::pin(async move { Err(Error::new(ErrorKind::Unsupported, path)) })
+        }
+
+        fn remove_file(&self, path: &str) -> BoxFuture<'_, Result<()>> {
+            self.create_directory(path)
+        }
+
+        fn remove_directory(&self, path: &str) -> BoxFuture<'_, Result<()>> {
+            self.create_directory(path)
+        }
+
+        fn rename(&self, from: &str, _to: &str) -> BoxFuture<'_, Result<()>> {
+            self.create_directory(from)
+        }
+
+        fn open_read(&self, path: &str, _offset: u64) -> BoxFuture<'_, Result<Reader>> {
+            let bytes = self.file_name(path).as_bytes().to_vec();
+            Box::pin(async move { Ok(Box::new(std::io::Cursor::new(bytes)) as Reader) })
+        }
+
+        fn open_write(&self, path: &str, _offset: u64) -> BoxFuture<'_, Result<Writer>> {
+            let path = path.to_string();
+            Box::pin(async move { Err(Error::new(ErrorKind::Unsupported, path)) })
+        }
+
+        fn join(&self, base: &str, name: &str) -> String {
+            crate::sftp::join_posix(base, name)
+        }
+
+        fn parent(&self, path: &str) -> Option<String> {
+            crate::sftp::parent_posix(path)
+        }
+    }
+
+    fn files_below(directory: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut pending = vec![directory.to_path_buf()];
+        while let Some(folder) = pending.pop() {
+            for item in std::fs::read_dir(&folder)
+                .expect("listing failed")
+                .flatten()
+            {
+                let path = item.path();
+                if path.is_dir() {
+                    pending.push(path.clone());
+                }
+                found.push(path);
+            }
+        }
+        found.sort();
+        found
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn folder_downloads_skip_names_that_leave_the_target() {
+        let directory = temporary_directory("unsafe-names");
+        let absolute = text(&directory.join("abs-escape.txt"));
+        let target = directory.join("data").join("sub");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let server = ListedServer::default()
+            .with(
+                "/trav",
+                vec![
+                    listed_file("good.txt"),
+                    listed_folder("inner"),
+                    listed_folder(".."),
+                    listed_folder("."),
+                    listed_folder(""),
+                    listed_file("../dotdot.txt"),
+                    listed_file("a/b.txt"),
+                    listed_file("..\\escape.txt"),
+                    listed_file(&absolute),
+                    listed_file("what?.txt"),
+                    listed_file("a:b"),
+                    listed_file("CON"),
+                    listed_file("trailing."),
+                ],
+            )
+            .with("/trav/inner", vec![listed_file("deep.txt")])
+            .with("/trav/..", vec![listed_file("dotdot.txt")])
+            .with("/", vec![listed_file("dotdot.txt")]);
+        let before = files_below(&directory);
+
+        let queue = TransferQueue::default();
+        let mut events = start(&queue);
+        let id = queue.add(TransferRequest {
+            source: Arc::new(server),
+            source_path: "/trav".to_string(),
+            target: local(),
+            target_directory: text(&target),
+            target_name: None,
+        });
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+
+        let JobStatus::Failed(error) = &done.status else {
+            panic!("the skipped names were not reported: {:?}", done.status);
+        };
+        assert_eq!(error.kind(), ErrorKind::InvalidName);
+        let copied = target.join("trav");
+        assert_eq!(
+            std::fs::read(copied.join("good.txt")).expect("good.txt missing"),
+            b"good.txt"
+        );
+        assert_eq!(
+            std::fs::read(copied.join("inner").join("deep.txt")).expect("deep.txt missing"),
+            b"deep.txt"
+        );
+        let mut rejected = vec![
+            "/trav/..",
+            "/trav/.",
+            "/trav/",
+            "/trav/../dotdot.txt",
+            "/trav/a/b.txt",
+        ];
+        let absolute_shown = format!("/trav/{absolute}");
+        rejected.push(&absolute_shown);
+        if cfg!(windows) {
+            rejected.extend([
+                "/trav/..\\escape.txt",
+                "/trav/what?.txt",
+                "/trav/a:b",
+                "/trav/CON",
+                "/trav/trailing.",
+            ]);
+        }
+        let mut reported = done.rejected.clone();
+        reported.sort();
+        rejected.sort_unstable();
+        assert_eq!(reported, rejected);
+        for path in &done.rejected {
+            assert!(error.detail().contains(path.as_str()), "{path}");
+        }
+
+        let after = files_below(&directory);
+        let outside: Vec<&PathBuf> = after
+            .iter()
+            .filter(|path| !before.contains(path) && !path.starts_with(&copied))
+            .collect();
+        assert!(
+            outside.is_empty(),
+            "written outside the target: {outside:?}"
+        );
+        assert!(!directory.join("data").join("dotdot.txt").exists());
+        assert!(!directory.join("data").join("escape.txt").exists());
+        assert!(!Path::new(&absolute).exists());
+        let expected = if cfg!(windows) { 2 } else { 7 };
+        assert_eq!(done.files_done, expected);
+
+        queue.retry(id);
+        let again = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert!(
+            matches!(&again.status, JobStatus::Failed(error) if error.kind() == ErrorKind::InvalidName)
+        );
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn server_roots_are_downloaded_under_the_host_name() {
+        let directory = temporary_directory("server-root");
+        let target = directory.join("target");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let server = ListedServer::default()
+            .with("/", vec![listed_file("top.txt"), listed_folder("docs")])
+            .with("/docs", vec![listed_file("a.txt")]);
+
+        let queue = TransferQueue::default();
+        let mut events = start(&queue);
+        let id = queue.add(TransferRequest {
+            source: Arc::new(server),
+            source_path: "/".to_string(),
+            target: local(),
+            target_directory: text(&target),
+            target_name: None,
+        });
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert_eq!(done.status, JobStatus::Completed);
+        assert_eq!(done.name, "files.example.test");
+        let copied = target.join("files.example.test");
+        assert_eq!(done.target_path, text(&copied));
+        assert_eq!(
+            std::fs::read(copied.join("top.txt")).expect("top.txt missing"),
+            b"top.txt"
+        );
+        assert!(copied.join("docs").join("a.txt").is_file());
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn root_names_come_from_the_label_and_are_made_safe() {
+        let named = |label: &'static str, path: &str, target_name: Option<&str>| {
+            job_name(&TransferRequest {
+                source: Arc::new(ListedServer {
+                    label: label.to_string(),
+                    ..ListedServer::default()
+                }),
+                source_path: path.to_string(),
+                target: local(),
+                target_directory: String::new(),
+                target_name: target_name.map(str::to_string),
+            })
+        };
+        assert_eq!(
+            named("demo@files.example.test", "/", None),
+            "files.example.test"
+        );
+        assert_eq!(
+            named("demo@files.example.test:2222", "/", None),
+            "files.example.test_2222"
+        );
+        assert_eq!(named("demo@::1:2222", "/", None), "__1_2222");
+        assert_eq!(named("demo@files.example.test", "/docs", None), "docs");
+        assert_eq!(named("demo@files.example.test", "/docs/..", None), "..");
+        assert_eq!(named("demo@files.example.test", "/", Some("copy")), "copy");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn single_downloads_with_unsafe_names_fail_before_writing() {
+        let directory = temporary_directory("unsafe-single");
+        let target = directory.join("data").join("sub");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let server: Arc<dyn FileSystem> =
+            Arc::new(ListedServer::default().with("/trav", vec![listed_folder("..")]));
+        let before = files_below(&directory);
+
+        let queue = TransferQueue::default();
+        let mut events = start(&queue);
+        let mut names = vec!["/trav/..", "/trav/."];
+        if cfg!(windows) {
+            names.extend(["/trav/what?.txt", "/trav/a:b", "/trav/CON"]);
+        }
+        for source_path in names {
+            let id = queue.add(TransferRequest {
+                source: Arc::clone(&server),
+                source_path: source_path.to_string(),
+                target: local(),
+                target_directory: text(&target),
+                target_name: None,
+            });
+            let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+            assert!(
+                matches!(&done.status, JobStatus::Failed(error) if error.kind() == ErrorKind::InvalidName),
+                "{source_path}: {:?}",
+                done.status
+            );
+        }
+        assert_eq!(files_below(&directory), before);
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
     // Progress
 
     #[test]
@@ -2523,6 +2901,7 @@ mod tests {
             files_done: 0,
             files_total: Some(1),
             skipped: 0,
+            rejected: Vec::new(),
             bytes_per_second: 400.0,
             current_file: None,
             checksum: None,

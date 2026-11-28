@@ -25,6 +25,7 @@ pub enum Mark {
     OlderHere,
     SizeDiffers,
     KindDiffers,
+    InvalidName,
     ContentDiffers,
     Equal,
 }
@@ -116,7 +117,7 @@ impl Mark {
             Self::NewerHere => "»",
             Self::OlderHere => "«",
             Self::SizeDiffers => "≠",
-            Self::KindDiffers => "!",
+            Self::KindDiffers | Self::InvalidName => "!",
             Self::ContentDiffers => "•",
             Self::Equal => "",
         }
@@ -129,6 +130,7 @@ impl Mark {
             Self::OlderHere => "compare.mark.older",
             Self::SizeDiffers => "compare.mark.size",
             Self::KindDiffers => "compare.mark.kind",
+            Self::InvalidName => "compare.mark.invalid_name",
             Self::ContentDiffers => "compare.mark.content",
             Self::Equal => "compare.mark.equal",
         }
@@ -169,6 +171,7 @@ impl Comparison {
             CompareStatus::NewerRight => Mark::OlderHere,
             CompareStatus::SizeDiffers => Mark::SizeDiffers,
             CompareStatus::KindDiffers => Mark::KindDiffers,
+            CompareStatus::InvalidName => Mark::InvalidName,
             CompareStatus::Equal if self.changed_folders.contains(&entry.name) => {
                 Mark::ContentDiffers
             }
@@ -190,7 +193,9 @@ impl Comparison {
                 CompareStatus::OnlyRight => counts.only_right += 1,
                 CompareStatus::NewerLeft => counts.newer_left += 1,
                 CompareStatus::NewerRight => counts.newer_right += 1,
-                CompareStatus::SizeDiffers | CompareStatus::KindDiffers => counts.different += 1,
+                CompareStatus::SizeDiffers
+                | CompareStatus::KindDiffers
+                | CompareStatus::InvalidName => counts.different += 1,
                 CompareStatus::Equal if self.changed_folders.contains(name) => {
                     counts.different += 1;
                 }

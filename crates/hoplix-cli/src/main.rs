@@ -18,8 +18,9 @@ use hoplix_core::{
     Site, SiteExport, SiteList, SortKey, SortOrder, SpeedLimits, SyncAction, SyncDirection,
     SyncEndpoint, SyncMode, SyncOptions, SyncPlan, TransferEvent, TransferQueue, TransferRequest,
     TrustStore, Vault, Verification, Writer, can_resume, config_dir, decrypt_export,
-    encrypt_export, jump_secret_name, mode_text, permission_text, proxy_secret_name,
-    remove_recursive, secret_name, set_permissions_with, sort_entries, unlock_vault, utc_date,
+    encrypt_export, is_safe_name, jump_secret_name, mode_text, permission_text, proxy_secret_name,
+    remove_recursive, secret_name, set_permissions_with, shown_child, sort_entries, unlock_vault,
+    utc_date,
 };
 
 use arguments::{Command, Invocation, Options, USAGE};
@@ -97,6 +98,14 @@ async fn run(invocation: Invocation) -> Result<(), String> {
                 .await
                 .map_err(describe)?;
             sort_entries(&mut entries, SortKey::Name, SortOrder::Ascending);
+            let file_system = opened.file_system.as_ref();
+            entries.retain(|entry| {
+                let safe = is_safe_name(&entry.name);
+                if !safe {
+                    warn_skipped(&shown_child(file_system, &opened.path, &entry.name));
+                }
+                safe
+            });
             for entry in entries {
                 let kind = match (entry.is_directory(), entry.is_link) {
                     (true, false) => "d",
@@ -371,6 +380,23 @@ async fn transfer(
                 println!("{}", completed_line(&job));
                 break Ok(());
             }
+            JobStatus::Failed(error)
+                if error.kind() == ErrorKind::InvalidName && !job.rejected.is_empty() =>
+            {
+                if interactive {
+                    eprint!("\r\x1b[2K");
+                }
+                for path in &job.rejected {
+                    warn_skipped(path);
+                }
+                println!(
+                    "{} file(s), {} bytes copied to {}",
+                    job.files_done - job.skipped,
+                    job.transferred,
+                    job.target_path
+                );
+                break Err(skipped_summary(job.rejected.len()));
+            }
             JobStatus::Failed(error) => {
                 if interactive {
                     eprintln!();
@@ -473,6 +499,7 @@ fn status_word(status: CompareStatus) -> &'static str {
         CompareStatus::NewerRight => "newer-second",
         CompareStatus::SizeDiffers => "size",
         CompareStatus::KindDiffers => "type",
+        CompareStatus::InvalidName => "invalid-name",
         CompareStatus::Equal => "equal",
     }
 }
@@ -535,8 +562,20 @@ async fn synchronise(
         }
     }
     println!("{}", plan_summary(&plan));
+    if !options.dry_run {
+        for path in &plan.rejected {
+            warn_skipped(path);
+        }
+    }
+    let rejected = || {
+        if plan.rejected.is_empty() || options.dry_run {
+            Ok(())
+        } else {
+            Err(skipped_summary(plan.rejected.len()))
+        }
+    };
     if options.dry_run || plan.is_empty() {
-        return Ok(());
+        return rejected();
     }
     let parallelism = [source.max_transfers, target.max_transfers]
         .into_iter()
@@ -550,7 +589,15 @@ async fn synchronise(
         Err(error) => Err(describe(error)),
     };
     driver.abort();
-    result
+    result.and_then(|()| rejected())
+}
+
+fn warn_skipped(path: &str) {
+    eprintln!("hoplix-cli: skipped, the name is not allowed here: {path}");
+}
+
+fn skipped_summary(count: usize) -> String {
+    format!("{count} name(s) were skipped because they are not allowed here")
 }
 
 fn missing_folder_line(path: &str) -> String {
@@ -629,6 +676,11 @@ fn plan_lines(plan: &SyncPlan) -> Vec<String> {
             .iter()
             .map(|path| format!("skip      {path} (file and folder with the same name)")),
     );
+    lines.extend(
+        plan.rejected
+            .iter()
+            .map(|path| format!("skip      {path} (name not allowed here)")),
+    );
     lines
 }
 
@@ -640,6 +692,12 @@ fn plan_summary(plan: &SyncPlan) -> String {
     );
     if summary.conflicts > 0 {
         text.push_str(&format!(", {} skipped", summary.conflicts));
+    }
+    if summary.rejected > 0 {
+        text.push_str(&format!(
+            ", {} skipped because the name is not allowed here",
+            summary.rejected
+        ));
     }
     text
 }
@@ -1352,6 +1410,7 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
         ErrorKind::ChecksumMismatch => {
             format!("the checksum of the copy does not match the original: {detail}")
         }
+        ErrorKind::InvalidName => format!("skipped, the name is not allowed here: {detail}"),
         ErrorKind::Unsupported => format!("not supported here: {detail}"),
         ErrorKind::Other => detail.to_string(),
     }
@@ -1360,7 +1419,155 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hoplix_core::HostAddress;
+    use hoplix_core::{BoxFuture, Entry, HostAddress, Reader, Writer};
+
+    // Server roots
+
+    #[derive(Debug)]
+    struct Mapped {
+        base: PathBuf,
+    }
+
+    impl Mapped {
+        fn local(&self, path: &str) -> String {
+            self.base
+                .join(path.trim_start_matches('/'))
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
+
+    impl FileSystem for Mapped {
+        fn label(&self) -> Option<String> {
+            Some("demo@files.example.test:2222".to_string())
+        }
+
+        fn home(&self) -> BoxFuture<'_, hoplix_core::Result<String>> {
+            Box::pin(async { Ok("/".to_string()) })
+        }
+
+        fn list(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<Vec<Entry>>> {
+            LocalFileSystem.list(&self.local(path))
+        }
+
+        fn metadata(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<Entry>> {
+            LocalFileSystem.metadata(&self.local(path))
+        }
+
+        fn create_directory(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+            LocalFileSystem.create_directory(&self.local(path))
+        }
+
+        fn remove_file(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+            LocalFileSystem.remove_file(&self.local(path))
+        }
+
+        fn remove_directory(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+            LocalFileSystem.remove_directory(&self.local(path))
+        }
+
+        fn rename(&self, from: &str, to: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+            LocalFileSystem.rename(&self.local(from), &self.local(to))
+        }
+
+        fn open_read(&self, path: &str, offset: u64) -> BoxFuture<'_, hoplix_core::Result<Reader>> {
+            LocalFileSystem.open_read(&self.local(path), offset)
+        }
+
+        fn open_write(
+            &self,
+            path: &str,
+            offset: u64,
+        ) -> BoxFuture<'_, hoplix_core::Result<Writer>> {
+            LocalFileSystem.open_write(&self.local(path), offset)
+        }
+
+        fn join(&self, base: &str, name: &str) -> String {
+            format!("{}/{name}", base.trim_end_matches('/'))
+        }
+
+        fn parent(&self, path: &str) -> Option<String> {
+            let trimmed = path.trim_end_matches('/');
+            match trimmed.rfind('/') {
+                _ if trimmed.is_empty() => None,
+                Some(0) => Some("/".to_string()),
+                Some(index) => Some(trimmed[..index].to_string()),
+                None => None,
+            }
+        }
+    }
+
+    fn server_root(name: &str) -> (PathBuf, Opened) {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let server = directory.join("server");
+        std::fs::create_dir_all(server.join("docs")).expect("creating failed");
+        std::fs::write(server.join("top.txt"), b"top").expect("writing failed");
+        std::fs::write(server.join("docs").join("a.txt"), b"a").expect("writing failed");
+        let opened = Opened {
+            file_system: Arc::new(Mapped { base: server }),
+            path: "/".to_string(),
+            max_transfers: None,
+        };
+        (directory, opened)
+    }
+
+    fn local_target(path: &Path) -> Opened {
+        Opened {
+            file_system: Arc::new(LocalFileSystem),
+            path: path.to_string_lossy().into_owned(),
+            max_transfers: None,
+        }
+    }
+
+    fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("no runtime")
+            .block_on(future)
+    }
+
+    #[test]
+    fn copying_a_server_root_uses_the_host_name() {
+        let (directory, source) = server_root("root-copy");
+        let target = directory.join("target");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let result = block_on(transfer(
+            &source,
+            &local_target(&target),
+            true,
+            &Options::default(),
+        ));
+        assert_eq!(result, Ok(()));
+        let copied = target.join("files.example.test_2222");
+        assert_eq!(
+            std::fs::read(copied.join("top.txt")).expect("top.txt missing"),
+            b"top"
+        );
+        assert!(copied.join("docs").join("a.txt").is_file());
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn synchronising_from_a_server_root_needs_no_name() {
+        let (directory, source) = server_root("root-sync");
+        let target = directory.join("mirror");
+        let result = block_on(synchronise(
+            &source,
+            &local_target(&target),
+            true,
+            &Options::default(),
+        ));
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            std::fs::read(target.join("top.txt")).expect("top.txt missing"),
+            b"top"
+        );
+        assert!(target.join("docs").join("a.txt").is_file());
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
 
     // Host key trust
 

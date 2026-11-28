@@ -760,7 +760,9 @@ Compare and sync:
   --dry-run                 Only show what sync would do
 
 compare prints one line per difference: only-first, only-second, newer-first,
-newer-second, size (same time, different size) or type (file and folder).
+newer-second, size (same time, different size), type (file and folder) or
+invalid-name (a name that is not allowed on the other side). cp -r and sync
+skip such names, report each one and end with exit code 1.
 ";
 
 #[cfg(test)]

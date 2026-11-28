@@ -8,8 +8,8 @@ use hoplix_core::{
     Bookmarks, BoxFuture, Conflict, ConflictDecision, ConnectionOptions, ConnectionParams, Entry,
     Error, ErrorKind, FileSystem, HostAddress, HostKeyTrust, JobId, JobSnapshot, Keyring,
     LocalFileSystem, Moved, RecentList, Route, SecretBackend, SharedPrompter, SiteList, SortKey,
-    SortOrder, TransferEvent, TransferQueue, TrustStore, Vault, config_dir, is_valid_name,
-    remove_recursive, sort_entries,
+    SortOrder, TransferEvent, TransferQueue, TrustStore, Vault, config_dir, is_safe_name,
+    is_valid_name, remove_recursive, sort_entries,
 };
 use iced::keyboard::{Key, Modifiers};
 use iced::theme::Mode;
@@ -990,6 +990,7 @@ impl Hoplix {
         let tab = self.tab_mut(id).filter(|tab| tab.request == request)?;
         match result {
             Ok(mut entries) => {
+                entries.retain(|entry| is_safe_name(&entry.name));
                 sort_entries(&mut entries, tab.sort_key, tab.sort_order);
                 tab.path_input.clone_from(&path);
                 if tab.path != path {
