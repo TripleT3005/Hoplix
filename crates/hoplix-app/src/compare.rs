@@ -69,6 +69,8 @@ pub struct SyncDialog {
     pub confirm_deletions: bool,
     pub entries: Option<Vec<ComparedEntry>>,
     pub error: Option<Error>,
+    pub left_keeps_modified: bool,
+    pub right_keeps_modified: bool,
     recursive_entries: bool,
     request: u64,
 }
@@ -244,6 +246,7 @@ impl SyncDialog {
             mode: self.mode,
             delete_extra: self.delete_extra && self.can_delete(),
         }
+        .with_modified_support(self.left_keeps_modified, self.right_keeps_modified)
     }
 
     pub fn plan(&self) -> Option<SyncPlan> {
@@ -450,12 +453,11 @@ impl Hoplix {
             return Task::none();
         }
         if !recursive {
-            let entries = compare_entries(
-                "",
-                &left.entries,
-                &right.entries,
-                &CompareOptions::default(),
+            let options = CompareOptions::default().with_modified_support(
+                left.file_system.can_set_modified(),
+                right.file_system.can_set_modified(),
             );
+            let entries = compare_entries("", &left.entries, &right.entries, &options);
             if let Some(comparison) = &mut self.compare.comparison {
                 comparison.apply(&entries);
             }
@@ -470,7 +472,8 @@ impl Hoplix {
         let options = CompareOptions {
             recursive: true,
             ..CompareOptions::default()
-        };
+        }
+        .for_endpoints(&left, &right);
         Task::perform(
             async move { hoplix_core::compare(&left, &right, &options).await },
             move |result| Message::Compare(CompareMessage::Compared(request, result)),
@@ -516,6 +519,8 @@ impl Hoplix {
             confirm_deletions: false,
             entries: None,
             error: None,
+            left_keeps_modified: left_tab.file_system.can_set_modified(),
+            right_keeps_modified: right_tab.file_system.can_set_modified(),
             recursive_entries: false,
             request: 0,
         };
@@ -703,7 +708,9 @@ fn endpoint(tab: &Tab) -> SyncEndpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hoplix_core::EntryKind;
+    use std::time::{Duration, SystemTime};
+
+    use hoplix_core::{EntryKind, Side};
 
     fn entry(name: &str, kind: EntryKind) -> Entry {
         Entry {
@@ -725,6 +732,49 @@ mod tests {
             right: None,
             status,
         }
+    }
+
+    #[test]
+    fn mirroring_to_targets_without_modification_times_skips_same_sizes() {
+        let at =
+            |seconds: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + seconds);
+        let file = |seconds: u64| Entry {
+            modified: Some(at(seconds)),
+            ..entry("a.txt", EntryKind::File)
+        };
+        let mut dialog = SyncDialog {
+            left: 1,
+            right: 2,
+            left_title: "left".to_string(),
+            right_title: "right".to_string(),
+            direction: SyncDirection::LeftToRight,
+            mode: SyncMode::Mirror,
+            delete_extra: false,
+            recursive: false,
+            size_only: false,
+            skip_hidden: false,
+            exclude: String::new(),
+            confirm_deletions: false,
+            entries: Some(vec![ComparedEntry {
+                left: Some(file(0)),
+                right: Some(file(500)),
+                ..compared("a.txt", CompareStatus::NewerRight)
+            }]),
+            error: None,
+            left_keeps_modified: true,
+            right_keeps_modified: true,
+            recursive_entries: false,
+            request: 0,
+        };
+        assert_eq!(dialog.plan().map(|plan| plan.actions.len()), Some(1));
+        dialog.right_keeps_modified = false;
+        assert_eq!(
+            dialog.options().target_ignores_modified(),
+            Some(Side::Right)
+        );
+        assert_eq!(dialog.plan().map(|plan| plan.is_empty()), Some(true));
+        dialog.direction = SyncDirection::RightToLeft;
+        assert_eq!(dialog.options().target_ignores_modified(), None);
     }
 
     #[test]

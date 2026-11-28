@@ -511,6 +511,7 @@ sync.mode.update = Aktualisieren: neue und neuere Dateien kopieren
 sync.mode.mirror = Spiegeln: Ziel genau angleichen
 sync.recursive = Unterordner einbeziehen
 sync.size_only = Nur die Größe vergleichen, Änderungszeiten ignorieren
+sync.modified_ignored = {name} kann keine Änderungszeiten übernehmen. Dateien, die dort neuer sind, werden nur nach der Größe verglichen.
 sync.skip_hidden = Versteckte Dateien überspringen (Namen mit Punkt am Anfang)
 sync.delete_extra = Dateien löschen, die in der Quelle fehlen
 sync.exclude = Ausschließen, z. B. *.tmp; .git

@@ -510,6 +510,7 @@ sync.mode.update = Update: copy new and newer files
 sync.mode.mirror = Mirror: make the target identical
 sync.recursive = Include subfolders
 sync.size_only = Compare the size only, ignore modification times
+sync.modified_ignored = {name} cannot keep modification times. Files that are newer there are compared by size only.
 sync.skip_hidden = Skip hidden files (names starting with a dot)
 sync.delete_extra = Delete files that are missing on the source
 sync.exclude = Exclude, e.g. *.tmp; .git

@@ -14,11 +14,11 @@ use hoplix_core::{
     ConnectionOptions, ConnectionParams, DEFAULT_PARALLELISM, Error, ErrorKind, ExportError,
     ExportFile, ExportScope, FileSystem, HostKeyTrust, JobId, JobSnapshot, JobStatus, JumpHost,
     Keyring, LocalFileSystem, PROMPT_UNAVAILABLE, Pattern, PermissionChange, ProxyCredentials,
-    RetryPolicy, Route, Search, SecretBackend, SharedPrompter, Site, SiteExport, SiteList, SortKey,
-    SortOrder, SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions,
-    SyncPlan, TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault, Verification,
-    can_resume, config_dir, decrypt_export, encrypt_export, is_safe_name, jump_secret_name,
-    mode_text, permission_text, proxy_secret_name, remove_recursive, secret_name,
+    RetryPolicy, Route, Search, SecretBackend, SharedPrompter, Side, Site, SiteExport, SiteList,
+    SortKey, SortOrder, SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode,
+    SyncOptions, SyncPlan, TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault,
+    Verification, can_resume, config_dir, decrypt_export, encrypt_export, is_safe_name,
+    jump_secret_name, mode_text, permission_text, proxy_secret_name, remove_recursive, secret_name,
     set_permissions_with, shown_child, sort_entries, unlock_vault, utc_date,
 };
 
@@ -470,7 +470,13 @@ async fn compare_folders(
 ) -> Result<(), String> {
     let left = folder(left).await?;
     let right = folder(right).await?;
-    let entries = hoplix_core::compare(&left, &right, &compare_options(recursive, options))
+    let compare_options = compare_options(recursive, options).for_endpoints(&left, &right);
+    for (side, endpoint) in [(Side::Left, &left), (Side::Right, &right)] {
+        if compare_options.ignores_modified(side) {
+            eprintln!("{}", times_note(endpoint));
+        }
+    }
+    let entries = hoplix_core::compare(&left, &right, &compare_options)
         .await
         .map_err(describe)?;
     let differences: Vec<&ComparedEntry> = entries
@@ -483,6 +489,16 @@ async fn compare_folders(
     let equal = entries.len() - differences.len();
     println!("{} difference(s), {equal} equal", differences.len());
     Ok(())
+}
+
+fn times_note(endpoint: &SyncEndpoint) -> String {
+    let name = endpoint
+        .file_system
+        .url(&endpoint.path)
+        .unwrap_or_else(|| endpoint.path.clone());
+    format!(
+        "{name} cannot keep modification times; files that are newer there are compared by size"
+    )
 }
 
 fn status_word(status: CompareStatus) -> &'static str {
@@ -535,7 +551,11 @@ async fn synchronise(
             SyncMode::Update
         },
         delete_extra: options.delete,
-    };
+    }
+    .for_endpoints(&left, &right);
+    if sync_options.target_ignores_modified().is_some() {
+        eprintln!("{}", times_note(&right));
+    }
     let plan = hoplix_core::plan(&left, &right, &sync_options)
         .await
         .map_err(describe)?;

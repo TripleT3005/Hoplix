@@ -244,6 +244,16 @@ pub fn sync_body<'a>(app: &'a Hoplix, dialog: &'a SyncDialog) -> Element<'a, Mes
     let Some(plan) = dialog.plan() else {
         return body.push(text(strings.get("sync.loading")).size(13)).into();
     };
+    let options = dialog.options();
+    if let Some(side) = options.target_ignores_modified() {
+        let name = match side {
+            Side::Left => &dialog.left_title,
+            Side::Right => &dialog.right_title,
+        };
+        body = body.push(ui::notice(
+            strings.format("sync.modified_ignored", &[("name", name)]),
+        ));
+    }
     body = body.push(summary(app, dialog, &plan));
     if plan.is_empty() {
         return body.into();
