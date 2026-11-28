@@ -247,6 +247,7 @@ struct Stream<'a> {
     target: &'a str,
     offset: u64,
     size: u64,
+    modified: Option<SystemTime>,
     limiters: &'a [&'a RateLimiter],
 }
 
@@ -1066,6 +1067,12 @@ impl TransferQueue {
             }
         });
         let base = self.with_job(id, |job| job.completed_bytes).unwrap_or(0);
+        let options = self
+            .with_job(id, |job| job.options.clone())
+            .unwrap_or_default();
+        let stamp = modified
+            .or(options.modified)
+            .filter(|_| options.keep_modified);
         let limiters = self.limiters(direction);
         let mut progress = Progress::new();
         let mut attempt = 0;
@@ -1087,19 +1094,14 @@ impl TransferQueue {
                     target: &path,
                     offset,
                     size,
+                    modified: stamp,
                     limiters: &limiters,
                 };
                 copy_stream(request, &stream, control, &mut report).await
             };
             match result {
                 Ok(Outcome::Completed) => {
-                    let options = self
-                        .with_job(id, |job| job.options.clone())
-                        .unwrap_or_default();
-                    if let Some(time) = modified
-                        .or(options.modified)
-                        .filter(|_| options.keep_modified)
-                    {
+                    if let Some(time) = stamp {
                         let _ = request.target.set_modified(&path, time).await;
                     }
                     if self.state().checksum != ChecksumMode::Off {
@@ -1266,11 +1268,11 @@ impl TransferQueue {
                 offset: 0,
             },
             ConflictDecision::Skip => Resolution::Skip,
+            ConflictDecision::Resume if target_size == size => Resolution::Skip,
             ConflictDecision::Resume if !resumable => Resolution::Copy {
                 path: target.to_string(),
                 offset: 0,
             },
-            ConflictDecision::Resume if target_size == size => Resolution::Skip,
             ConflictDecision::Resume => Resolution::Copy {
                 path: target.to_string(),
                 offset: if target_size < size { target_size } else { 0 },
@@ -1545,12 +1547,13 @@ async fn copy_stream(
         target,
         offset,
         size,
+        modified,
         limiters,
     } = *stream;
     let mut reader = request.source.open_read(source, offset).await?;
     let mut writer = request
         .target
-        .open_write_sized(target, offset, size.saturating_sub(offset))
+        .open_write_sized(target, offset, size.saturating_sub(offset), modified)
         .await?;
     let mut buffer = vec![0; BUFFER_SIZE];
     let mut position = offset;
@@ -1640,6 +1643,8 @@ mod tests {
         hashes: bool,
         wrong_hashes: Mutex<u32>,
         write_offsets: Mutex<Vec<u64>>,
+        no_append: bool,
+        announced: Mutex<Vec<(u64, Option<SystemTime>)>>,
     }
 
     struct TestReader {
@@ -1751,6 +1756,23 @@ mod tests {
                 offsets.push(offset);
             }
             LocalFileSystem.open_write(path, offset)
+        }
+
+        fn open_write_sized(
+            &self,
+            path: &str,
+            offset: u64,
+            size: u64,
+            modified: Option<SystemTime>,
+        ) -> BoxFuture<'_, Result<Writer>> {
+            if let Ok(mut announced) = self.announced.lock() {
+                announced.push((size, modified));
+            }
+            self.open_write(path, offset)
+        }
+
+        fn can_append(&self) -> bool {
+            !self.no_append
         }
 
         fn checksum_algorithms(&self) -> BoxFuture<'_, Vec<crate::HashAlgorithm>> {
@@ -1954,6 +1976,98 @@ mod tests {
             done.target_path
         );
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn resume_skips_equal_files_where_appending_is_impossible() {
+        let directory = temporary_directory("resume-no-append");
+        let source = directory.join("data.txt");
+        std::fs::write(&source, b"0123456789").expect("writing failed");
+        let target = directory.join("target");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let existing = target.join("data.txt");
+        let server = Arc::new(TestFileSystem {
+            no_append: true,
+            ..TestFileSystem::default()
+        });
+        let queue = TransferQueue::default();
+        let mut events = start(&queue);
+        queue.set_policy(ConflictPolicy::Resume);
+        for (before, after, skipped) in [
+            (&b"ABCDEFGHIJ"[..], &b"ABCDEFGHIJ"[..], 1),
+            (b"0123", b"0123456789", 0),
+        ] {
+            std::fs::write(&existing, before).expect("writing failed");
+            let id = queue.add(request(local(), &source, server.clone(), &target));
+            let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+            assert_eq!(done.status, JobStatus::Completed);
+            assert_eq!(done.skipped, skipped);
+            assert_eq!(std::fs::read(&existing).expect("reading failed"), after);
+        }
+        assert_eq!(*server.write_offsets.lock().expect("poisoned"), [0]);
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn writers_learn_the_size_and_the_kept_modification_time() {
+        let directory = temporary_directory("announced");
+        let source = directory.join("data.txt");
+        std::fs::write(&source, b"0123456789").expect("writing failed");
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_773_579_600);
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .and_then(|file| file.set_modified(time))
+            .expect("touching failed");
+        let target = directory.join("target");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let server = Arc::new(TestFileSystem::default());
+        let queue = TransferQueue::default();
+        queue.set_policy(ConflictPolicy::Overwrite);
+        let mut events = start(&queue);
+        for keep_modified in [true, false] {
+            let id = queue.add_with(
+                request(local(), &source, server.clone(), &target),
+                JobOptions {
+                    keep_modified,
+                    ..JobOptions::default()
+                },
+            );
+            let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+            assert_eq!(done.status, JobStatus::Completed);
+        }
+        assert_eq!(
+            *server.announced.lock().expect("poisoned"),
+            [(10, Some(time)), (10, None)]
+        );
+        let downloads = directory.join("downloads");
+        std::fs::create_dir_all(&downloads).expect("creating failed");
+        let id = queue.add_with(
+            request(server.clone(), &source, local(), &downloads),
+            JobOptions {
+                keep_modified: true,
+                ..JobOptions::default()
+            },
+        );
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert_eq!(done.status, JobStatus::Completed);
+        let copied = std::fs::metadata(downloads.join("data.txt"))
+            .and_then(|metadata| metadata.modified())
+            .expect("no time");
+        assert_eq!(copied, time);
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn refused_files_are_not_retried() {
+        assert!(!is_retryable(&Error::new(
+            ErrorKind::InsufficientStorage,
+            "/big.bin"
+        )));
+        assert!(is_retryable(&Error::new(
+            ErrorKind::ConnectionFailed,
+            "/big.bin"
+        )));
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -11,6 +11,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Changed
 
 - When an SSH server asks the same sign-in questions again, for example after a wrong one-time code or a wrong saved password, the dialog and `hoplix-cli` say that the server did not accept the answer.
+- Uploads, downloads and copies in the app (also by drag and drop) and `hoplix-cli get`, `put` and `cp` keep the modification time of the source where the target can set it, as the README describes; before, only synchronising did.
 
 #### Fixed
 
@@ -22,6 +23,11 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - S3: an unfinished multipart upload left behind by a crash or a forced exit is removed when the same file is uploaded again. The README now recommends a bucket lifecycle rule for other leftovers.
 - A folder download or synchronisation no longer stops at the first name that is not allowed on this system, such as `what?.txt` on Windows: the remaining files are still copied.
 - S3: folders whose keys contain an empty part (`//`) open as a normal folder, and downloading the folder above them no longer stops with *not found*.
+- WebDAV: an interrupted upload no longer leaves a shortened file on the server that looks complete, and a full quota is reported at once; uploads now announce their size.
+- WebDAV: a file the server refuses as too large (HTTP 413) or for lack of space (HTTP 507) is reported with a clear message at once instead of being retried as a lost connection.
+- WebDAV: modification times are kept on Nextcloud and ownCloud also with a plain `davs://…/remote.php/dav/files/…` address in `hoplix-cli`.
+- WebDAV: moving onto an existing name names the target in the error, not the source.
+- `--resume` and *Resume* skip files of the same size also where a connection cannot continue a file (WebDAV uploads, SCP) instead of copying them again.
 
 #### Security
 
@@ -33,6 +39,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Geändert
 
 - Stellt ein SSH-Server dieselben Anmeldefragen erneut, etwa nach einem falschen Einmalcode oder einem falschen gespeicherten Passwort, weisen der Dialog und `hoplix-cli` darauf hin, dass der Server die Antwort nicht angenommen hat.
+- Uploads, Downloads und Kopien in der App (auch per Ziehen und Ablegen) sowie `hoplix-cli get`, `put` und `cp` behalten die Änderungszeit der Quelle, wo das Ziel sie setzen kann, wie in der README beschrieben; bisher tat das nur das Synchronisieren.
 
 #### Behoben
 
@@ -44,6 +51,11 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - S3: Ein unfertiger Multipart-Upload, der nach einem Absturz oder gewaltsamen Beenden liegen bleibt, wird entfernt, sobald dieselbe Datei erneut hochgeladen wird. Die README empfiehlt jetzt eine Lifecycle-Regel am Bucket für andere Überbleibsel.
 - Das Herunterladen oder Synchronisieren eines Ordners bricht nicht mehr beim ersten Namen ab, der auf diesem System nicht erlaubt ist, etwa `what?.txt` unter Windows: die übrigen Dateien werden trotzdem kopiert.
 - S3: Ordner, deren Schlüssel einen leeren Teil (`//`) enthalten, lassen sich normal öffnen, und das Herunterladen des Ordners darüber bricht nicht mehr mit *nicht gefunden* ab.
+- WebDAV: Ein abgebrochener Upload hinterlässt auf dem Server keine gekürzte Datei mehr, die vollständig aussieht, und ein volles Kontingent wird sofort gemeldet; Uploads nennen jetzt ihre Größe.
+- WebDAV: Lehnt der Server eine Datei als zu groß (HTTP 413) oder wegen fehlenden Platzes (HTTP 507) ab, erscheint sofort eine klare Meldung, statt dass Hoplix es als verlorene Verbindung erneut versucht.
+- WebDAV: Änderungszeiten bleiben bei Nextcloud und ownCloud auch mit einer einfachen Adresse `davs://…/remote.php/dav/files/…` in `hoplix-cli` erhalten.
+- WebDAV: Beim Verschieben auf einen vorhandenen Namen nennt der Fehler das Ziel statt der Quelle.
+- `--resume` und *Fortsetzen* überspringen gleich große Dateien auch dort, wo eine Verbindung eine Datei nicht fortsetzen kann (WebDAV-Uploads, SCP), statt sie neu zu kopieren.
 
 #### Sicherheit
 

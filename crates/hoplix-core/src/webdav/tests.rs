@@ -658,7 +658,253 @@ async fn refused_and_failed_uploads_are_reported() {
         .expect("opened");
     writer.write_all(b"data").await.expect("written");
     let error = writer.shutdown().await.expect_err("finished");
-    assert!(error.to_string().contains("no space left"), "{error}");
+    let error = Error::from_io(&error, "/full.bin");
+    assert_eq!(error.kind(), ErrorKind::InsufficientStorage);
+    assert_eq!(error.detail(), "/full.bin (HTTP 507)");
+}
+
+#[tokio::test]
+async fn known_sizes_are_sent_with_a_content_length() {
+    let server = mock(|request| match request.method.as_str() {
+        "PUT" if request.early => Vec::new(),
+        "PUT" => reply("201 Created", "", ""),
+        _ => root("/"),
+    })
+    .await;
+    let file_system = connect_to(&server, "/").await.expect("connected");
+    let data: Vec<u8> = (0..200_000u32).map(|index| (index % 251) as u8).collect();
+    let mut writer = file_system
+        .open_write_sized("/sized.bin", 0, data.len() as u64, None)
+        .await
+        .expect("opened");
+    for part in data.chunks(70_000) {
+        writer.write_all(part).await.expect("written");
+    }
+    writer.shutdown().await.expect("finished");
+    let put = server
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "PUT")
+        .expect("no upload");
+    assert_eq!(put.header("content-length"), Some("200000"));
+    assert_eq!(put.header("transfer-encoding"), None);
+    assert_eq!(put.header("x-oc-mtime"), None);
+    assert_eq!(put.body, data);
+
+    let mut writer = file_system
+        .open_write_sized("/empty.bin", 0, 0, None)
+        .await
+        .expect("opened");
+    writer.shutdown().await.expect("finished");
+    let put = server
+        .requests()
+        .into_iter()
+        .find(|request| request.target == "/empty.bin")
+        .expect("no upload");
+    assert_eq!(put.header("transfer-encoding"), Some("chunked"));
+}
+
+#[tokio::test]
+async fn sources_that_change_their_size_do_not_complete_the_upload() {
+    let server = mock(|request| match request.method.as_str() {
+        "PUT" if request.early => Vec::new(),
+        "PUT" => reply("201 Created", "", ""),
+        _ => root("/"),
+    })
+    .await;
+    let file_system = connect_to(&server, "/").await.expect("connected");
+    let mut writer = file_system
+        .open_write_sized("/short.bin", 0, 10, None)
+        .await
+        .expect("opened");
+    writer.write_all(b"0123").await.expect("written");
+    let error = writer.shutdown().await.expect_err("finished");
+    assert!(error.to_string().contains("size of the source"), "{error}");
+
+    let mut writer = file_system
+        .open_write_sized("/long.bin", 0, 4, None)
+        .await
+        .expect("opened");
+    let written = writer.write_all(b"0123456789").await;
+    let error = match written {
+        Err(error) => error,
+        Ok(()) => writer.shutdown().await.expect_err("finished"),
+    };
+    assert!(error.to_string().contains("size of the source"), "{error}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !server
+            .requests()
+            .iter()
+            .any(|request| request.method == "PUT")
+    );
+}
+
+async fn streaming_server(refuse: bool) -> Mock {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind failed");
+    let address = listener.local_addr().expect("no address");
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stream);
+                loop {
+                    let mut put = false;
+                    let mut length = 0;
+                    loop {
+                        let Some(line) = read_line(&mut reader).await else {
+                            return;
+                        };
+                        put |= line.starts_with("PUT ");
+                        if let Some(value) =
+                            line.to_ascii_lowercase().strip_prefix("content-length:")
+                        {
+                            length = value.trim().parse().unwrap_or(0);
+                        }
+                        if line.is_empty() {
+                            break;
+                        }
+                    }
+                    if !put {
+                        let mut body = vec![0; length];
+                        let _ = reader.read_exact(&mut body).await;
+                        let _ = reader.get_mut().write_all(&root("/")).await;
+                        continue;
+                    }
+                    if refuse {
+                        let _ = reader
+                            .get_mut()
+                            .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
+                            .await;
+                    }
+                    let mut part = vec![0; 1024];
+                    let _ = reader.read_exact(&mut part).await;
+                    if !refuse {
+                        let stream = reader.get_mut();
+                        let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
+                        let mut rest = vec![0; length - part.len()];
+                        let _ = reader.read_exact(&mut rest).await;
+                        let _ = reader
+                            .get_mut()
+                            .write_all(&reply("201 Created", "", ""))
+                            .await;
+                        continue;
+                    }
+                    let refusal =
+                        reply("413 Request Entity Too Large", "Connection: close\r\n", "");
+                    let stream = reader.get_mut();
+                    let _ = stream.write_all(&refusal).await;
+                    let _ = stream.shutdown().await;
+                    let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
+                    return;
+                }
+            });
+        }
+    });
+    Mock {
+        address,
+        requests: Arc::new(Mutex::new(Vec::new())),
+        connections: Arc::new(AtomicUsize::new(0)),
+    }
+}
+
+#[tokio::test]
+async fn too_large_files_are_refused_before_and_during_the_upload() {
+    let server = mock(|request| match request.method.as_str() {
+        "PUT" if request.early => reply("413 Request Entity Too Large", "", ""),
+        _ => root("/"),
+    })
+    .await;
+    let file_system = connect_to(&server, "/").await.expect("connected");
+    let Err(error) = file_system.open_write_sized("/big.bin", 0, 10, None).await else {
+        panic!("opened");
+    };
+    assert_eq!(error.kind(), ErrorKind::InsufficientStorage);
+    assert_eq!(error.detail(), "/big.bin (HTTP 413)");
+
+    let server = streaming_server(true).await;
+    let file_system = connect_to(&server, "/").await.expect("connected");
+    let size = 64 * 1024 * 1024;
+    let mut writer = file_system
+        .open_write_sized("/big.bin", 0, size as u64, None)
+        .await
+        .expect("opened");
+    let block = vec![7; 1024 * 1024];
+    let mut failure = None;
+    for _ in 0..size / block.len() {
+        if let Err(error) = writer.write_all(&block).await {
+            failure = Some(error);
+            break;
+        }
+    }
+    let failure = match failure {
+        Some(error) => error,
+        None => writer.shutdown().await.expect_err("finished"),
+    };
+    let error = Error::from_io(&failure, "/big.bin");
+    assert_eq!(error.kind(), ErrorKind::InsufficientStorage, "{error}");
+}
+
+#[tokio::test]
+async fn late_interim_answers_do_not_stop_the_upload() {
+    let server = streaming_server(false).await;
+    let file_system = connect_to(&server, "/").await.expect("connected");
+    let data = vec![3; 300_000];
+    let mut writer = file_system
+        .open_write_sized("/late.bin", 0, data.len() as u64, None)
+        .await
+        .expect("opened");
+    for part in data.chunks(1000) {
+        writer.write_all(part).await.expect("written");
+        tokio::task::yield_now().await;
+    }
+    writer.shutdown().await.expect("finished");
+}
+
+#[tokio::test]
+async fn modification_times_travel_with_the_upload() {
+    let server = mock(|request| match request.method.as_str() {
+        "PUT" if request.early => Vec::new(),
+        "PUT" if request.target == "/kept.bin" => {
+            reply("201 Created", "X-OC-MTime: accepted\r\n", "")
+        }
+        "PUT" => reply("201 Created", "", ""),
+        _ => root("/"),
+    })
+    .await;
+    let file_system = connect_to(&server, "/").await.expect("connected");
+    let time = UNIX_EPOCH + Duration::from_secs(1_773_579_600);
+    for path in ["/ignored.bin", "/kept.bin"] {
+        let mut writer = file_system
+            .open_write_sized(path, 0, 5, Some(time))
+            .await
+            .expect("opened");
+        writer.write_all(b"hello").await.expect("written");
+        writer.shutdown().await.expect("finished");
+        if path == "/ignored.bin" {
+            let error = file_system
+                .set_modified(path, time)
+                .await
+                .expect_err("touched");
+            assert_eq!(error.kind(), ErrorKind::Unsupported);
+            assert!(!file_system.keeps_modified());
+        }
+    }
+    assert!(file_system.keeps_modified());
+    file_system
+        .set_modified("/kept.bin", time)
+        .await
+        .expect("touched");
+    let requests = server.requests();
+    let puts: Vec<_> = requests
+        .iter()
+        .filter(|request| request.method == "PUT")
+        .collect();
+    assert_eq!(puts.len(), 2);
+    assert!(
+        puts.iter()
+            .all(|put| put.header("x-oc-mtime") == Some("1773579600"))
+    );
+    assert!(!requests.iter().any(|request| request.method == "PROPPATCH"));
 }
 
 #[tokio::test]
@@ -716,6 +962,7 @@ async fn folders_moves_and_deletes_use_their_methods() {
     file_system.rename("/a b", "/c d").await.expect("moved");
     let error = file_system.rename("/taken", "/x").await.expect_err("moved");
     assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    assert_eq!(error.detail(), "/x");
     file_system.remove_file("/a.txt").await.expect("deleted");
     let error = file_system.remove_file("/gone").await.expect_err("deleted");
     assert_eq!(error.kind(), ErrorKind::NotFound);
@@ -781,6 +1028,24 @@ async fn modification_times_are_set_on_owncloud_servers_only() {
         .expect("no patch");
     assert!(String::from_utf8_lossy(&patch.body).contains("<d:lastmodified>1773579600<"));
 
+    let nextcloud = mock(move |request| match request.method.as_str() {
+        "PROPPATCH" => reply("207 Multi-Status", "", patched),
+        _ if request.target == "/" => reply("405 Method Not Allowed", "", ""),
+        _ => reply("207 Multi-Status", "", owncloud),
+    })
+    .await;
+    let file_system = connect_to(&nextcloud, "/").await.expect("connected");
+    assert!(!file_system.keeps_modified());
+    let _ = file_system.list("/remote.php/dav/files/demo").await;
+    assert!(file_system.keeps_modified());
+    file_system
+        .set_modified("/remote.php/dav/files/demo/a.txt", time)
+        .await
+        .expect("touched");
+    assert!(nextcloud.requests().iter().any(|request| {
+        request.method == "PROPPATCH" && request.target == "/remote.php/dav/files/demo/a.txt"
+    }));
+
     let plain = mock(|_| root("/")).await;
     let file_system = connect_to(&plain, "/").await.expect("connected");
     let error = file_system
@@ -788,6 +1053,7 @@ async fn modification_times_are_set_on_owncloud_servers_only() {
         .await
         .expect_err("touched");
     assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert!(!file_system.keeps_modified());
     assert!(
         !plain
             .requests()

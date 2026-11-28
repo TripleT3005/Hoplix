@@ -129,6 +129,7 @@ impl Hoplix {
                 target_name: None,
             },
             JobOptions {
+                keep_modified: true,
                 site_limits: site_limits.clone(),
                 ..JobOptions::default()
             },

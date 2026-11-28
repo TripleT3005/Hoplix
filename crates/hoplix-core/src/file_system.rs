@@ -64,6 +64,7 @@ pub trait FileSystem: Debug + Send + Sync {
         path: &str,
         offset: u64,
         _size: u64,
+        _modified: Option<SystemTime>,
     ) -> BoxFuture<'_, Result<Writer>> {
         self.open_write(path, offset)
     }
@@ -194,7 +195,7 @@ pub async fn copy_file(
     }
     let mut reader = source.open_read(from, offset).await?;
     let mut writer = target
-        .open_write_sized(to, offset, total.saturating_sub(offset))
+        .open_write_sized(to, offset, total.saturating_sub(offset), None)
         .await?;
     let copied = tokio::io::copy(&mut reader, &mut writer)
         .await
