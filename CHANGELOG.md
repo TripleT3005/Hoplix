@@ -8,6 +8,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Added
+
+- A **▾** next to **Sites** in the top bar lists the saved sites by folder and connects with one click, just like a double-click in the site manager, including password prompts. *Manage sites…* opens the site manager. In a narrow window the sites are listed in the **…** menu under *Connect to*.
+
 #### Changed
 
 - The top bar no longer shows the app name (the window title does). In a narrow window, the buttons that do not fit move into a **…** menu.
@@ -25,6 +29,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - On the Sites page, the site editor was squeezed in a narrow window; the site list now gets narrower and its buttons wrap.
 
 ### Deutsch
+
+#### Neu
+
+- Ein **▾** neben **Server** in der oberen Leiste listet die gespeicherten Server nach Ordnern und verbindet mit einem Klick, genau wie ein Doppelklick in der Serververwaltung, samt Passwortabfragen. *Server verwalten …* öffnet die Serververwaltung. In einem schmalen Fenster stehen die Server im Menü **…** unter *Verbinden mit*.
 
 #### Geändert
 

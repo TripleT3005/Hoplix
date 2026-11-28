@@ -208,6 +208,10 @@ command.edit = In externem Programm bearbeiten
 
 # Sites
 sites.open = Server
+sites.menu.tooltip = Mit einem gespeicherten Server verbinden
+sites.menu.manage = Server verwalten …
+sites.menu.empty = Noch keine gespeicherten Server
+sites.menu.connect_to = Verbinden mit
 sites.new = Neuer Server
 sites.new_folder = Neuer Ordner
 sites.connect = Verbinden
