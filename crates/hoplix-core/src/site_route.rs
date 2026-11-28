@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::key_value::Section;
-use crate::{Authentication, JumpHost, Proxy, ProxyCredentials, ProxyKind, SiteAuth};
+use crate::{Authentication, JumpHost, Protocol, Proxy, ProxyCredentials, ProxyKind, SiteAuth};
 
 // Types
 
@@ -32,6 +32,7 @@ impl SiteAuth {
             Self::Password => "password",
             Self::KeyFile => "key",
             Self::Agent => "agent",
+            Self::Anonymous => "anonymous",
         }
     }
 
@@ -39,6 +40,7 @@ impl SiteAuth {
         match key {
             "key" => Self::KeyFile,
             "agent" => Self::Agent,
+            "anonymous" => Self::Anonymous,
             _ => Self::Password,
         }
     }
@@ -51,6 +53,15 @@ impl SiteAuth {
                 passphrase: secret.filter(|value| !value.is_empty()),
             },
             Self::Agent => Authentication::Agent,
+            Self::Anonymous => Authentication::anonymous(),
+        }
+    }
+
+    pub fn effective(self, protocol: Protocol) -> Self {
+        match self {
+            Self::KeyFile | Self::Agent if protocol.supports_key_files() => self,
+            Self::Anonymous if protocol.supports_anonymous() => self,
+            _ => Self::Password,
         }
     }
 }
@@ -77,7 +88,8 @@ impl SiteJump {
 
     pub(crate) fn from_section(section: &Section) -> Option<Self> {
         let host = section.get("jump_host").filter(|host| !host.is_empty())?;
-        let auth = SiteAuth::from_key(section.get("jump_auth").unwrap_or_default());
+        let auth = SiteAuth::from_key(section.get("jump_auth").unwrap_or_default())
+            .effective(Protocol::Sftp);
         Some(Self {
             host: host.to_string(),
             port: port_of(section, "jump_port").unwrap_or(JumpHost::DEFAULT_PORT),
@@ -202,6 +214,40 @@ mod tests {
             jump.to_jump_host(Some(test_password())).authentication,
             Authentication::Agent
         );
+    }
+
+    #[test]
+    fn anonymous_sign_in_applies_to_ftp_only() {
+        let auth = SiteAuth::from_key(SiteAuth::Anonymous.key());
+        assert_eq!(auth, SiteAuth::Anonymous);
+        assert_eq!(
+            auth.authentication("", Some(test_password())),
+            Authentication::anonymous()
+        );
+        for protocol in [
+            Protocol::Ftp,
+            Protocol::FtpsExplicit,
+            Protocol::FtpsImplicit,
+        ] {
+            assert_eq!(auth.effective(protocol), SiteAuth::Anonymous);
+            assert_eq!(SiteAuth::Agent.effective(protocol), SiteAuth::Password);
+        }
+        for protocol in [
+            Protocol::Sftp,
+            Protocol::Scp,
+            Protocol::WebDav,
+            Protocol::S3,
+        ] {
+            assert_eq!(auth.effective(protocol), SiteAuth::Password);
+        }
+        assert_eq!(SiteAuth::Agent.effective(Protocol::Sftp), SiteAuth::Agent);
+        let jump = SiteJump::from_section(&section(
+            "jump_host = hop.test
+jump_auth = anonymous
+",
+        ))
+        .expect("jump host");
+        assert_eq!(jump.auth, SiteAuth::Password);
     }
 
     #[test]

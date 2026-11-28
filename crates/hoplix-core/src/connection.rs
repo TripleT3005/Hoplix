@@ -6,6 +6,11 @@ use crate::{
     ConnectionOptions, Error, ErrorKind, FileSystem, Result, Route, TrustStore, connect_via_with,
 };
 
+// Constants
+
+pub const ANONYMOUS_USER: &str = "anonymous";
+pub const ANONYMOUS_PASSWORD: &str = "anonymous@";
+
 // Types
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -136,6 +141,10 @@ impl Protocol {
         matches!(self, Self::Ftp | Self::FtpsExplicit | Self::FtpsImplicit)
     }
 
+    pub fn supports_anonymous(self) -> bool {
+        self.is_ftp()
+    }
+
     pub fn is_webdav(self) -> bool {
         matches!(self, Self::WebDav | Self::WebDavs)
     }
@@ -160,7 +169,19 @@ impl Protocol {
     }
 }
 
+impl Authentication {
+    pub fn anonymous() -> Self {
+        Self::Password(ANONYMOUS_PASSWORD.to_string())
+    }
+}
+
 impl ConnectionParams {
+    pub fn is_anonymous(&self) -> bool {
+        self.protocol.supports_anonymous()
+            && self.username == ANONYMOUS_USER
+            && self.authentication == Authentication::anonymous()
+    }
+
     pub fn label(&self) -> String {
         if self.protocol.is_s3() {
             return self.host.clone();
@@ -188,7 +209,7 @@ impl ConnectionParams {
         } else {
             format!("/{}", encode_url_path(path))
         };
-        if self.protocol.is_s3() {
+        if self.protocol.is_s3() || self.is_anonymous() {
             return format!("{}://{host}{port}{path}", self.protocol.scheme());
         }
         format!(
@@ -319,6 +340,26 @@ mod tests {
         assert_eq!(s3.url("/a b"), "s3://s3.example.test/a%20b");
         assert_eq!(s3.label(), "s3.example.test");
         assert!(!s3.url("/").contains("demo-access") && !s3.label().contains("demo-access"));
+    }
+
+    #[test]
+    fn anonymous_ftp_urls_leave_out_the_user() {
+        let mut ftp = params(21, Authentication::anonymous());
+        ftp.protocol = Protocol::Ftp;
+        ftp.username = ANONYMOUS_USER.to_string();
+        assert!(ftp.is_anonymous());
+        assert_eq!(ftp.url("/pub/a b"), "ftp://example.test/pub/a%20b");
+        ftp.protocol = Protocol::FtpsImplicit;
+        assert_eq!(ftp.url("/"), "ftps://example.test:21/");
+        ftp.protocol = Protocol::Sftp;
+        assert!(!ftp.is_anonymous());
+        assert_eq!(ftp.url("/"), "sftp://anonymous@example.test:21/");
+        ftp.protocol = Protocol::Ftp;
+        ftp.authentication = Authentication::Password(test_password());
+        assert!(!ftp.is_anonymous());
+        assert!(ftp.url("/").starts_with("ftp://anonymous@"));
+        assert!(Protocol::FtpsExplicit.supports_anonymous());
+        assert!(!Protocol::WebDavs.supports_anonymous() && !Protocol::S3.supports_anonymous());
     }
 
     #[test]
