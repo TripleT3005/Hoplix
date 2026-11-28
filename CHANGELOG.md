@@ -10,6 +10,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Added
 
+- *Sign in anonymously* on the *Connect* page and in the site editor for FTP and FTPS: Hoplix hides the user name and password fields, signs in as `anonymous` with the password `anonymous@`, saves no password, shows the sign-in as anonymous in recent connections and copies paths without a user name.
 - A **▾** next to **Sites** in the top bar lists the saved sites by folder and connects with one click, just like a double-click in the site manager, including password prompts. *Manage sites…* opens the site manager. In a narrow window the sites are listed in the **…** menu under *Connect to*.
 
 #### Changed
@@ -32,6 +33,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Neu
 
+- *Anonym anmelden* auf der Seite *Verbinden* und im Servereditor für FTP und FTPS: Hoplix blendet Benutzername und Passwort aus, meldet sich als `anonymous` mit dem Passwort `anonymous@` an, speichert kein Passwort, zeigt die Anmeldung in den letzten Verbindungen als anonym und kopiert Pfade ohne Benutzernamen.
 - Ein **▾** neben **Server** in der oberen Leiste listet die gespeicherten Server nach Ordnern und verbindet mit einem Klick, genau wie ein Doppelklick in der Serververwaltung, samt Passwortabfragen. *Server verwalten …* öffnet die Serververwaltung. In einem schmalen Fenster stehen die Server im Menü **…** unter *Verbinden mit*.
 
 #### Geändert
