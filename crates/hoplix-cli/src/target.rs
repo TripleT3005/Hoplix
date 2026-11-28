@@ -1,8 +1,7 @@
-use hoplix_core::Protocol;
+use hoplix_core::{ANONYMOUS_USER, Protocol};
 
 // Constants
 
-pub const ANONYMOUS: &str = "anonymous";
 const SITE_SCHEME: &str = "site";
 
 // Types
@@ -58,7 +57,7 @@ impl Target {
         }
         let (username, address) = match authority.rsplit_once('@') {
             Some((username, address)) => (decode(username)?, address),
-            None if !protocol.supports_key_files() => (ANONYMOUS.to_string(), authority),
+            None if !protocol.supports_key_files() => (ANONYMOUS_USER.to_string(), authority),
             None => return Err(format!("missing user name in {text}")),
         };
         if username.is_empty() {
@@ -255,7 +254,7 @@ mod tests {
     fn ftp_urls_choose_the_protocol_and_default_to_anonymous() {
         let target = remote("ftp://files.example.test/pub");
         assert_eq!(target.protocol, Protocol::Ftp);
-        assert_eq!(target.username, ANONYMOUS);
+        assert_eq!(target.username, ANONYMOUS_USER);
         assert_eq!(target.port, 21);
         let target = remote("ftpes://demo@files.example.test/");
         assert_eq!(target.protocol, Protocol::FtpsExplicit);

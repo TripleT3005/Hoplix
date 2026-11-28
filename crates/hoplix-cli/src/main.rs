@@ -10,11 +10,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use hoplix_core::{
-    Authentication, BoxFuture, ChecksumMode, CompareOptions, CompareStatus, ComparedEntry,
-    ConflictPolicy, ConnectionOptions, ConnectionParams, DEFAULT_PARALLELISM, Entry, Error,
-    ErrorKind, ExportError, ExportFile, ExportScope, FileSystem, HostKeyTrust, JobId, JobOptions,
-    JobSnapshot, JobStatus, JumpHost, Keyring, LocalFileSystem, PROMPT_UNAVAILABLE, Pattern,
-    PermissionChange, ProxyCredentials, Reader, RetryPolicy, Route, Search, SecretBackend,
+    ANONYMOUS_USER, Authentication, BoxFuture, ChecksumMode, CompareOptions, CompareStatus,
+    ComparedEntry, ConflictPolicy, ConnectionOptions, ConnectionParams, DEFAULT_PARALLELISM, Entry,
+    Error, ErrorKind, ExportError, ExportFile, ExportScope, FileSystem, HostKeyTrust, JobId,
+    JobOptions, JobSnapshot, JobStatus, JumpHost, Keyring, LocalFileSystem, PROMPT_UNAVAILABLE,
+    Pattern, PermissionChange, ProxyCredentials, Reader, RetryPolicy, Route, Search, SecretBackend,
     SharedPrompter, Side, Site, SiteExport, SiteList, SortKey, SortOrder, SpeedLimits, SyncAction,
     SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan, TransferEvent, TransferQueue,
     TransferRequest, TrustStore, Vault, Verification, Writer, can_resume, config_dir,
@@ -24,7 +24,7 @@ use hoplix_core::{
 };
 
 use arguments::{Command, Invocation, Options, USAGE};
-use target::{ANONYMOUS, RemotePath, RemoteTarget, SiteTarget, Target};
+use target::{RemotePath, RemoteTarget, SiteTarget, Target};
 
 // Constants
 
@@ -1154,8 +1154,8 @@ fn authentication(remote: &RemoteTarget, options: &Options) -> Result<Authentica
     }
     match options.password_env.as_deref() {
         Some(name) => Ok(Authentication::Password(secret(name)?)),
-        None if remote.username == ANONYMOUS && !remote.protocol.supports_key_files() => {
-            Ok(Authentication::Password(format!("{ANONYMOUS}@")))
+        None if remote.username == ANONYMOUS_USER && !remote.protocol.supports_key_files() => {
+            Ok(Authentication::anonymous())
         }
         None if remote.protocol.uses_ssh() && prompt::is_available() => {
             Ok(Authentication::Password(String::new()))
@@ -1246,7 +1246,7 @@ async fn site_connection(
         return Ok((params, route));
     }
     let saved = saved.remove(&secret_name(&site.id));
-    if saved.is_none() && !site.uses_key_file() && !site.uses_agent() {
+    if saved.is_none() && !site.uses_key_file() && !site.uses_agent() && !site.is_anonymous() {
         return Err(format!(
             "no password is saved for the site {}: pass --password-env <name>",
             site.name

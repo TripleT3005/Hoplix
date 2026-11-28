@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use hoplix_core::{
-    Authentication, ConnectionOptions, ConnectionParams, Error, Protocol, RecentConnection, Route,
-    Site, SiteAuth, SiteJump, SiteProxy,
+    ANONYMOUS_USER, Authentication, ConnectionOptions, ConnectionParams, Error, Protocol,
+    RecentConnection, Route, Site, SiteAuth, SiteJump, SiteProxy,
 };
 
 use crate::route_form::{JumpField, JumpForm, ProxyField, ProxyForm, parse_port};
@@ -16,6 +16,7 @@ pub enum AuthMethod {
     Password,
     KeyFile,
     Agent,
+    Anonymous,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,9 +118,7 @@ impl ConnectForm {
         match field {
             Field::Protocol(protocol) => {
                 self.protocol = protocol;
-                if !protocol.supports_key_files() {
-                    self.method = AuthMethod::Password;
-                }
+                self.method = self.effective_method();
             }
             Field::Host(host) => self.host = host,
             Field::Port(port) => {
@@ -214,11 +213,7 @@ impl ConnectForm {
             },
             base_path: recent.base_path.clone(),
             username: recent.username.clone(),
-            method: if recent.protocol.supports_key_files() {
-                AuthMethod::from_site_auth(recent.auth)
-            } else {
-                AuthMethod::Password
-            },
+            method: AuthMethod::from_site_auth(recent.auth.effective(recent.protocol)),
             key_path: recent.key_path.clone(),
             s3: S3Form::fill(&recent.s3),
             ..Self::default()
@@ -236,7 +231,7 @@ impl ConnectForm {
         match self.effective_method() {
             AuthMethod::Password => self.password = secret,
             AuthMethod::KeyFile => self.passphrase = secret,
-            AuthMethod::Agent => {}
+            AuthMethod::Agent | AuthMethod::Anonymous => {}
         }
     }
 
@@ -244,16 +239,16 @@ impl ConnectForm {
         match self.effective_method() {
             AuthMethod::Password => &self.password,
             AuthMethod::KeyFile => &self.passphrase,
-            AuthMethod::Agent => "",
+            AuthMethod::Agent | AuthMethod::Anonymous => "",
         }
     }
 
     pub fn effective_method(&self) -> AuthMethod {
-        if self.protocol.supports_key_files() {
-            self.method
-        } else {
-            AuthMethod::Password
-        }
+        AuthMethod::from_site_auth(self.method.site_auth().effective(self.protocol))
+    }
+
+    pub fn is_anonymous(&self) -> bool {
+        self.effective_method() == AuthMethod::Anonymous
     }
 
     pub fn site_auth(&self) -> SiteAuth {
@@ -261,7 +256,10 @@ impl ConnectForm {
     }
 
     pub fn uses_secret(&self) -> bool {
-        self.effective_method() != AuthMethod::Agent
+        !matches!(
+            self.effective_method(),
+            AuthMethod::Agent | AuthMethod::Anonymous
+        )
     }
 
     pub fn clear_secrets(&mut self) {
@@ -353,7 +351,11 @@ impl ConnectForm {
             return Err(FormError::MissingHost);
         }
         let port = parse_port(&self.port, self.default_port()).ok_or(FormError::InvalidPort)?;
-        let username = self.username.trim();
+        let username = if self.is_anonymous() {
+            ANONYMOUS_USER
+        } else {
+            self.username.trim()
+        };
         if username.is_empty() {
             return Err(FormError::MissingUsername);
         }
@@ -370,6 +372,7 @@ impl ConnectForm {
                 }
             }
             AuthMethod::Agent => Authentication::Agent,
+            AuthMethod::Anonymous => Authentication::anonymous(),
         };
         if self.protocol.is_s3() {
             self.s3.validate()?;
@@ -437,6 +440,29 @@ mod tests {
         assert_eq!(params.authentication, Authentication::Password(password));
         form.apply(Field::Protocol(Protocol::FtpsImplicit));
         assert_eq!(form.to_params().map(|params| params.port), Ok(990));
+    }
+
+    #[test]
+    fn anonymous_ftp_needs_no_user_or_password() {
+        let mut form = filled(&test_password());
+        form.apply(Field::Method(AuthMethod::Anonymous));
+        assert!(!form.is_anonymous());
+        form.apply(Field::Protocol(Protocol::Ftp));
+        form.apply(Field::Method(AuthMethod::Anonymous));
+        form.apply(Field::Username(String::new()));
+        assert!(form.is_anonymous() && !form.uses_secret() && form.ready_to_connect());
+        assert_eq!(form.secret(), "");
+        let params = form.to_params().expect("form is valid");
+        assert_eq!(params.username, ANONYMOUS_USER);
+        assert_eq!(params.authentication, Authentication::anonymous());
+        assert_eq!(form.site_auth(), SiteAuth::Anonymous);
+        assert_eq!(form.recent_connection(&params).auth, SiteAuth::Anonymous);
+        form.apply(Field::Protocol(Protocol::FtpsImplicit));
+        assert!(form.is_anonymous());
+        form.apply(Field::Protocol(Protocol::WebDavs));
+        assert_eq!(form.method, AuthMethod::Password);
+        form.apply(Field::Protocol(Protocol::Ftp));
+        assert!(!form.is_anonymous());
     }
 
     #[test]
