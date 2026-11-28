@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(target.port, 2200);
         assert_eq!(remote("sftp://demo@[fe80::1]/").port, 22);
         let error = Target::parse("sftp://demo@host/~/100%.txt").expect_err("accepted");
-        assert!(error.contains("write % as %25"), "{error}");
+        assert!(error.contains("write % as %25"));
         assert_eq!(
             remote("sftp://demo@host/~/100%25.txt").path,
             RemotePath::Home("100%.txt".to_string())
