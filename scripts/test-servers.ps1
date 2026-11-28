@@ -2,18 +2,96 @@
 param(
     [Parameter(Mandatory, Position = 0)]
     [ValidateSet('start', 'stop', 'env', 'status', 'rebuild', 'reset')]
-    [string] $Command
+    [string] $Command,
+
+    [ValidateSet('servers', 'nextcloud', 'nextcloud-apache', 'nextcloud-nginx', 's3', 'desktop', 'packages', 'all')]
+    [string] $Profile = 'servers'
 )
 
 # Settings
 
-$image = 'hoplix-test-servers:latest'
-$container = 'hoplix-test-servers'
-$context = Join-Path $PSScriptRoot '..\tests\servers'
-$stateDirectory = Join-Path $env:USERPROFILE '.hoplix-test-servers'
-$environmentFile = Join-Path $stateDirectory 'test.env'
-$ports = @('2222', '2223', '2224', '2221', '2990', '2280', '2443', '2900', '40000-40019')
-$labels = @('project=hoplix', 'purpose=Hoplix integration test servers')
+$project = 'hoplix-test'
+$composeFile = Join-Path $PSScriptRoot '..\tests\servers\compose.yaml'
+$env:HOPLIX_TEST_HOME = $env:USERPROFILE -replace '\\', '/'
+
+$profiles = [ordered]@{
+    'servers'          = @('servers')
+    'nextcloud-apache' = @('nextcloud-apache')
+    'nextcloud-nginx'  = @('nextcloud-fpm', 'nextcloud-nginx')
+    's3'               = @('s3')
+    'desktop'          = @('desktop')
+    'packages'         = @('debian12', 'debian13', 'fedora')
+}
+$profiles['nextcloud'] = $profiles['nextcloud-apache'] + $profiles['nextcloud-nginx']
+
+$containers = @{
+    'servers'          = 'hoplix-test-servers'
+    'nextcloud-apache' = 'hoplix-test-nextcloud'
+    'nextcloud-fpm'    = 'hoplix-test-nextcloud-fpm'
+    'nextcloud-nginx'  = 'hoplix-test-nextcloud-nginx'
+    's3'               = 'hoplix-test-s3'
+    'desktop'          = 'hoplix-test-desktop'
+    'debian12'         = 'hoplix-test-debian12'
+    'debian13'         = 'hoplix-test-debian13'
+    'fedora'           = 'hoplix-test-fedora'
+}
+
+$stateFolders = @{
+    'servers'          = '.hoplix-test-servers'
+    'nextcloud-apache' = '.hoplix-test-nextcloud'
+    'nextcloud-fpm'    = '.hoplix-test-nextcloud-nginx'
+    'nextcloud-nginx'  = '.hoplix-test-nextcloud-nginx'
+    's3'               = '.hoplix-test-s3'
+    'desktop'          = '.hoplix-test-desktop'
+}
+
+$volumes = @{
+    'nextcloud-apache' = @('nextcloud-apache-data')
+    'nextcloud-fpm'    = @('nextcloud-nginx-data')
+    's3'               = @('s3-meta', 's3-data')
+}
+
+$portDescriptions = @{
+    'servers'          = 'SFTP/SCP 2222, keyboard-interactive 2223 (key + code) and 2224 (password + code), FTP/FTPES 2221, FTPS 2990, passive 40000-40019, WebDAV 2280 (HTTP) and 2443 (HTTPS), S3 (moto) 2900'
+    'nextcloud-apache' = 'Nextcloud with Apache 2380 (HTTP) and 2381 (HTTPS)'
+    'nextcloud-nginx'  = 'Nextcloud with nginx and PHP-FPM 2382 (HTTP) and 2383 (HTTPS)'
+    's3'               = 'S3 (Garage) 2910'
+    'desktop'          = 'RDP 3390'
+}
+
+# Selection
+
+function Get-Services {
+    if ($Profile -eq 'all') {
+        return @($profiles.Values | ForEach-Object { $_ } | Select-Object -Unique)
+    }
+    return @($profiles[$Profile])
+}
+
+function Get-ProfileArguments {
+    if ($Profile -eq 'all') {
+        return @('--profile', '*')
+    }
+    return @('--profile', $Profile)
+}
+
+function Get-StateFolders {
+    $folders = foreach ($service in Get-Services) {
+        if ($stateFolders.ContainsKey($service)) {
+            Join-Path $env:USERPROFILE $stateFolders[$service]
+        }
+    }
+    return @($folders | Select-Object -Unique)
+}
+
+function Get-VolumeNames {
+    $names = foreach ($service in Get-Services) {
+        if ($volumes.ContainsKey($service)) {
+            $volumes[$service] | ForEach-Object { "${project}_$_" }
+        }
+    }
+    return @($names)
+}
 
 # Docker
 
@@ -24,82 +102,71 @@ function Invoke-Docker {
     }
 }
 
-function Test-Image {
-    [bool](docker image ls --quiet $image)
+function Invoke-Compose {
+    $profileArguments = Get-ProfileArguments
+    Invoke-Docker compose --file $composeFile @profileArguments @args
 }
 
-function Test-Container {
-    [bool](docker ps --all --quiet --filter "name=^$container$")
-}
-
-function Test-Running {
-    [bool](docker ps --quiet --filter "name=^$container$")
-}
-
-function Invoke-ImageBuild {
-    Invoke-Docker build --pull --tag $image $context
-}
-
-function New-Container {
-    New-Item -ItemType Directory -Force $stateDirectory | Out-Null
-    $hostState = $stateDirectory -replace '\\', '/'
-    $portArguments = $ports | ForEach-Object { '--publish'; "127.0.0.1:${_}:${_}" }
-    $labelArguments = $labels | ForEach-Object { '--label'; $_ }
-    Invoke-Docker create --name $container @labelArguments @portArguments `
-        --volume "${hostState}:/state" --env "HOPLIX_HOST_STATE=$hostState" $image | Out-Null
-}
-
-function Wait-Healthy {
-    for ($attempt = 0; $attempt -lt 120; $attempt++) {
-        $health = docker inspect --format '{{.State.Health.Status}}' $container
-        if ($health -eq 'healthy') {
-            return
+function Assert-NoStandaloneContainers {
+    foreach ($service in Get-Services) {
+        $name = $containers[$service]
+        if (-not (docker ps --all --quiet --filter "name=^$name$")) {
+            continue
         }
-        if (-not (Test-Running)) {
-            throw "The container stopped; see: docker logs $container"
+        $labels = docker inspect --format '{{json .Config.Labels}}' $name | ConvertFrom-Json
+        if ($labels.'com.docker.compose.project' -ne $project) {
+            throw "The container $name was created outside the Compose project $project; migrate it first, see tests/servers/README.md"
         }
-        Start-Sleep -Milliseconds 500
     }
-    throw "The servers did not become ready; see: docker logs $container"
 }
 
 # Environment
 
 function Import-TestEnvironment {
-    if (-not (Test-Path $environmentFile)) {
-        throw "$environmentFile does not exist yet; run: test-servers.ps1 start"
-    }
+    $names = @('.hoplix-test-servers', '.hoplix-test-nextcloud', '.hoplix-test-nextcloud-nginx', '.hoplix-test-s3')
     $count = 0
-    foreach ($line in Get-Content -Encoding UTF8 $environmentFile) {
-        if ($line -match '^(HOPLIX_TEST_[A-Z0-9_]+)=(.*)$') {
-            [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
-            $count++
+    $files = 0
+    foreach ($name in $names) {
+        $file = Join-Path (Join-Path $env:USERPROFILE $name) 'test.env'
+        if (-not (Test-Path $file)) {
+            continue
+        }
+        $files++
+        foreach ($line in Get-Content -Encoding UTF8 $file) {
+            if ($line -match '^([A-Z][A-Z0-9_]*)=(.*)$') {
+                [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+                $count++
+            }
         }
     }
-    Write-Host "Set $count HOPLIX_TEST_* variables in this session."
+    if ($files -eq 0) {
+        throw 'No test.env exists yet; run: test-servers.ps1 start'
+    }
+    Write-Host "Set $count variables from $files test.env file(s) in this session."
 }
 
 function Show-Status {
-    $state = if (Test-Running) { 'running' } elseif (Test-Container) { 'stopped' } else { 'not created' }
-    Write-Host "Container ${container}: $state"
-    Write-Host "Credentials: $stateDirectory"
-    Write-Host 'Ports on 127.0.0.1: SFTP/SCP 2222, keyboard-interactive 2223 (key + code) and 2224 (password + code),'
-    Write-Host '  FTP/FTPES 2221, FTPS 2990, passive 40000-40019, WebDAV 2280 (HTTP) and 2443 (HTTPS), S3 2900'
+    $services = Get-Services
+    Invoke-Compose ps --all @services
+    foreach ($service in $services) {
+        if ($portDescriptions.ContainsKey($service)) {
+            Write-Host "Ports on 127.0.0.1 ($service): $($portDescriptions[$service])"
+        }
+    }
+    foreach ($folder in Get-StateFolders) {
+        Write-Host "Credentials: $folder"
+    }
 }
 
 # Commands
 
 function Start-Servers {
-    if (-not (Test-Image)) {
-        Invoke-ImageBuild
+    Assert-NoStandaloneContainers
+    foreach ($folder in Get-StateFolders) {
+        New-Item -ItemType Directory -Force $folder | Out-Null
     }
-    if (-not (Test-Container)) {
-        New-Container
-    }
-    if (-not (Test-Running)) {
-        Invoke-Docker start $container | Out-Null
-    }
-    Wait-Healthy
+    $services = Get-Services
+    Invoke-Compose up --detach --build --wait @services
     Show-Status
 }
 
@@ -108,9 +175,9 @@ switch ($Command) {
         Start-Servers
     }
     'stop' {
-        if (Test-Running) {
-            Invoke-Docker stop $container | Out-Null
-        }
+        Assert-NoStandaloneContainers
+        $services = Get-Services
+        Invoke-Compose stop @services
         Show-Status
     }
     'env' {
@@ -120,19 +187,29 @@ switch ($Command) {
         Show-Status
     }
     'rebuild' {
-        Invoke-ImageBuild
-        if (Test-Container) {
-            Invoke-Docker rm --force $container | Out-Null
-        }
-        Start-Servers
+        Assert-NoStandaloneContainers
+        $services = Get-Services
+        Invoke-Compose build --pull @services
+        Invoke-Compose up --detach --wait --force-recreate @services
+        Show-Status
     }
     'reset' {
-        if ($PSCmdlet.ShouldProcess("$container and $stateDirectory", 'Remove the container and all generated credentials')) {
-            if (Test-Container) {
-                Invoke-Docker rm --force $container | Out-Null
+        $services = Get-Services
+        $folders = Get-StateFolders
+        $volumeNames = Get-VolumeNames
+        $target = (@($services) + $volumeNames + $folders) -join ', '
+        if ($PSCmdlet.ShouldProcess($target, 'Remove the containers, their data volumes and all generated credentials')) {
+            Assert-NoStandaloneContainers
+            Invoke-Compose rm --stop --force @services
+            foreach ($volume in $volumeNames) {
+                if (docker volume ls --quiet | Where-Object { $_ -eq $volume }) {
+                    Invoke-Docker volume rm $volume | Out-Null
+                }
             }
-            if (Test-Path $stateDirectory) {
-                Get-ChildItem -Force $stateDirectory | Remove-Item -Recurse -Force
+            foreach ($folder in $folders) {
+                if (Test-Path $folder) {
+                    Get-ChildItem -Force $folder | Remove-Item -Recurse -Force
+                }
             }
             Start-Servers
         }
