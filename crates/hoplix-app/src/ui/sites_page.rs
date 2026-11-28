@@ -1,7 +1,7 @@
 use hoplix_core::{FileNameEncoding, FtpMode, Site};
 use iced::widget::{
-    Column, Space, Text, button, checkbox, column, container, mouse_area, pick_list, row,
-    scrollable, text, text_editor, text_input,
+    Column, Space, Text, button, checkbox, column, container, mouse_area, pick_list, responsive,
+    row, scrollable, text, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length};
 
@@ -19,6 +19,9 @@ use crate::ui::{self, Choice};
 // Constants
 
 const TREE_WIDTH: f32 = 320.0;
+const MIN_TREE_WIDTH: f32 = 200.0;
+const TREE_SHARE: f32 = 0.35;
+const PAGE_SPACING: f32 = 12.0;
 const INDENT: f32 = 16.0;
 const NOTES_HEIGHT: f32 = 90.0;
 const ROW_PADDING: [u16; 2] = [4, 8];
@@ -30,14 +33,19 @@ pub const EDITOR_SCROLL_ID: &str = "site-editor";
 // Page
 
 pub fn view(app: &Hoplix) -> Element<'_, Message> {
-    row![
-        container(tree(app)).width(TREE_WIDTH).height(Length::Fill),
-        container(editor(app))
-            .width(Length::Fill)
-            .height(Length::Fill),
-    ]
-    .spacing(12)
-    .padding(12)
+    responsive(move |size| {
+        let tree_width =
+            ((size.width - 3.0 * PAGE_SPACING) * TREE_SHARE).clamp(MIN_TREE_WIDTH, TREE_WIDTH);
+        row![
+            container(tree(app)).width(tree_width).height(Length::Fill),
+            container(editor(app))
+                .width(Length::Fill)
+                .height(Length::Fill),
+        ]
+        .spacing(PAGE_SPACING)
+        .padding(PAGE_SPACING)
+        .into()
+    })
     .into()
 }
 
@@ -83,7 +91,9 @@ fn tree(app: &Hoplix) -> Element<'_, Message> {
                 .style(theme::secondary_button)
                 .on_press(Message::SiteFolderNew),
         ]
-        .spacing(6),
+        .spacing(6)
+        .wrap()
+        .vertical_spacing(6),
         container(list)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -104,7 +114,9 @@ fn tree(app: &Hoplix) -> Element<'_, Message> {
                 .style(theme::secondary_button)
                 .on_press_maybe(app.site_selection.as_ref().map(|_| Message::SiteDelete)),
         ]
-        .spacing(6),
+        .spacing(6)
+        .wrap()
+        .vertical_spacing(6),
         row![
             button(label(strings.get("sites.import")))
                 .style(theme::secondary_button)
@@ -116,7 +128,9 @@ fn tree(app: &Hoplix) -> Element<'_, Message> {
                         .then_some(Message::SiteExchange(ExchangeMessage::OpenExport))
                 ),
         ]
-        .spacing(6),
+        .spacing(6)
+        .wrap()
+        .vertical_spacing(6),
     ]
     .spacing(8)
     .into()

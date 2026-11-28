@@ -250,6 +250,47 @@ fn disabled(style: button::Style) -> button::Style {
     }
 }
 
+pub fn menu(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(Background::Color(palette.background.base.color)),
+        text_color: Some(palette.background.base.text),
+        border: Border {
+            color: palette.background.strong.color,
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        shadow: iced::Shadow {
+            color: Color::BLACK.scale_alpha(0.2),
+            offset: iced::Vector::new(0.0, 2.0),
+            blur_radius: 8.0,
+        },
+        ..container::Style::default()
+    }
+}
+
+pub fn menu_item(theme: &Theme, status: button::Status) -> button::Style {
+    let palette = theme.extended_palette();
+    let highlighted = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    let style = button::Style {
+        background: highlighted.then_some(Background::Color(palette.primary.weak.color)),
+        text_color: if highlighted {
+            palette.primary.weak.text
+        } else {
+            palette.background.base.text
+        },
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        ..button::Style::default()
+    };
+    match status {
+        button::Status::Disabled => disabled(style),
+        _ => style,
+    }
+}
+
 pub fn tab(theme: &Theme, status: button::Status, active: bool) -> button::Style {
     let palette = theme.extended_palette();
     let background = match (active, status) {

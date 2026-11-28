@@ -124,6 +124,7 @@ pub fn view(app: &Hoplix) -> Element<'_, Message> {
                 .padding(4)
                 .width(Length::Fill)
                 .height(Length::Fill)
+                .clip(true)
                 .style(move |theme| theme::pane(theme, focused, dropping)),
         )
         .on_enter(Message::DragEntered(DropTarget::Pane(index)))
@@ -213,35 +214,22 @@ fn tab_bar<'a>(app: &'a Hoplix, index: usize, pane: &'a Pane) -> Element<'a, Mes
 
 fn toolbar<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
     let strings = &app.strings;
-    let labels = [
-        "←",
-        "→",
-        strings.get("browser.up"),
-        strings.get("browser.refresh"),
-    ];
-    let buttons: f32 = labels
-        .iter()
-        .map(|label| BUTTON_PADDING + label.chars().count() as f32 * BUTTON_CHAR_WIDTH)
-        .sum();
-    let picker = if app.tab_bookmarks(tab).is_some() {
-        ui::file_list::BOOKMARKS_WIDTH + TOOLBAR_SPACING
+    let icon = BUTTON_PADDING + ui::file_list::ARROW_WIDTH;
+    let refresh =
+        BUTTON_PADDING + strings.get("browser.refresh").chars().count() as f32 * BUTTON_CHAR_WIDTH;
+    let icons = if app.tab_bookmarks(tab).is_some() {
+        4.0
     } else {
-        0.0
+        3.0
     };
-    let needed = buttons + picker + PATH_MIN_WIDTH + labels.len() as f32 * TOOLBAR_SPACING;
+    let needed = icons * (icon + TOOLBAR_SPACING) + refresh + TOOLBAR_SPACING + PATH_MIN_WIDTH;
     responsive(move |size| {
         let id = tab.id;
-        let [back, forward] = ui::file_list::history_buttons(tab);
+        let [back, forward, up] = ui::file_list::history_buttons(strings, tab);
         let buttons = row![
             back,
             forward,
-            button(action_text(strings.get("browser.up")))
-                .style(theme::secondary_button)
-                .on_press_maybe(
-                    tab.file_system
-                        .parent(&tab.path)
-                        .map(|_| Message::Tab(id, TabMessage::Up))
-                ),
+            up,
             button(action_text(strings.get("browser.refresh")))
                 .style(theme::secondary_button)
                 .on_press_maybe(
@@ -255,7 +243,7 @@ fn toolbar<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
             .on_input(move |path| Message::Tab(id, TabMessage::PathEdited(path)))
             .on_submit(Message::Tab(id, TabMessage::PathSubmitted))
             .padding(6);
-        let picker = ui::file_list::bookmark_picker(app, tab);
+        let picker = ui::file_list::bookmark_menu(app, tab);
         if size.width >= needed {
             row![buttons, input]
                 .push(picker)

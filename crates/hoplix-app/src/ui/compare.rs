@@ -27,6 +27,18 @@ const LEGEND: [Mark; 7] = [
 
 // Top bar
 
+pub fn top_bar_width(app: &Hoplix) -> f32 {
+    let strings = &app.strings;
+    let key = if app.compare.comparison.is_some() {
+        "compare.stop"
+    } else if app.panes.len() > 1 {
+        "compare.open"
+    } else {
+        return COMPARE_WIDTH;
+    };
+    ui::button_width(strings.get(key))
+}
+
 pub fn top_bar_control(app: &Hoplix) -> Element<'_, Message> {
     let strings = &app.strings;
     if app.compare.comparison.is_some() {

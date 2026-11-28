@@ -4,6 +4,42 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Changed
+
+- The top bar no longer shows the app name (the window title does). In a narrow window, the buttons that do not fit move into a **…** menu.
+- The bookmarks button is now a compact star (☆/★) with the tooltip “Bookmarks (Ctrl+B)”, leaving more room for the path field. Its menu is as wide as its entries.
+- The **Up** button is now an arrow (↑) like Back and Forward; the arrows show their shortcuts as tooltips.
+- The transfers summary also counts finished transfers, e.g. “0 running, 0 waiting, 3 done”, with singular forms where the language needs them.
+- In a low window, the transfer list takes less height so the file list stays visible.
+
+#### Fixed
+
+- In a narrow window, the buttons and the “If a file exists” picker of the transfers panel and the history controls were cut off; they now wrap into further lines.
+- In a narrow window, the top bar cut off “Commands”.
+- The bookmarks menu cut off its entries because it was only as wide as the button.
+- On the Sites page, the site editor was squeezed in a narrow window; the site list now gets narrower and its buttons wrap.
+
+### Deutsch
+
+#### Geändert
+
+- Die obere Leiste zeigt den Programmnamen nicht mehr (er steht im Fenstertitel). In einem schmalen Fenster wandern die Schaltflächen, die nicht mehr passen, in ein **…**-Menü.
+- Die Lesezeichen-Schaltfläche ist jetzt ein kompakter Stern (☆/★) mit dem Tooltip „Lesezeichen (Strg+B)“, damit das Pfadfeld mehr Platz hat. Ihr Menü ist so breit wie seine Einträge.
+- **Nach oben** ist jetzt ein Pfeil (↑) wie Zurück und Vorwärts; die Pfeile zeigen ihre Tastenkürzel als Tooltip.
+- Die Zusammenfassung der Übertragungen zählt auch erledigte Übertragungen, z. B. „0 laufen, 0 warten, 3 erledigt“, mit Einzahlformen wie „1 läuft“.
+- In einem niedrigen Fenster nimmt die Übertragungsliste weniger Höhe ein, damit die Dateiliste sichtbar bleibt.
+
+#### Behoben
+
+- In einem schmalen Fenster wurden die Schaltflächen und die Auswahl „Wenn die Datei existiert“ im Übertragungsbereich sowie die Steuerelemente des Verlaufs abgeschnitten; sie brechen jetzt in weitere Zeilen um.
+- In einem schmalen Fenster schnitt die obere Leiste „Befehle“ ab.
+- Das Lesezeichen-Menü schnitt seine Einträge ab, weil es nur so breit wie die Schaltfläche war.
+- Auf der Seite „Server“ wurde der Server-Editor in einem schmalen Fenster gequetscht; die Serverliste wird jetzt schmaler und ihre Schaltflächen brechen um.
+
 ## [0.6.1] – 2026-11-28
 
 ### English

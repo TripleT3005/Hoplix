@@ -34,7 +34,9 @@ tabs.new = New tab
 tabs.empty = No tabs are open.
 
 # Browser
-browser.up = Up
+browser.back.tooltip = Back (Alt+←)
+browser.forward.tooltip = Forward (Alt+→)
+browser.up.tooltip = Up (Alt+↑)
 browser.refresh = Refresh
 browser.path = Path
 browser.name = Name
@@ -379,7 +381,13 @@ transfer.copy_to = Copy to…
 transfer.copy_to_other = Copy to other side
 transfer.same_folder = Source and target are the same folder.
 transfer.drag_hint = Release over a tab or pane to copy the selection there.
-transfer.summary = {active} running, {queued} waiting
+transfer.summary = {running}, {waiting}, {done}
+transfer.summary.running.one = 1 running
+transfer.summary.running.other = {count} running
+transfer.summary.waiting.one = 1 waiting
+transfer.summary.waiting.other = {count} waiting
+transfer.summary.done.one = 1 done
+transfer.summary.done.other = {count} done
 transfer.summary_failed = {count} failed
 transfer.speed = {speed}/s
 transfer.amount = {done} of {total}
@@ -462,6 +470,7 @@ transfer.conflict.overwrite = Overwrite
 
 # Commands
 command.open = Commands
+menu.more = More
 command.placeholder = Type a command or server name…
 command.no_match = No matching command.
 command.connect = Connect to a server
@@ -596,7 +605,7 @@ search.folder = Folder
 search.here = (this folder)
 
 # Bookmarks
-bookmarks.title = Bookmarks
+bookmarks.tooltip = Bookmarks (Ctrl+B)
 bookmarks.add = Bookmark this folder
 bookmarks.edit = Edit bookmarks…
 bookmarks.edit_title = Edit bookmarks

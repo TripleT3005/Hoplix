@@ -75,7 +75,7 @@ fn double_clicks_open_folders() {
         text_of(&harness.root.data().join("docs"))
     );
     assert_eq!(harness.names(), ["inner.txt"]);
-    harness.click("Up");
+    harness.click("↑");
     assert_eq!(harness.tab().path, text_of(&harness.root.data()));
     harness.double_click("a.txt");
     assert_eq!(harness.tab().path, text_of(&harness.root.data()));
@@ -367,7 +367,7 @@ fn action_labels(language: &str) -> [&'static str; 12] {
         [
             "←",
             "→",
-            "Nach oben",
+            "↑",
             "Aktualisieren",
             "Neuer Ordner",
             "Umbenennen",
@@ -382,7 +382,7 @@ fn action_labels(language: &str) -> [&'static str; 12] {
         [
             "←",
             "→",
-            "Up",
+            "↑",
             "Refresh",
             "New folder",
             "Rename",
@@ -469,7 +469,11 @@ fn the_action_row_fits_its_pane_in_all_layouts_and_languages() {
     for language in ["en", "de"] {
         let labels = action_labels(language);
         for layout in [Layout::Classic, Layout::Modern] {
-            for size in [Size::new(1000.0, 700.0), Size::new(1500.0, 950.0)] {
+            for size in [
+                Size::new(760.0, 560.0),
+                Size::new(1000.0, 700.0),
+                Size::new(1500.0, 950.0),
+            ] {
                 let case = format!("{language}-{layout:?}-{}", size.width);
                 let mut harness = browser_in(&format!("actions-{case}"), layout, language);
                 harness.resize(size);
