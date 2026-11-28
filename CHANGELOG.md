@@ -8,6 +8,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Added
+
+- *Sign in anonymously* on the *Connect* page and in the site editor for FTP and FTPS: Hoplix hides the user name and password fields, signs in as `anonymous` with the password `anonymous@`, saves no password, shows the sign-in as anonymous in recent connections and copies paths without a user name.
+
 #### Changed
 
 - The top bar no longer shows the app name (the window title does). In a narrow window, the buttons that do not fit move into a **…** menu.
@@ -25,6 +29,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - On the Sites page, the site editor was squeezed in a narrow window; the site list now gets narrower and its buttons wrap.
 
 ### Deutsch
+
+#### Neu
+
+- *Anonym anmelden* auf der Seite *Verbinden* und im Servereditor für FTP und FTPS: Hoplix blendet Benutzername und Passwort aus, meldet sich als `anonymous` mit dem Passwort `anonymous@` an, speichert kein Passwort, zeigt die Anmeldung in den letzten Verbindungen als anonym und kopiert Pfade ohne Benutzernamen.
 
 #### Geändert
 

@@ -1,3 +1,4 @@
+mod anonymous;
 mod browser;
 mod columns;
 mod compare;

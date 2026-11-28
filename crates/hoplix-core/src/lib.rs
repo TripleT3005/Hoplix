@@ -48,8 +48,8 @@ pub use checksum::{
     hash_file, verify_copy,
 };
 pub use connection::{
-    Authentication, ConnectionParams, HostAddress, HostKeyTrust, Protocol, connect, connect_with,
-    encode_url_path,
+    ANONYMOUS_PASSWORD, ANONYMOUS_USER, Authentication, ConnectionParams, HostAddress,
+    HostKeyTrust, Protocol, connect, connect_with, encode_url_path,
 };
 pub use encoding::{decode_windows_1252, encode_windows_1252};
 pub use entry::{Entry, EntryKind, SortKey, SortOrder, compare_names, sort_entries};
