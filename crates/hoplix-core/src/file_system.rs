@@ -28,6 +28,15 @@ pub trait FileSystem: Debug + Send + Sync {
         None
     }
 
+    fn root_name(&self) -> Option<String> {
+        let label = self.label()?;
+        let host = label
+            .rsplit_once('@')
+            .map_or(label.as_str(), |(_, host)| host)
+            .trim();
+        (!host.is_empty()).then(|| host.to_string())
+    }
+
     fn home(&self) -> BoxFuture<'_, Result<String>>;
 
     fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>>;
@@ -106,6 +115,19 @@ pub trait FileSystem: Debug + Send + Sync {
 
     fn join(&self, base: &str, name: &str) -> String;
 
+    fn check_name(&self, name: &str) -> Result<()> {
+        if is_safe_name(name) {
+            Ok(())
+        } else {
+            Err(invalid_name(name))
+        }
+    }
+
+    fn child(&self, base: &str, name: &str) -> Result<String> {
+        self.check_name(name)?;
+        Ok(self.join(base, name))
+    }
+
     fn parent(&self, path: &str) -> Option<String>;
 
     fn file_name<'a>(&self, path: &'a str) -> &'a str {
@@ -130,7 +152,9 @@ pub async fn remove_recursive(file_system: &dyn FileSystem, path: &str) -> Resul
     let mut directories = Vec::new();
     while let Some(directory) = pending.pop() {
         for entry in file_system.list(&directory).await? {
-            let child = file_system.join(&directory, &entry.name);
+            let Ok(child) = file_system.child(&directory, &entry.name) else {
+                continue;
+            };
             if entry.is_directory() && !entry.is_link {
                 pending.push(child);
             } else {
@@ -199,6 +223,90 @@ pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
+// Names
+
+pub const WINDOWS_RESERVED_NAMES: [&str; 32] = [
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM0", "COM1", "COM2", "COM3", "COM4",
+    "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³", "LPT0", "LPT1", "LPT2", "LPT3",
+    "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
+];
+
+pub fn is_safe_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0'])
+}
+
+pub fn is_windows_reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    WINDOWS_RESERVED_NAMES
+        .iter()
+        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+}
+
+pub fn is_safe_windows_name(name: &str) -> bool {
+    is_safe_name(name)
+        && !name.chars().any(|character| {
+            character.is_control()
+                || matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                )
+        })
+        && !name.ends_with(['.', ' '])
+        && !is_windows_reserved(name)
+}
+
+pub fn is_safe_local_name(name: &str) -> bool {
+    if cfg!(windows) {
+        is_safe_windows_name(name)
+    } else {
+        is_safe_name(name)
+    }
+}
+
+pub fn fallback_name(text: &str) -> Option<String> {
+    let replaced: String = text
+        .trim()
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                )
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let mut name = replaced.trim_end_matches(['.', ' ']).to_string();
+    if is_windows_reserved(&name) {
+        name.insert(0, '_');
+    }
+    is_safe_windows_name(&name).then_some(name)
+}
+
+pub fn invalid_name(name: &str) -> Error {
+    Error::new(ErrorKind::InvalidName, name)
+}
+
+pub fn shown_child(file_system: &dyn FileSystem, directory: &str, name: &str) -> String {
+    let base = file_system.join(directory, "");
+    let separator = if base.ends_with(['/', '\\']) { "" } else { "/" };
+    let shown: String = name
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                character.escape_debug().to_string()
+            } else {
+                character.to_string()
+            }
+        })
+        .collect();
+    format!("{base}{separator}{shown}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +368,80 @@ mod tests {
         for name in ["", "  ", ".", "..", "a/b", "a\\b", "nul\0"] {
             assert!(!is_valid_name(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn listed_names_must_be_one_path_component() {
+        for name in [
+            "report.pdf",
+            " spaced ",
+            "...",
+            "..\\escape.txt",
+            "a:b",
+            "C:\\x",
+            "what?",
+        ] {
+            assert!(is_safe_name(name), "{name:?}");
+        }
+        for name in ["", ".", "..", "a/b", "../x", "/abs", "dir/", "nul\0"] {
+            assert!(!is_safe_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn windows_names_reject_separators_streams_and_devices() {
+        for name in [
+            "report.pdf",
+            " spaced",
+            "...a",
+            "CONSOLE.txt",
+            "com10",
+            "LPT.txt",
+        ] {
+            assert!(is_safe_windows_name(name), "{name:?}");
+        }
+        for name in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "..\\escape.txt",
+            "C:\\abs-escape.txt",
+            "a:b",
+            "file.txt:stream",
+            "what?.txt",
+            "star*",
+            "quote\"",
+            "less<",
+            "more>",
+            "pipe|",
+            "tab\tname",
+            "line\nbreak",
+            "trailing.",
+            "trailing ",
+            "CON",
+            "con.txt",
+            "NUL .txt",
+            "Com1",
+            "lpt9.log",
+            "COM¹",
+            "CONOUT$",
+        ] {
+            assert!(!is_safe_windows_name(name), "{name:?}");
+        }
+        assert_eq!(fallback_name("demo-bucket").as_deref(), Some("demo-bucket"));
+        assert_eq!(
+            fallback_name("files.example.test:2222").as_deref(),
+            Some("files.example.test_2222")
+        );
+        assert_eq!(fallback_name("::1:2222").as_deref(), Some("__1_2222"));
+        assert_eq!(fallback_name("con").as_deref(), Some("_con"));
+        assert_eq!(fallback_name("host.").as_deref(), Some("host"));
+        for text in ["", " ", ".", ".."] {
+            assert_eq!(fallback_name(text), None, "{text:?}");
+        }
+        assert_eq!(fallback_name("/").as_deref(), Some("_"));
+        assert_eq!(is_safe_local_name("a:b"), !cfg!(windows));
+        assert_eq!(invalid_name("..").kind(), ErrorKind::InvalidName);
     }
 }

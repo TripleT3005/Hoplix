@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::{
     ConflictPolicy, Entry, ErrorKind, FileSystem, JobId, JobOptions, Result, SiteLimit,
-    TransferQueue, TransferRequest, compare_names,
+    TransferQueue, TransferRequest, compare_names, is_safe_name,
 };
 
 // Constants
@@ -23,6 +23,7 @@ pub enum CompareStatus {
     NewerRight,
     SizeDiffers,
     KindDiffers,
+    InvalidName,
     Equal,
 }
 
@@ -104,6 +105,7 @@ pub enum SyncAction {
 pub struct SyncPlan {
     pub actions: Vec<SyncAction>,
     pub conflicts: Vec<String>,
+    pub rejected: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -115,6 +117,7 @@ pub struct SyncSummary {
     pub directories: usize,
     pub deletions: usize,
     pub conflicts: usize,
+    pub rejected: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -279,6 +282,12 @@ impl CompareOptions {
     }
 
     fn status(&self, left: Option<&Entry>, right: Option<&Entry>) -> CompareStatus {
+        if left
+            .or(right)
+            .is_some_and(|entry| !is_safe_name(&entry.name))
+        {
+            return CompareStatus::InvalidName;
+        }
         let (left, right) = match (left, right) {
             (Some(left), Some(right)) => (left, right),
             (Some(_), None) => return CompareStatus::OnlyLeft,
@@ -401,10 +410,21 @@ pub async fn compare(
             Some(path) => right.file_system.list(path).await?,
             None => Vec::new(),
         };
-        let entries = compare_entries(&prefix, &left_entries, &right_entries, options);
+        let mut entries = compare_entries(&prefix, &left_entries, &right_entries, options);
+        for entry in &mut entries {
+            let allowed = left.file_system.check_name(&entry.name).is_ok()
+                && right.file_system.check_name(&entry.name).is_ok();
+            if !allowed {
+                entry.status = CompareStatus::InvalidName;
+            }
+        }
         if options.recursive && depth < MAX_DEPTH {
             for entry in &entries {
-                if entry.status == CompareStatus::KindDiffers || !entry.is_directory() {
+                if matches!(
+                    entry.status,
+                    CompareStatus::KindDiffers | CompareStatus::InvalidName
+                ) || !entry.is_directory()
+                {
                     continue;
                 }
                 let walkable = [&entry.left, &entry.right]
@@ -418,7 +438,7 @@ pub async fn compare(
                     |side: &Option<Entry>, base: &Option<String>, endpoint: &SyncEndpoint| {
                         side.as_ref()
                             .and(base.as_ref())
-                            .map(|base| endpoint.file_system.join(base, &entry.name))
+                            .and_then(|base| endpoint.file_system.child(base, &entry.name).ok())
                     };
                 pending.push_back((
                     entry.path.clone(),
@@ -449,7 +469,11 @@ pub fn refine(entries: &[ComparedEntry], options: &CompareOptions) -> Vec<Compar
             })
         })
         .map(|entry| ComparedEntry {
-            status: options.status(entry.left.as_ref(), entry.right.as_ref()),
+            status: if entry.status == CompareStatus::InvalidName {
+                CompareStatus::InvalidName
+            } else {
+                options.status(entry.left.as_ref(), entry.right.as_ref())
+            },
             ..entry.clone()
         })
         .collect()
@@ -480,8 +504,15 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
     let mut directories = Vec::new();
     let mut copies = Vec::new();
     let mut conflicts = Vec::new();
+    let mut rejected = Vec::new();
     for entry in entries {
         if entry.is_directory() && !options.compare.recursive {
+            continue;
+        }
+        if entry.status == CompareStatus::InvalidName {
+            if is_relevant(entry, options) {
+                rejected.push(entry.path.clone());
+            }
             continue;
         }
         let decision = match options.direction {
@@ -530,7 +561,20 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
     let mut actions: Vec<SyncAction> = deletions.into_iter().map(|(_, action)| action).collect();
     actions.extend(directories);
     actions.extend(copies);
-    SyncPlan { actions, conflicts }
+    SyncPlan {
+        actions,
+        conflicts,
+        rejected,
+    }
+}
+
+fn is_relevant(entry: &ComparedEntry, options: &SyncOptions) -> bool {
+    let deletes = options.mode == SyncMode::Mirror && options.delete_extra;
+    match options.direction {
+        SyncDirection::LeftToRight => entry.left.is_some() || deletes,
+        SyncDirection::RightToLeft => entry.right.is_some() || deletes,
+        SyncDirection::Both => true,
+    }
 }
 
 enum Decision {
@@ -555,9 +599,10 @@ fn one_way(entry: &ComparedEntry, source: Side, options: &SyncOptions) -> Decisi
             Decision::Delete(source.other())
         }
         CompareStatus::KindDiffers => Decision::Conflict,
-        CompareStatus::NewerRight | CompareStatus::OnlyRight | CompareStatus::Equal => {
-            Decision::Nothing
-        }
+        CompareStatus::NewerRight
+        | CompareStatus::OnlyRight
+        | CompareStatus::InvalidName
+        | CompareStatus::Equal => Decision::Nothing,
     }
 }
 
@@ -566,7 +611,7 @@ fn both_ways(entry: &ComparedEntry) -> Decision {
         CompareStatus::OnlyLeft | CompareStatus::NewerLeft => Decision::Copy(Side::Left),
         CompareStatus::OnlyRight | CompareStatus::NewerRight => Decision::Copy(Side::Right),
         CompareStatus::SizeDiffers | CompareStatus::KindDiffers => Decision::Conflict,
-        CompareStatus::Equal => Decision::Nothing,
+        CompareStatus::InvalidName | CompareStatus::Equal => Decision::Nothing,
     }
 }
 
@@ -584,6 +629,7 @@ impl SyncPlan {
     pub fn summary(&self) -> SyncSummary {
         let mut summary = SyncSummary {
             conflicts: self.conflicts.len(),
+            rejected: self.rejected.len(),
             ..SyncSummary::default()
         };
         for action in &self.actions {
@@ -655,12 +701,12 @@ impl SyncEndpoint {
         }
     }
 
-    pub fn resolve(&self, relative: &str) -> String {
+    pub fn resolve(&self, relative: &str) -> Result<String> {
         relative
             .split('/')
             .filter(|part| !part.is_empty())
-            .fold(self.path.clone(), |base, part| {
-                self.file_system.join(&base, part)
+            .try_fold(self.path.clone(), |base, part| {
+                self.file_system.child(&base, part)
             })
     }
 }
@@ -704,7 +750,7 @@ pub async fn execute_plan_with(
                 is_directory,
             } => {
                 let target = endpoint(*side);
-                let full = target.resolve(path);
+                let full = target.resolve(path)?;
                 let result = if *is_directory {
                     target.file_system.remove_directory(&full).await
                 } else {
@@ -724,7 +770,7 @@ pub async fn execute_plan_with(
             }
             SyncAction::CreateDirectory { side, path } => {
                 let target = endpoint(*side);
-                let full = target.resolve(path);
+                let full = target.resolve(path)?;
                 if let Err(error) = target.file_system.create_directory(&full).await {
                     match target.file_system.metadata(&full).await {
                         Ok(existing) if existing.is_directory() => {}
@@ -741,12 +787,12 @@ pub async fn execute_plan_with(
                 let source = endpoint(*from);
                 let target = endpoint(from.other());
                 let (directory, name) = match path.rsplit_once('/') {
-                    Some((parent, name)) => (target.resolve(parent), name),
+                    Some((parent, name)) => (target.resolve(parent)?, name),
                     None => (target.path.clone(), path.as_str()),
                 };
                 let request = TransferRequest {
                     source: Arc::clone(&source.file_system),
-                    source_path: source.resolve(path),
+                    source_path: source.resolve(path)?,
                     target: Arc::clone(&target.file_system),
                     target_directory: directory,
                     target_name: Some(name.to_string()),
@@ -1221,6 +1267,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unsafe_names_are_reported_and_never_resolved() {
+        let directory = temporary_directory("unsafe");
+        let target = directory.join("data").join("sub");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let left = MemoryFileSystem::default().with(
+            "/l",
+            vec![
+                file("good.txt", 4, 0),
+                folder(".."),
+                folder("."),
+                folder(""),
+                file("../dotdot.txt", 1, 0),
+                file("..\\escape.txt", 1, 0),
+                file("a:b", 1, 0),
+            ],
+        );
+        let left = SyncEndpoint::new(Arc::new(left), "/l");
+        let right = local(&target);
+        let options = options(SyncDirection::LeftToRight, SyncMode::Mirror, true);
+        let plan = plan(&left, &right, &options)
+            .await
+            .expect("planning failed");
+
+        let mut rejected = plan.rejected.clone();
+        rejected.sort();
+        let mut expected = vec!["", ".", "..", "../dotdot.txt"];
+        if cfg!(windows) {
+            expected.extend(["..\\escape.txt", "a:b"]);
+        }
+        expected.sort_unstable();
+        assert_eq!(rejected, expected);
+        assert_eq!(plan.summary().rejected, expected.len());
+        let copied: Vec<&str> = plan
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                SyncAction::Copy { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut wanted = vec!["good.txt"];
+        if !cfg!(windows) {
+            wanted.extend(["..\\escape.txt", "a:b"]);
+        }
+        wanted.sort_unstable();
+        let mut copied = copied;
+        copied.sort_unstable();
+        assert_eq!(copied, wanted);
+
+        for relative in ["..", "../x", "sub/../../x", "./x"] {
+            let error = right
+                .resolve(relative)
+                .expect_err("an escaping path resolved");
+            assert_eq!(error.kind(), ErrorKind::InvalidName, "{relative}");
+        }
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test]
     async fn fake_trees_compare_recursively() {
         let left = MemoryFileSystem::default()
             .with(
@@ -1255,7 +1360,10 @@ mod tests {
                 ("top.txt", CompareStatus::Equal),
             ]
         );
-        assert_eq!(left.resolve("both/inner.txt"), "/l/both/inner.txt");
+        assert_eq!(
+            left.resolve("both/inner.txt").as_deref(),
+            Ok("/l/both/inner.txt")
+        );
 
         let refined = refine(
             &tree,

@@ -26,6 +26,7 @@ pub enum ErrorKind {
     SecretStorage,
     ChecksumMismatch,
     InsufficientStorage,
+    InvalidName,
     Unsupported,
     Other,
 }

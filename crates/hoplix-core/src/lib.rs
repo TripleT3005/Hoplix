@@ -55,8 +55,9 @@ pub use encoding::{decode_windows_1252, encode_windows_1252};
 pub use entry::{Entry, EntryKind, SortKey, SortOrder, compare_names, sort_entries};
 pub use error::{Error, ErrorKind, Result};
 pub use file_system::{
-    BoxFuture, FileSystem, Reader, Writer, can_resume, copy_file, is_valid_name, read_head,
-    remove_recursive,
+    BoxFuture, FileSystem, Reader, WINDOWS_RESERVED_NAMES, Writer, can_resume, copy_file,
+    fallback_name, invalid_name, is_safe_local_name, is_safe_name, is_safe_windows_name,
+    is_valid_name, is_windows_reserved, read_head, remove_recursive, shown_child,
 };
 pub use ftp::{FtpFileSystem, ensure_passive_mode};
 pub use history::{

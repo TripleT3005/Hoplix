@@ -223,6 +223,7 @@ pub fn error_text(strings: &Strings, error: &Error) -> String {
         ErrorKind::SecretStorage => "error.secret_storage",
         ErrorKind::ChecksumMismatch => "error.checksum_mismatch",
         ErrorKind::InsufficientStorage => "error.insufficient_storage",
+        ErrorKind::InvalidName => "error.invalid_name",
         ErrorKind::Unsupported => "error.unsupported",
         ErrorKind::Other => "error.other",
     };

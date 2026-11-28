@@ -86,6 +86,7 @@ impl Walk {
     pub async fn next(&mut self) -> Option<Visited> {
         let (directory, depth) = self.pending.pop_front()?;
         let result = self.file_system.list(&directory).await.map(|mut entries| {
+            entries.retain(|entry| crate::is_safe_name(&entry.name));
             sort_entries(&mut entries, SortKey::Name, SortOrder::Ascending);
             entries
         });
@@ -354,6 +355,25 @@ mod tests {
         let (paths, failed) = collect(&mut search).await;
         assert_eq!(paths.len(), 4);
         assert!(failed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn searches_skip_names_that_point_elsewhere() {
+        let tree = Arc::new(Tree {
+            folders: vec![
+                ("/", vec![folder("docs")]),
+                (
+                    "/docs",
+                    vec![folder(".."), folder("."), folder(""), file("report.txt")],
+                ),
+            ],
+            ..Tree::default()
+        });
+        let mut search = Search::new(tree.clone(), "/docs", "*", None);
+        let (paths, failed) = collect(&mut search).await;
+        assert_eq!(paths, ["/docs/report.txt"]);
+        assert!(failed.is_empty());
+        assert_eq!(*tree.log.lock().expect("poisoned"), ["/docs"]);
     }
 
     #[tokio::test]
