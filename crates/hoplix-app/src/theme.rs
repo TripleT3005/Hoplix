@@ -144,7 +144,7 @@ pub fn mark_color(theme: &Theme, mark: Mark) -> Color {
         Mark::OnlyHere => palette.success,
         Mark::NewerHere | Mark::ContentDiffers => palette.warning,
         Mark::OlderHere => palette.info,
-        Mark::SizeDiffers | Mark::KindDiffers => palette.danger,
+        Mark::SizeDiffers | Mark::KindDiffers | Mark::InvalidName => palette.danger,
         Mark::Equal => return palette.text,
     };
     blend(palette.text.scale_alpha(MARK_TEXT_MIX), color)
@@ -377,6 +377,7 @@ mod tests {
             Mark::OlderHere,
             Mark::SizeDiffers,
             Mark::KindDiffers,
+            Mark::InvalidName,
             Mark::ContentDiffers,
         ];
         for mode in [Mode::Light, Mode::Dark] {

@@ -1017,6 +1017,91 @@ async fn folders_come_from_prefixes_and_markers() {
     assert_eq!(file_system.list("/empty").await, Ok(Vec::new()));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_with_empty_or_dot_segments_are_listed_but_never_downloaded() {
+    let fake = Fake::new();
+    for key in [
+        "odd/dbl//x.txt",
+        "odd/dot/./y.txt",
+        "trav4/../../dotdot.txt",
+        "trav4/ok.txt",
+    ] {
+        fake.insert(key, key.as_bytes());
+    }
+    let file_system: Arc<dyn FileSystem> = Arc::new(fake.file_system(true));
+    assert_eq!(
+        names(&file_system.list("/odd").await.expect("listing failed")),
+        ["dbl/", "dot/"]
+    );
+    assert_eq!(
+        names(&file_system.list("/odd/dbl").await.expect("listing failed")),
+        ["/"]
+    );
+    assert_eq!(
+        names(&file_system.list("/trav4").await.expect("listing failed")),
+        ["../", "ok.txt"]
+    );
+
+    let directory = std::env::temp_dir().join(format!("hoplix-s3-unsafe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let target = directory.join("data").join("sub");
+    std::fs::create_dir_all(&target).expect("creating failed");
+    let queue = crate::TransferQueue::default();
+    let mut events = queue.subscribe();
+    tokio::spawn(queue.clone().drive());
+    for (source, rejected) in [
+        ("/odd", vec!["/odd/dbl/", "/odd/dot/."]),
+        ("/trav4", vec!["/trav4/.."]),
+    ] {
+        let id = queue.add(crate::TransferRequest {
+            source: Arc::clone(&file_system),
+            source_path: source.to_string(),
+            target: Arc::new(crate::LocalFileSystem),
+            target_directory: target.to_string_lossy().into_owned(),
+            target_name: None,
+        });
+        let done = loop {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+                .await
+                .expect("timed out")
+                .expect("the queue stopped");
+            if let crate::TransferEvent::Updated(snapshot) = event
+                && snapshot.id == id
+                && snapshot.status.is_finished()
+            {
+                break snapshot;
+            }
+        };
+        assert!(
+            matches!(&done.status, crate::JobStatus::Failed(error) if error.kind() == ErrorKind::InvalidName),
+            "{source}: {:?}",
+            done.status
+        );
+        assert_eq!(done.rejected, rejected);
+    }
+    assert_eq!(
+        std::fs::read(target.join("trav4").join("ok.txt")).expect("ok.txt missing"),
+        b"trav4/ok.txt"
+    );
+    assert!(target.join("odd").join("dbl").is_dir());
+    let mut written = Vec::new();
+    let mut pending = vec![directory.clone()];
+    while let Some(folder) = pending.pop() {
+        for item in std::fs::read_dir(&folder)
+            .expect("listing failed")
+            .flatten()
+        {
+            if item.path().is_dir() {
+                pending.push(item.path());
+            } else {
+                written.push(item.path());
+            }
+        }
+    }
+    assert_eq!(written, [target.join("trav4").join("ok.txt")]);
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
 #[tokio::test]
 async fn folders_are_created_removed_and_renamed() {
     let fake = Fake::new();

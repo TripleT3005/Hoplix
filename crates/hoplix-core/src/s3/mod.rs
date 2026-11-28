@@ -278,11 +278,13 @@ impl S3FileSystem {
             }
         }
         for folder in &page.prefixes {
-            let name = folder
+            let Some(name) = folder
                 .strip_prefix(&prefix)
-                .unwrap_or_default()
-                .trim_end_matches('/');
-            if !name.is_empty() && !name.contains('/') {
+                .and_then(|rest| rest.strip_suffix('/'))
+            else {
+                continue;
+            };
+            if !name.contains('/') {
                 entries.push(directory_entry(name));
             }
         }

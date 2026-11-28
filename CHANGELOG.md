@@ -17,10 +17,13 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The Linux packages (`.deb`, `.rpm`, `.tar.gz`) work again on older distributions such as Debian 12/13 and Ubuntu 22.04/24.04; 0.6.0 required glibc 2.43. They now need glibc 2.35 or newer.
 - `hoplix-cli cp`, `sync` and `compare` between S3 and another server accept `--secret-env` and `--password-env` together: the secret is used for S3, the password for the other server.
 - WebDAV: sign-in works when folders on the same server use different sign-in methods (Digest, Basic) or realms.
+- A folder download or synchronisation no longer stops at the first name that is not allowed on this system, such as `what?.txt` on Windows: the remaining files are still copied.
+- S3: folders whose keys contain an empty part (`//`) open as a normal folder, and downloading the folder above them no longer stops with *not found*.
 
 #### Security
 
 - `hoplix-cli` hides the input before it shows a secret sign-in question, so answers typed or sent early are no longer shown in clear text.
+- Downloads, copies and synchronisations of folders only write inside the chosen target folder, whatever names a server lists. Names that would point elsewhere or are not valid file names on this system are skipped and reported: the transfer list shows the job as failed with the skipped names, and `hoplix-cli` prints one warning per name and ends with exit code 1.
 
 ### Deutsch
 
@@ -33,10 +36,13 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Linux-Pakete (`.deb`, `.rpm`, `.tar.gz`) laufen wieder auf älteren Distributionen wie Debian 12/13 und Ubuntu 22.04/24.04; 0.6.0 brauchte glibc 2.43. Sie benötigen jetzt glibc 2.35 oder neuer.
 - `hoplix-cli cp`, `sync` und `compare` zwischen S3 und einem anderen Server nehmen `--secret-env` und `--password-env` gemeinsam an: das Geheimnis gilt für S3, das Passwort für den anderen Server.
 - WebDAV: Die Anmeldung klappt jetzt auch, wenn Ordner auf demselben Server unterschiedliche Anmeldeverfahren (Digest, Basic) oder Bereiche verwenden.
+- Das Herunterladen oder Synchronisieren eines Ordners bricht nicht mehr beim ersten Namen ab, der auf diesem System nicht erlaubt ist, etwa `what?.txt` unter Windows: die übrigen Dateien werden trotzdem kopiert.
+- S3: Ordner, deren Schlüssel einen leeren Teil (`//`) enthalten, lassen sich normal öffnen, und das Herunterladen des Ordners darüber bricht nicht mehr mit *nicht gefunden* ab.
 
 #### Sicherheit
 
 - `hoplix-cli` verdeckt die Eingabe, bevor eine geheime Anmeldefrage erscheint, damit früh getippte oder gesendete Antworten nicht mehr im Klartext zu sehen sind.
+- Beim Herunterladen, Kopieren und Synchronisieren von Ordnern landen Dateien nur noch im gewählten Zielordner, egal welche Namen ein Server auflistet. Namen, die woandershin zeigen würden oder auf diesem System keine gültigen Dateinamen sind, werden übersprungen und gemeldet: die Transferliste zeigt den Auftrag als fehlgeschlagen mit den übersprungenen Namen, `hoplix-cli` gibt pro Name eine Warnung aus und endet mit Code 1.
 
 ## [0.6.0] – 2026-11-28
 

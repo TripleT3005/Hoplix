@@ -17,9 +17,9 @@ use hoplix_core::{
     RetryPolicy, Route, Search, SecretBackend, SharedPrompter, Site, SiteExport, SiteList, SortKey,
     SortOrder, SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions,
     SyncPlan, TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault, Verification,
-    can_resume, config_dir, decrypt_export, encrypt_export, jump_secret_name, mode_text,
-    permission_text, proxy_secret_name, remove_recursive, secret_name, set_permissions_with,
-    sort_entries, unlock_vault, utc_date,
+    can_resume, config_dir, decrypt_export, encrypt_export, is_safe_name, jump_secret_name,
+    mode_text, permission_text, proxy_secret_name, remove_recursive, secret_name,
+    set_permissions_with, shown_child, sort_entries, unlock_vault, utc_date,
 };
 
 use arguments::{Command, Invocation, Options, USAGE};
@@ -97,6 +97,14 @@ async fn run(invocation: Invocation) -> Result<(), String> {
                 .await
                 .map_err(describe)?;
             sort_entries(&mut entries, SortKey::Name, SortOrder::Ascending);
+            let file_system = opened.file_system.as_ref();
+            entries.retain(|entry| {
+                let safe = is_safe_name(&entry.name);
+                if !safe {
+                    warn_skipped(&shown_child(file_system, &opened.path, &entry.name));
+                }
+                safe
+            });
             for entry in entries {
                 let kind = match (entry.is_directory(), entry.is_link) {
                     (true, false) => "d",
@@ -382,6 +390,23 @@ async fn transfer(
                 }
                 break Ok(());
             }
+            JobStatus::Failed(error)
+                if error.kind() == ErrorKind::InvalidName && !job.rejected.is_empty() =>
+            {
+                if interactive {
+                    eprint!("\r\x1b[2K");
+                }
+                for path in &job.rejected {
+                    warn_skipped(path);
+                }
+                println!(
+                    "{} file(s), {} bytes copied to {}",
+                    job.files_done - job.skipped,
+                    job.transferred,
+                    job.target_path
+                );
+                break Err(skipped_summary(job.rejected.len()));
+            }
             JobStatus::Failed(error) => {
                 if interactive {
                     eprintln!();
@@ -468,6 +493,7 @@ fn status_word(status: CompareStatus) -> &'static str {
         CompareStatus::NewerRight => "newer-second",
         CompareStatus::SizeDiffers => "size",
         CompareStatus::KindDiffers => "type",
+        CompareStatus::InvalidName => "invalid-name",
         CompareStatus::Equal => "equal",
     }
 }
@@ -519,8 +545,20 @@ async fn synchronise(
         }
     }
     println!("{}", plan_summary(&plan));
+    if !options.dry_run {
+        for path in &plan.rejected {
+            warn_skipped(path);
+        }
+    }
+    let rejected = || {
+        if plan.rejected.is_empty() || options.dry_run {
+            Ok(())
+        } else {
+            Err(skipped_summary(plan.rejected.len()))
+        }
+    };
     if options.dry_run || plan.is_empty() {
-        return Ok(());
+        return rejected();
     }
     let parallelism = [source.max_transfers, target.max_transfers]
         .into_iter()
@@ -534,7 +572,15 @@ async fn synchronise(
         Err(error) => Err(describe(error)),
     };
     driver.abort();
-    result
+    result.and_then(|()| rejected())
+}
+
+fn warn_skipped(path: &str) {
+    eprintln!("hoplix-cli: skipped, the name is not allowed here: {path}");
+}
+
+fn skipped_summary(count: usize) -> String {
+    format!("{count} name(s) were skipped because they are not allowed here")
 }
 
 fn plan_lines(plan: &SyncPlan) -> Vec<String> {
@@ -554,6 +600,11 @@ fn plan_lines(plan: &SyncPlan) -> Vec<String> {
             .iter()
             .map(|path| format!("skip      {path} (file and folder with the same name)")),
     );
+    lines.extend(
+        plan.rejected
+            .iter()
+            .map(|path| format!("skip      {path} (name not allowed here)")),
+    );
     lines
 }
 
@@ -565,6 +616,12 @@ fn plan_summary(plan: &SyncPlan) -> String {
     );
     if summary.conflicts > 0 {
         text.push_str(&format!(", {} skipped", summary.conflicts));
+    }
+    if summary.rejected > 0 {
+        text.push_str(&format!(
+            ", {} skipped because the name is not allowed here",
+            summary.rejected
+        ));
     }
     text
 }
@@ -1256,6 +1313,7 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
         ErrorKind::ChecksumMismatch => {
             format!("the checksum of the copy does not match the original: {detail}")
         }
+        ErrorKind::InvalidName => format!("skipped, the name is not allowed here: {detail}"),
         ErrorKind::Unsupported => format!("not supported here: {detail}"),
         ErrorKind::Other => detail.to_string(),
     }

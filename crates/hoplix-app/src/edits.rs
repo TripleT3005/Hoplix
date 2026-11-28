@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hoplix_core::{
     ConflictPolicy, Error, ErrorKind, FileSystem, JobId, JobOptions, JobStatus, TransferRequest,
+    is_windows_reserved,
 };
 use iced::futures::channel::oneshot;
 use iced::{Subscription, Task};
@@ -19,10 +20,6 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const FOLDER_PREFIX: &str = "hoplix-edit";
 const FOLDER_ATTEMPTS: u128 = 16;
 const FALLBACK_NAME: &str = "file";
-const RESERVED_NAMES: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
 
 // Types
 
@@ -119,11 +116,7 @@ pub fn local_file_name(name: &str) -> String {
     if cleaned.is_empty() {
         cleaned = FALLBACK_NAME.to_string();
     }
-    let stem = cleaned.split('.').next().unwrap_or_default().trim_end();
-    if RESERVED_NAMES
-        .iter()
-        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
-    {
+    if is_windows_reserved(&cleaned) {
         cleaned.insert(0, '_');
     }
     cleaned
