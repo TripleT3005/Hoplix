@@ -278,11 +278,13 @@ impl S3FileSystem {
             }
         }
         for folder in &page.prefixes {
-            let name = folder
+            let Some(name) = folder
                 .strip_prefix(&prefix)
-                .unwrap_or_default()
-                .trim_end_matches('/');
-            if !name.is_empty() && !name.contains('/') {
+                .and_then(|rest| rest.strip_suffix('/'))
+            else {
+                continue;
+            };
+            if !name.contains('/') {
                 entries.push(directory_entry(name));
             }
         }
@@ -463,6 +465,10 @@ impl FileSystem for S3FileSystem {
             format!("/{}", encode_url_path(path))
         };
         Some(format!("s3://{}{path}", self.client.target().bucket))
+    }
+
+    fn root_name(&self) -> Option<String> {
+        Some(self.client.target().bucket.clone())
     }
 
     fn home(&self) -> BoxFuture<'_, Result<String>> {

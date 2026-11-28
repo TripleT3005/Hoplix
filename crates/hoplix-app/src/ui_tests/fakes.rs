@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use hoplix_core::{
-    AGENT_MISSING, Authentication, BoxFuture, ConnectionOptions, ConnectionParams, Entry, Error,
-    ErrorKind, FileSystem, FtpMode, HostKeyTrust, LocalFileSystem, Properties, Protocol, Reader,
-    Result, Route, TrustStore, Writer, encode_url_path, ensure_passive_mode,
+    AGENT_MISSING, Authentication, BoxFuture, ConnectionOptions, ConnectionParams, Entry,
+    EntryKind, Error, ErrorKind, FileSystem, FtpMode, HostKeyTrust, LocalFileSystem, Properties,
+    Protocol, Reader, Result, Route, TrustStore, Writer, encode_url_path, ensure_passive_mode,
 };
 
 use super::test_password;
@@ -43,6 +43,24 @@ pub fn permission_of(path: &str) -> Option<u32> {
 }
 
 // Local file system
+
+pub const LISTED_EXTRA: &str = ".listed-extra";
+
+fn listed_entry(line: &str) -> Entry {
+    let (name, kind) = match line.strip_suffix('/') {
+        Some(name) => (name, EntryKind::Directory),
+        None => (line, EntryKind::File),
+    };
+    Entry {
+        name: name.to_string(),
+        kind,
+        size: (kind == EntryKind::File).then_some(0),
+        modified: None,
+        is_link: false,
+        permissions: None,
+        owner: None,
+    }
+}
 
 #[derive(Debug)]
 pub struct Folder {
@@ -90,6 +108,10 @@ impl FileSystem for Folder {
         let path = path.to_string();
         Box::pin(async move {
             let mut entries = self.inner.list(&path).await?;
+            entries.retain(|entry| entry.name != LISTED_EXTRA);
+            if let Ok(extra) = fs::read_to_string(Path::new(&path).join(LISTED_EXTRA)) {
+                entries.extend(extra.lines().map(listed_entry));
+            }
             for entry in &mut entries {
                 let default = if entry.is_directory() { 0o755 } else { 0o644 };
                 let full = self.inner.join(&path, &entry.name);
@@ -169,6 +191,14 @@ impl FileSystem for Folder {
 
     fn join(&self, base: &str, name: &str) -> String {
         self.inner.join(base, name)
+    }
+
+    fn check_name(&self, name: &str) -> Result<()> {
+        self.inner.check_name(name)
+    }
+
+    fn child(&self, base: &str, name: &str) -> Result<String> {
+        self.inner.child(base, name)
     }
 
     fn parent(&self, path: &str) -> Option<String> {
