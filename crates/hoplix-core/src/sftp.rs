@@ -338,6 +338,10 @@ impl FileSystem for SftpFileSystem {
         }))
     }
 
+    fn can_set_modified(&self) -> bool {
+        true
+    }
+
     fn set_modified(&self, path: &str, modified: SystemTime) -> BoxFuture<'_, Result<()>> {
         let path = path.to_string();
         let seconds = modified

@@ -28,6 +28,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The Linux packages (`.deb`, `.rpm`, `.tar.gz`) work again on older distributions such as Debian 12/13 and Ubuntu 22.04/24.04; 0.6.0 required glibc 2.43. They now need glibc 2.35 or newer.
 - `hoplix-cli cp`, `sync` and `compare` between S3 and another server accept `--secret-env` and `--password-env` together: the secret is used for S3, the password for the other server.
 - WebDAV: sign-in works when folders on the same server use different sign-in methods (Digest, Basic) or realms.
+- S3: a wrong secret access key or an unknown access key ID is reported as a failed sign-in with the server's message (for example from Garage) instead of "permission denied".
+- Synchronising to targets that cannot keep modification times (S3, WebDAV servers other than Nextcloud and ownCloud) no longer copies all files again on every run in *Mirror* mode, and `compare` no longer reports them as newer: a newer file there counts as unchanged if the size is the same. The sync dialog and `hoplix-cli` point this out.
+- S3: an unfinished multipart upload left behind by a crash or a forced exit is removed when the same file is uploaded again. The README now recommends a bucket lifecycle rule for other leftovers.
 
 #### Security
 
@@ -55,6 +58,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Linux-Pakete (`.deb`, `.rpm`, `.tar.gz`) laufen wieder auf älteren Distributionen wie Debian 12/13 und Ubuntu 22.04/24.04; 0.6.0 brauchte glibc 2.43. Sie benötigen jetzt glibc 2.35 oder neuer.
 - `hoplix-cli cp`, `sync` und `compare` zwischen S3 und einem anderen Server nehmen `--secret-env` und `--password-env` gemeinsam an: das Geheimnis gilt für S3, das Passwort für den anderen Server.
 - WebDAV: Die Anmeldung klappt jetzt auch, wenn Ordner auf demselben Server unterschiedliche Anmeldeverfahren (Digest, Basic) oder Bereiche verwenden.
+- S3: Ein falscher geheimer Zugriffsschlüssel oder eine unbekannte Zugriffsschlüssel-ID erscheint als fehlgeschlagene Anmeldung mit der Meldung des Servers (zum Beispiel von Garage) statt als „Zugriff verweigert“.
+- Das Synchronisieren zu Zielen, die keine Änderungszeiten übernehmen können (S3, WebDAV-Server außer Nextcloud und ownCloud), kopiert im Modus *Spiegeln* nicht mehr bei jedem Lauf alle Dateien neu, und `compare` meldet sie nicht mehr als neuer: Eine neuere Datei dort gilt bei gleicher Größe als unverändert. Der Synchronisieren-Dialog und `hoplix-cli` weisen darauf hin.
+- S3: Ein unfertiger Multipart-Upload, der nach einem Absturz oder gewaltsamen Beenden liegen bleibt, wird entfernt, sobald dieselbe Datei erneut hochgeladen wird. Die README empfiehlt jetzt eine Lifecycle-Regel am Bucket für andere Überbleibsel.
 
 #### Sicherheit
 
