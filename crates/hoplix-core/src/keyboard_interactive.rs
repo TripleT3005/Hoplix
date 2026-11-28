@@ -78,7 +78,8 @@ pub(crate) struct SignIn<'a> {
 
 struct Rounds<'a> {
     autofill: Option<&'a str>,
-    answered: Option<Vec<PromptField>>,
+    autofill_rejected: bool,
+    answered: Vec<Vec<PromptField>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -150,7 +151,8 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
     };
     let mut rounds = Rounds {
         autofill: context.password.filter(|password| !password.is_empty()),
-        answered: None,
+        autofill_rejected: false,
+        answered: Vec::new(),
     };
     let mut keyboard_attempts = 0;
     let (mut outcome, mut last) = match context.password {
@@ -200,10 +202,17 @@ async fn keyboard(
     sign_in: &SignIn<'_>,
     rounds: &mut Rounds<'_>,
 ) -> Result<Outcome> {
+    let mut filled = false;
+    let mut unconfirmed = false;
     let mut step = channel.keyboard_start().await?;
     for _ in 0..MAX_REQUESTS {
         let (name, instruction, fields) = match step {
-            Step::Done(outcome) => return Ok(outcome),
+            Step::Done(outcome) => {
+                if unconfirmed && matches!(outcome, Outcome::Failure { partial: false, .. }) {
+                    rounds.autofill_rejected = true;
+                }
+                return Ok(outcome);
+            }
             Step::Ask {
                 name,
                 instruction,
@@ -215,12 +224,20 @@ async fn keyboard(
             continue;
         }
         let fields = clean_fields(&fields);
-        let repeated = rounds.answered.as_ref() == Some(&fields);
-        let answers = if let Some(password) = rounds.autofill.filter(|_| can_autofill(&fields)) {
-            rounds.autofill = None;
+        let repeated = rounds.answered.contains(&fields);
+        let password_prompt = can_autofill(&fields);
+        if unconfirmed {
+            unconfirmed = false;
+            rounds.autofill_rejected |= password_prompt;
+        }
+        let autofill = rounds
+            .autofill
+            .filter(|_| password_prompt && !filled && !rounds.autofill_rejected);
+        let answers = if let Some(password) = autofill {
+            filled = true;
+            unconfirmed = true;
             vec![password.to_string()]
         } else {
-            rounds.autofill = None;
             let Some(prompter) = sign_in.prompter else {
                 return Err(Error::new(
                     ErrorKind::AuthenticationFailed,
@@ -241,7 +258,9 @@ async fn keyboard(
                 }
             }
         };
-        rounds.answered = Some(fields);
+        if !repeated {
+            rounds.answered.push(fields);
+        }
         step = channel.keyboard_respond(answers).await?;
     }
     Err(failed(sign_in.label))
@@ -474,6 +493,84 @@ mod tests {
         );
         let repeated: Vec<bool> = answers.requests().iter().map(|r| r.repeated).collect();
         assert_eq!(repeated, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn the_saved_password_answers_again_after_a_wrong_code() {
+        let password = test_password();
+        let mut script = Script::new(KEYBOARD);
+        let wrong = Outcome::Failure {
+            methods: KEYBOARD,
+            partial: false,
+        };
+        script.steps = VecDeque::from([
+            ask(vec![field("Password: ", false)]),
+            ask(vec![field("Verification code: ", false)]),
+            Step::Done(wrong),
+            ask(vec![field("Password: ", false)]),
+            ask(vec![field("Verification code: ", false)]),
+            Step::Done(Outcome::Success),
+        ]);
+        let (first, second) = (test_password(), test_password());
+        let answers = Answers::new(vec![Some(vec![first.clone()]), Some(vec![second.clone()])]);
+        assert_eq!(
+            run(&mut script, Some(&password), &shared(&answers)).await,
+            Ok(())
+        );
+        assert_eq!(
+            script.calls,
+            [
+                Call::Probe,
+                Call::Start,
+                Call::Respond(vec![password.clone()]),
+                Call::Respond(vec![first]),
+                Call::Start,
+                Call::Respond(vec![password]),
+                Call::Respond(vec![second]),
+            ]
+        );
+        let requests = answers.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.fields == [field("Verification code:", false)])
+        );
+        let repeated: Vec<bool> = requests.iter().map(|r| r.repeated).collect();
+        assert_eq!(repeated, [false, true]);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_saved_password_is_not_sent_again() {
+        let password = test_password();
+        let mut script = Script::new(KEYBOARD);
+        let wrong = Outcome::Failure {
+            methods: KEYBOARD,
+            partial: false,
+        };
+        script.steps = VecDeque::from([
+            ask(vec![field("Password: ", false)]),
+            Step::Done(wrong),
+            ask(vec![field("Password: ", false)]),
+            Step::Done(wrong),
+            ask(vec![field("Password: ", false)]),
+            Step::Done(wrong),
+        ]);
+        let replies = (0..2).map(|_| Some(vec![test_password()])).collect();
+        let answers = Answers::new(replies);
+        let error = run(&mut script, Some(&password), &shared(&answers))
+            .await
+            .expect_err("signed in");
+        assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+        let sent = script
+            .calls
+            .iter()
+            .filter(|call| **call == Call::Respond(vec![password.clone()]))
+            .count();
+        assert_eq!(sent, 1);
+        let requests = answers.requests();
+        assert_eq!(requests.len(), MAX_KEYBOARD_ATTEMPTS - 1);
+        assert!(requests.iter().all(|request| request.repeated));
     }
 
     #[tokio::test]

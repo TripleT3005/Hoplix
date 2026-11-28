@@ -1,10 +1,19 @@
 use std::io::{BufRead, IsTerminal, Write};
+#[cfg(unix)]
+use std::sync::atomic::AtomicBool;
+#[cfg(windows)]
+use std::sync::atomic::AtomicU64;
+use std::sync::{Once, atomic::Ordering};
 
 use hoplix_core::{BoxFuture, PromptRequest, Prompter};
 
 // Constants
 
 pub const REPEATED: &str = "The server did not accept the answer and asks again.";
+#[cfg(unix)]
+const EXIT_INTERRUPTED: i32 = 130;
+#[cfg(unix)]
+const EXIT_TERMINATED: i32 = 143;
 
 // Types
 
@@ -15,6 +24,7 @@ pub struct TerminalPrompter;
 impl Prompter for TerminalPrompter {
     fn answer(&self, request: PromptRequest) -> BoxFuture<'_, Option<Vec<String>>> {
         Box::pin(async move {
+            watch_signals();
             tokio::task::spawn_blocking(move || ask(&request))
                 .await
                 .ok()
@@ -45,6 +55,16 @@ pub fn heading(request: &PromptRequest) -> Vec<String> {
     lines
 }
 
+fn label(text: &str) -> String {
+    if text.is_empty() {
+        "> ".to_string()
+    } else if text.ends_with(char::is_whitespace) {
+        text.to_string()
+    } else {
+        format!("{text} ")
+    }
+}
+
 fn ask(request: &PromptRequest) -> Option<Vec<String>> {
     if !is_available() {
         return None;
@@ -55,13 +75,7 @@ fn ask(request: &PromptRequest) -> Option<Vec<String>> {
     }
     let mut answers = Vec::with_capacity(request.fields.len());
     for field in &request.fields {
-        let label = if field.text.is_empty() {
-            "> ".to_string()
-        } else if field.text.ends_with(char::is_whitespace) {
-            field.text.clone()
-        } else {
-            format!("{} ", field.text)
-        };
+        let label = label(&field.text);
         let answer = if field.echo {
             show_label(&mut output, &label);
             read_line()
@@ -70,7 +84,9 @@ fn ask(request: &PromptRequest) -> Option<Vec<String>> {
             show_label(&mut output, &label);
             let answer = read_line();
             drop(echo);
-            let _ = writeln!(output);
+            if !at_line_start() {
+                let _ = writeln!(output);
+            }
             answer
         };
         answers.push(answer?);
@@ -94,35 +110,81 @@ fn read_line() -> Option<String> {
 // Echo
 
 struct Echo {
-    #[cfg(windows)]
-    mode: Option<u32>,
-    #[cfg(unix)]
     hidden: bool,
 }
+
+impl Drop for Echo {
+    fn drop(&mut self) {
+        if self.hidden {
+            show_input();
+        }
+    }
+}
+
+#[cfg(unix)]
+static HIDDEN: AtomicBool = AtomicBool::new(false);
 
 #[cfg(unix)]
 impl Echo {
     fn hide() -> Self {
-        let hidden = std::process::Command::new("stty")
-            .arg("-echo")
-            .stdin(std::process::Stdio::inherit())
-            .status()
-            .is_ok_and(|status| status.success());
+        HIDDEN.store(true, Ordering::SeqCst);
+        let hidden = stty("-echo");
+        if !hidden {
+            HIDDEN.store(false, Ordering::SeqCst);
+        }
         Self { hidden }
     }
 }
 
 #[cfg(unix)]
-impl Drop for Echo {
-    fn drop(&mut self) {
-        if self.hidden {
-            let _ = std::process::Command::new("stty")
-                .arg("echo")
-                .stdin(std::process::Stdio::inherit())
-                .status();
-        }
+fn stty(setting: &str) -> bool {
+    std::process::Command::new("stty")
+        .arg(setting)
+        .stdin(std::process::Stdio::inherit())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(unix)]
+fn show_input() {
+    if HIDDEN.swap(false, Ordering::SeqCst) {
+        stty("echo");
     }
 }
+
+#[cfg(unix)]
+fn watch_signals() {
+    use tokio::signal::unix::{SignalKind, signal};
+    static WATCHING: Once = Once::new();
+    WATCHING.call_once(|| {
+        for (kind, code) in [
+            (SignalKind::interrupt(), EXIT_INTERRUPTED),
+            (SignalKind::terminate(), EXIT_TERMINATED),
+        ] {
+            let Ok(mut stream) = signal(kind) else {
+                continue;
+            };
+            tokio::spawn(async move {
+                if stream.recv().await.is_some() {
+                    show_input();
+                    eprintln!();
+                    std::process::exit(code);
+                }
+            });
+        }
+    });
+}
+
+#[cfg(unix)]
+fn at_line_start() -> bool {
+    false
+}
+
+#[cfg(windows)]
+const NO_MODE: u64 = u64::MAX;
+
+#[cfg(windows)]
+static SAVED_MODE: AtomicU64 = AtomicU64::new(NO_MODE);
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -134,25 +196,69 @@ impl Echo {
         let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
         let mut mode = 0;
         if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
-            return Self { mode: None };
+            return Self { hidden: false };
         }
-        if unsafe { SetConsoleMode(handle, mode & !ENABLE_ECHO_INPUT) } == 0 {
-            return Self { mode: None };
+        let original = visible_mode(mode);
+        SAVED_MODE.store(u64::from(original), Ordering::SeqCst);
+        if unsafe { SetConsoleMode(handle, original & !ENABLE_ECHO_INPUT) } == 0 {
+            SAVED_MODE.store(NO_MODE, Ordering::SeqCst);
+            return Self { hidden: false };
         }
-        Self { mode: Some(mode) }
+        Self { hidden: true }
+    }
+}
+
+#[cfg(windows)]
+fn visible_mode(mode: u32) -> u32 {
+    use windows_sys::Win32::System::Console::{ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT};
+    if mode & ENABLE_LINE_INPUT == 0 {
+        mode
+    } else {
+        mode | ENABLE_ECHO_INPUT
+    }
+}
+
+#[cfg(windows)]
+fn take_saved_mode() -> Option<u32> {
+    u32::try_from(SAVED_MODE.swap(NO_MODE, Ordering::SeqCst)).ok()
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn show_input() {
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode};
+    if let Some(mode) = take_saved_mode() {
+        let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+        unsafe { SetConsoleMode(handle, mode) };
     }
 }
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
-impl Drop for Echo {
-    fn drop(&mut self) {
-        use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode};
-        if let Some(mode) = self.mode {
-            let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-            unsafe { SetConsoleMode(handle, mode) };
-        }
-    }
+fn watch_signals() {
+    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+    static WATCHING: Once = Once::new();
+    WATCHING.call_once(|| {
+        unsafe { SetConsoleCtrlHandler(Some(on_console_event), 1) };
+    });
+}
+
+#[cfg(windows)]
+extern "system" fn on_console_event(_event: u32) -> windows_sys::core::BOOL {
+    show_input();
+    0
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn at_line_start() -> bool {
+    use windows_sys::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_ERROR_HANDLE,
+    };
+    let handle = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+    let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { std::mem::zeroed() };
+    let read = unsafe { GetConsoleScreenBufferInfo(handle, &mut info) };
+    read != 0 && info.dwCursorPosition.X == 0
 }
 
 #[cfg(test)]
@@ -207,5 +313,35 @@ mod tests {
                 "The server did not accept the answer and asks again."
             ]
         );
+    }
+
+    #[test]
+    fn labels_end_with_one_space() {
+        assert_eq!(label(""), "> ");
+        assert_eq!(label("Code:"), "Code: ");
+        assert_eq!(label("Verification code: "), "Verification code: ");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hidden_input_restores_echo_even_if_it_was_already_off() {
+        use windows_sys::Win32::System::Console::{ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT};
+        let broken = 0x1f3;
+        assert_eq!(broken & ENABLE_ECHO_INPUT, 0);
+        assert_eq!(visible_mode(broken), 0x1f7);
+        assert_eq!(visible_mode(0x1f7), 0x1f7);
+        let raw = 0x1f1;
+        assert_eq!(raw & ENABLE_LINE_INPUT, 0);
+        assert_eq!(visible_mode(raw), raw);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_saved_mode_is_restored_only_once() {
+        SAVED_MODE.store(0x1f7, Ordering::SeqCst);
+        assert_eq!(take_saved_mode(), Some(0x1f7));
+        assert_eq!(take_saved_mode(), None);
+        show_input();
+        assert_eq!(take_saved_mode(), None);
     }
 }

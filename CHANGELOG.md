@@ -8,10 +8,18 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Added
+
+- `hoplix-cli`: `--to-password-env <name>` reads the password of the second target in `get`, `put`, `cp`, `compare` and `sync`, so two servers with different passwords work without a terminal. `--from-password-env` is another name for `--password-env`.
+
 #### Changed
 
 - When an SSH server asks the same sign-in questions again, for example after a wrong one-time code or a wrong saved password, the dialog and `hoplix-cli` say that the server did not accept the answer.
 - Uploads, downloads and copies in the app (also by drag and drop) and `hoplix-cli get`, `put` and `cp` keep the modification time of the source where the target can set it, as the README describes; before, only synchronising did.
+- When a server asks for the password again after a wrong one-time code, Hoplix answers it with the saved or given password once more instead of asking you, and the hint that the server did not accept the answer appears also when the same question comes back later in the sign-in. A password the server rejected is never sent again.
+- `hoplix-cli` prints only the error and a pointer to `hoplix-cli help` after a mistake in the arguments instead of the whole help; for a `%` that is not written as `%25` in a URL it says so.
+- `hoplix-cli get --resume` reports the bytes that were actually transferred and how many were already there.
+- `hoplix-cli sync --dry-run` into a folder that does not exist yet says that the folder would be created and lists what would be copied instead of failing with "not found".
 
 #### Fixed
 
@@ -28,6 +36,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - WebDAV: modification times are kept on Nextcloud and ownCloud also with a plain `davs://…/remote.php/dav/files/…` address in `hoplix-cli`.
 - WebDAV: moving onto an existing name names the target in the error, not the source.
 - `--resume` and *Resume* skip files of the same size also where a connection cannot continue a file (WebDAV uploads, SCP) instead of copying them again.
+- `hoplix-cli`: pressing Ctrl+C at a hidden sign-in question no longer leaves the terminal without echo (on Windows the console kept the setting for every program started afterwards). A console that already had echo switched off gets it back.
+- `hoplix-cli` on Windows prints one line break after a hidden answer instead of two.
 
 #### Security
 
@@ -36,10 +46,18 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### Deutsch
 
+#### Neu
+
+- `hoplix-cli`: `--to-password-env <Name>` liest das Passwort des zweiten Ziels bei `get`, `put`, `cp`, `compare` und `sync`, damit zwei Server mit unterschiedlichen Passwörtern auch ohne Terminal funktionieren. `--from-password-env` ist ein anderer Name für `--password-env`.
+
 #### Geändert
 
 - Stellt ein SSH-Server dieselben Anmeldefragen erneut, etwa nach einem falschen Einmalcode oder einem falschen gespeicherten Passwort, weisen der Dialog und `hoplix-cli` darauf hin, dass der Server die Antwort nicht angenommen hat.
 - Uploads, Downloads und Kopien in der App (auch per Ziehen und Ablegen) sowie `hoplix-cli get`, `put` und `cp` behalten die Änderungszeit der Quelle, wo das Ziel sie setzen kann, wie in der README beschrieben; bisher tat das nur das Synchronisieren.
+- Fragt ein Server nach einem falschen Einmalcode erneut nach dem Passwort, beantwortet Hoplix das noch einmal mit dem gespeicherten oder angegebenen Passwort, statt dich zu fragen, und der Hinweis, dass der Server die Antwort nicht angenommen hat, erscheint auch, wenn dieselbe Frage später in der Anmeldung wiederkommt. Ein vom Server abgelehntes Passwort wird nie erneut gesendet.
+- `hoplix-cli` gibt nach einem Fehler in den Argumenten nur die Fehlermeldung und einen Hinweis auf `hoplix-cli help` aus statt der ganzen Hilfe; bei einem `%` in einer URL, das nicht als `%25` geschrieben ist, sagt es das.
+- `hoplix-cli get --resume` meldet die tatsächlich übertragenen Bytes und wie viele schon vorhanden waren.
+- `hoplix-cli sync --dry-run` in einen noch nicht vorhandenen Ordner sagt, dass der Ordner angelegt würde, und listet auf, was kopiert würde, statt mit „not found“ abzubrechen.
 
 #### Behoben
 
@@ -56,6 +74,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - WebDAV: Änderungszeiten bleiben bei Nextcloud und ownCloud auch mit einer einfachen Adresse `davs://…/remote.php/dav/files/…` in `hoplix-cli` erhalten.
 - WebDAV: Beim Verschieben auf einen vorhandenen Namen nennt der Fehler das Ziel statt der Quelle.
 - `--resume` und *Fortsetzen* überspringen gleich große Dateien auch dort, wo eine Verbindung eine Datei nicht fortsetzen kann (WebDAV-Uploads, SCP), statt sie neu zu kopieren.
+- `hoplix-cli`: Strg+C bei einer verdeckten Anmeldefrage lässt das Terminal nicht mehr ohne Echo zurück (unter Windows behielt die Konsole die Einstellung für alle danach gestarteten Programme). Eine Konsole, bei der das Echo schon ausgeschaltet war, bekommt es zurück.
+- `hoplix-cli` gibt unter Windows nach einer verdeckten Antwort einen Zeilenumbruch aus statt zwei.
 
 #### Sicherheit
 
