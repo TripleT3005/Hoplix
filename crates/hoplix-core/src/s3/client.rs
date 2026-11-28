@@ -15,6 +15,8 @@ const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 const MAX_IDLE: usize = 8;
 const USER_AGENT: &str = concat!("Hoplix/", env!("CARGO_PKG_VERSION"));
 const SKEW_HINT: &str = "the clock of this computer differs too much from the server's clock";
+const MAX_MESSAGE: usize = 200;
+const CREDENTIAL_HINTS: [&str; 4] = ["signature", "no such key", "access key", "invalid key"];
 
 // Types
 
@@ -365,6 +367,9 @@ impl Client {
             .map_or_else(|| self.target.bucket.clone(), |key| format!("/{key}"));
         let kind = match info.code.as_str() {
             "NoSuchKey" | "NoSuchBucket" | "NoSuchUpload" => ErrorKind::NotFound,
+            "AccessDenied" if mentions_credentials(&info.message) => {
+                ErrorKind::AuthenticationFailed
+            }
             "AccessDenied" | "AllAccessDisabled" | "AccountProblem" => ErrorKind::PermissionDenied,
             "InvalidAccessKeyId"
             | "SignatureDoesNotMatch"
@@ -392,7 +397,17 @@ impl Client {
                 format!("bucket {}", self.target.bucket)
             }
             ErrorKind::NotFound | ErrorKind::PermissionDenied => what,
-            ErrorKind::AuthenticationFailed => format!("{} ({})", self.label, info.code),
+            ErrorKind::AuthenticationFailed => {
+                let code = if info.code.is_empty() {
+                    format!("HTTP {status}")
+                } else {
+                    info.code.clone()
+                };
+                match sanitise(&info.message) {
+                    Some(message) => format!("{} ({code}: {message})", self.label),
+                    None => format!("{} ({code})", self.label),
+                }
+            }
             _ => {
                 let code = if info.code.is_empty() {
                     format!("HTTP {status}")
@@ -589,6 +604,14 @@ impl Client {
         self.call(&call).await.map(|_| ())
     }
 
+    pub(crate) async fn list_uploads(&self, key: &str) -> Result<Vec<String>> {
+        let call = Call::new("GET", None)
+            .query("uploads", "")
+            .query("prefix", key);
+        let response = self.call(&call).await?;
+        parse_uploads(&response.body, key).ok_or_else(|| self.invalid("ListMultipartUploads"))
+    }
+
     pub(crate) async fn abort_upload(&self, key: &str, upload: &str) -> Result<()> {
         let call = Call::new("DELETE", Some(key)).query("uploadId", upload);
         self.call(&call).await.map(|_| ())
@@ -600,6 +623,27 @@ impl Client {
             format!("{}: invalid {operation} response", self.label),
         )
     }
+}
+
+fn mentions_credentials(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    CREDENTIAL_HINTS.iter().any(|hint| message.contains(hint))
+}
+
+pub(crate) fn sanitise(message: &str) -> Option<String> {
+    let cleaned: Vec<&str> = message
+        .split(|character: char| character.is_whitespace() || character.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let cleaned = cleaned.join(" ");
+    if cleaned.is_empty() {
+        return None;
+    }
+    if cleaned.chars().count() <= MAX_MESSAGE {
+        return Some(cleaned);
+    }
+    let shortened: String = cleaned.chars().take(MAX_MESSAGE).collect();
+    Some(format!("{}…", shortened.trim_end()))
 }
 
 // Documents
@@ -692,6 +736,22 @@ pub(crate) fn parse_list(data: &[u8]) -> Option<ListPage> {
         prefixes,
         next,
     })
+}
+
+pub(crate) fn parse_uploads(data: &[u8], key: &str) -> Option<Vec<String>> {
+    let root = xml::parse(&String::from_utf8_lossy(data))?;
+    if root.name != "ListMultipartUploadsResult" {
+        return None;
+    }
+    Some(
+        root.children_named("Upload")
+            .filter(|upload| upload.text_of("Key") == Some(key))
+            .filter_map(|upload| upload.text_of("UploadId"))
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 pub(crate) fn parse_delete_errors(data: &[u8]) -> Option<Vec<String>> {

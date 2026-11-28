@@ -446,6 +446,10 @@ impl FileSystem for WebDavFileSystem {
         false
     }
 
+    fn can_set_modified(&self) -> bool {
+        self.owncloud
+    }
+
     fn set_modified(&self, path: &str, modified: SystemTime) -> BoxFuture<'_, Result<()>> {
         let path = path.to_string();
         Box::pin(async move { self.touch(&path, modified).await })
