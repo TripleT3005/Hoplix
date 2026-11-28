@@ -18,7 +18,6 @@ use crate::ui;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingAction {
     Connect { site: String, names: Vec<String> },
-    StoreSecret { name: String, secret: String },
     StoreSecrets(Vec<(String, String)>),
     Export(Box<ExportDialog>),
     SwitchToKeyring,
@@ -107,7 +106,11 @@ impl Hoplix {
             }
             Message::SiteConnect(id) => return self.connect_site(&id),
             Message::SecretsLoaded(id, result) => return self.finish_secret_load(&id, result),
-            Message::SecretSaved(Err(error)) => self.report_secret_error(&error),
+            Message::SecretStored(name, Err(error)) => self.fail_secret_store(&name, &error),
+            Message::SecretDeleted(Err(error)) => self.report_secret_error(&error),
+            Message::SecretStored(_, Ok(())) | Message::SecretDeleted(Ok(())) => {
+                self.clear_secret_notice();
+            }
             Message::ConnectSaveAsSite => {
                 let host = self.connect_form.host.trim();
                 let name = if host.is_empty() {
@@ -139,7 +142,18 @@ impl Hoplix {
                     self.secret_backend = SecretBackend::Vault;
                     self.dialog = None;
                     self.remember_portable_keyring(false);
-                    self.notice = Some(if moved.leftovers.is_empty() {
+                    let lost: Vec<String> = moved
+                        .missing
+                        .into_iter()
+                        .chain(moved.unreadable.clone())
+                        .collect();
+                    self.forget_saved_flags(&lost);
+                    self.notice = Some(if !moved.unreadable.is_empty() {
+                        self.strings.format(
+                            "secrets.unreadable",
+                            &[("count", &moved.unreadable.len().to_string())],
+                        )
+                    } else if moved.leftovers.is_empty() {
                         self.strings.get("secrets.switched.vault").to_string()
                     } else {
                         self.strings.format(
@@ -304,9 +318,6 @@ impl Hoplix {
     fn resume_pending(&mut self) -> Task<Message> {
         match self.pending.take() {
             Some(PendingAction::Connect { site, names }) => self.load_secrets(&site, names),
-            Some(PendingAction::StoreSecret { name, secret }) => {
-                self.store_secret(name, Some(secret))
-            }
             Some(PendingAction::StoreSecrets(secrets)) => self.store_secrets(secrets),
             Some(PendingAction::Export(mut dialog)) => {
                 dialog.busy = false;
@@ -403,32 +414,44 @@ impl Hoplix {
     pub(crate) fn store_secret(&mut self, name: String, secret: Option<String>) -> Task<Message> {
         let keyring = self.services.keyring.clone();
         match self.secret_backend {
-            SecretBackend::Keyring => Task::perform(
-                async move {
-                    match secret {
-                        Some(secret) => keyring.set(&name, &secret).await,
-                        None => keyring.delete(&name).await,
-                    }
-                },
-                Message::SecretSaved,
-            ),
+            SecretBackend::Keyring => match secret {
+                Some(secret) => Task::perform(
+                    async move {
+                        let result = keyring.set(&name, &secret).await;
+                        (name, result)
+                    },
+                    |(name, result)| Message::SecretStored(name, result),
+                ),
+                None => Task::perform(
+                    async move { keyring.delete(&name).await },
+                    Message::SecretDeleted,
+                ),
+            },
             SecretBackend::Vault => match (&mut self.vault, secret) {
-                (Some(vault), secret) => {
-                    let result = match secret {
-                        Some(secret) => vault.set(&name, &secret),
-                        None => vault.delete(&name).map(|_| ()),
-                    };
-                    if let Err(error) = result {
+                (Some(vault), Some(secret)) => {
+                    if let Err(error) = vault.set(&name, &secret) {
+                        self.fail_secret_store(&name, &error);
+                    }
+                    Task::none()
+                }
+                (Some(vault), None) => {
+                    if let Err(error) = vault.delete(&name) {
                         self.report_secret_error(&error);
                     }
                     Task::none()
                 }
                 (None, None) => Task::none(),
-                (None, Some(secret)) => {
-                    self.request_vault(PendingAction::StoreSecret { name, secret })
-                }
+                (None, Some(secret)) => self.queue_vault_secret(name, secret),
             },
         }
+    }
+
+    fn queue_vault_secret(&mut self, name: String, secret: String) -> Task<Message> {
+        if let Some(PendingAction::StoreSecrets(secrets)) = &mut self.pending {
+            secrets.push((name, secret));
+            return Task::none();
+        }
+        self.request_vault(PendingAction::StoreSecrets(vec![(name, secret)]))
     }
 
     fn load_secrets(&mut self, site: &str, names: Vec<String>) -> Task<Message> {
@@ -439,9 +462,8 @@ impl Hoplix {
                 async move {
                     let mut found = Vec::new();
                     for name in names {
-                        if let Some(secret) = keyring.get(&name).await? {
-                            found.push((name, secret));
-                        }
+                        let secret = keyring.get(&name).await?;
+                        found.push((name, secret));
                     }
                     Ok(found)
                 },
@@ -451,15 +473,14 @@ impl Hoplix {
                 Some(vault) => {
                     let result = names
                         .into_iter()
-                        .filter_map(|name| match vault.get(&name) {
-                            Ok(Some(secret)) => Some(Ok((name, secret))),
-                            Ok(None) => None,
-                            Err(error) => Some(Err(error)),
-                        })
+                        .map(|name| vault.get(&name).map(|secret| (name, secret)))
                         .collect();
                     self.finish_secret_load(&id, result)
                 }
-                None if !self.vault_file_exists() => self.finish_secret_load(&id, Ok(Vec::new())),
+                None if !self.vault_file_exists() => {
+                    let absent = names.into_iter().map(|name| (name, None)).collect();
+                    self.finish_secret_load(&id, Ok(absent))
+                }
                 None => {
                     self.pending = Some(PendingAction::Connect { site: id, names });
                     self.open_master_dialog(MasterMode::Unlock);
@@ -472,8 +493,16 @@ impl Hoplix {
     fn finish_secret_load(
         &mut self,
         id: &str,
-        result: Result<Vec<(String, String)>, Error>,
+        result: Result<Vec<(String, Option<String>)>, Error>,
     ) -> Task<Message> {
+        if let Ok(secrets) = &result {
+            let absent: Vec<String> = secrets
+                .iter()
+                .filter(|(_, secret)| secret.is_none())
+                .map(|(name, _)| name.clone())
+                .collect();
+            self.forget_saved_flags(&absent);
+        }
         if self.connect_form.site.as_deref() != Some(id) {
             return Task::none();
         }
@@ -481,6 +510,9 @@ impl Hoplix {
             Ok(secrets) => {
                 let form = &mut self.connect_form;
                 for (name, secret) in secrets {
+                    let Some(secret) = secret else {
+                        continue;
+                    };
                     match SecretSlot::parse(&name) {
                         Some((_, SecretSlot::Site)) => {
                             form.set_secret(secret);
@@ -520,10 +552,83 @@ impl Hoplix {
     }
 
     fn report_secret_error(&mut self, error: &Error) {
-        self.notice = Some(self.strings.format(
-            "secrets.failed",
-            &[("detail", &ui::error_text(&self.strings, error))],
-        ));
+        let text = self.secret_notice("secrets.failed", "", error);
+        self.show_secret_notice(text);
+    }
+
+    fn fail_secret_store(&mut self, name: &str, error: &Error) {
+        let changed = self.forget_saved_flags(&[name.to_string()]);
+        let text = match changed.first() {
+            Some(site) => self.secret_notice("secrets.not_saved", site, error),
+            None => self.secret_notice("secrets.failed", "", error),
+        };
+        self.show_secret_notice(text);
+    }
+
+    fn show_secret_notice(&mut self, text: String) {
+        self.secret_notice = Some(text.clone());
+        self.notice = Some(text);
+    }
+
+    fn clear_secret_notice(&mut self) {
+        if let Some(text) = self.secret_notice.take()
+            && self.notice.as_deref() == Some(text.as_str())
+        {
+            self.notice = None;
+        }
+    }
+
+    fn secret_notice(&self, key: &str, site: &str, error: &Error) -> String {
+        let detail = ui::error_text(&self.strings, error);
+        let mut text = self
+            .strings
+            .format(key, &[("site", site), ("detail", &detail)]);
+        if error.kind() == ErrorKind::SecretStorage && self.secret_backend == SecretBackend::Keyring
+        {
+            if !text.ends_with(['.', '!', '?']) {
+                text.push('.');
+            }
+            text.push(' ');
+            text.push_str(self.strings.get("secrets.keyring_hint"));
+        }
+        text
+    }
+
+    fn forget_saved_flags(&mut self, names: &[String]) -> Vec<String> {
+        let mut changed = Vec::new();
+        for name in names {
+            let Some((id, slot)) = SecretSlot::parse(name) else {
+                continue;
+            };
+            let Some(mut site) = self.sites.get(id).cloned() else {
+                continue;
+            };
+            let before = site.clone();
+            match slot {
+                SecretSlot::Site => site.save_secrets = false,
+                SecretSlot::Jump(_) => {
+                    if let Some(jump) = &mut site.jump {
+                        jump.save_secret = false;
+                    }
+                }
+                SecretSlot::Proxy => {
+                    if let Some(proxy) = &mut site.proxy {
+                        proxy.save_secret = false;
+                    }
+                }
+            }
+            if let Some(form) = self.site_form.as_mut().filter(|form| form.id == site.id) {
+                form.forget_saved(slot);
+            }
+            if site != before {
+                changed.push(site.name.clone());
+                self.sites.upsert(site);
+            }
+        }
+        if !changed.is_empty() {
+            self.save_sites();
+        }
+        changed
     }
 
     // Sites
@@ -973,6 +1078,45 @@ mod tests {
                 .names()
                 .is_empty()
         );
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn secrets_for_a_locked_vault_wait_together() {
+        let directory = temporary_directory("queue");
+        let master = test_password();
+        Vault::create_with_iterations(&directory, &master, 1_000).expect("created");
+        let mut app = app(&directory);
+        let mut first = site("Web", "");
+        first.save_secrets = true;
+        let mut second = site("Shop", "");
+        second.save_secrets = true;
+        app.sites.upsert(first.clone());
+        app.sites.upsert(second.clone());
+
+        let secrets = [test_password(), test_password()];
+        let _ = app.store_secret(secret_name(&first.id), Some(secrets[0].clone()));
+        let _ = app.store_secret(secret_name(&second.id), Some(secrets[1].clone()));
+        assert_eq!(
+            app.pending,
+            Some(PendingAction::StoreSecrets(vec![
+                (secret_name(&first.id), secrets[0].clone()),
+                (secret_name(&second.id), secrets[1].clone()),
+            ]))
+        );
+        let vault = Vault::unlock(&directory, &master).expect("unlocked");
+        let _ = app.update(Message::VaultUnlocked(Ok(vault)));
+        assert_eq!(app.pending, None);
+        let stored = Vault::unlock(&directory, &master).expect("unlocked");
+        for (site, secret) in [&first, &second].into_iter().zip(&secrets) {
+            assert_eq!(
+                stored
+                    .get(&secret_name(&site.id))
+                    .expect("readable")
+                    .as_ref(),
+                Some(secret)
+            );
+        }
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 

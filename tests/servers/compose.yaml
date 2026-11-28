@@ -1,0 +1,210 @@
+name: hoplix-test
+
+# Shared settings
+
+x-labels: &labels
+  project: hoplix
+
+x-nextcloud-environment: &nextcloud-environment
+  SQLITE_DATABASE: nextcloud
+  NEXTCLOUD_TRUSTED_DOMAINS: localhost 127.0.0.1
+  PHP_UPLOAD_LIMIT: 1G
+
+# Services
+
+services:
+  servers:
+    profiles: [servers]
+    build: .
+    image: hoplix-test-servers:latest
+    container_name: hoplix-test-servers
+    labels:
+      <<: *labels
+      purpose: Hoplix integration test servers
+    environment:
+      HOPLIX_HOST_STATE: ${HOPLIX_TEST_HOME:-${USERPROFILE:-${HOME}}}/.hoplix-test-servers
+    volumes:
+      - type: bind
+        source: ${HOPLIX_TEST_HOME:-${USERPROFILE:-${HOME}}}/.hoplix-test-servers
+        target: /state
+        bind:
+          create_host_path: true
+    ports:
+      - 127.0.0.1:2221-2224:2221-2224
+      - 127.0.0.1:2280:2280
+      - 127.0.0.1:2443:2443
+      - 127.0.0.1:2900:2900
+      - 127.0.0.1:2990:2990
+      - 127.0.0.1:40000-40019:40000-40019
+
+  nextcloud-apache:
+    profiles: [nextcloud, nextcloud-apache]
+    image: nextcloud:stable-apache
+    container_name: hoplix-test-nextcloud
+    labels:
+      <<: *labels
+      purpose: Nextcloud WebDAV tests (Apache)
+    entrypoint: [/bin/sh, /opt/hoplix/start.sh]
+    command: [apache2-foreground]
+    environment:
+      <<: *nextcloud-environment
+      APACHE_BODY_LIMIT: 1073741824
+      HOPLIX_ENV_PREFIX: NEXTCLOUD
+      HOPLIX_APACHE_TLS: 1
+      HOPLIX_HTTP_URL: http://127.0.0.1:2380
+      HOPLIX_HTTPS_URL: https://127.0.0.1:2381
+    volumes:
+      - nextcloud-apache-data:/var/www/html
+      - ../nextcloud:/opt/hoplix:ro
+      - type: bind
+        source: ${HOPLIX_TEST_HOME:-${USERPROFILE:-${HOME}}}/.hoplix-test-nextcloud
+        target: /state
+        bind:
+          create_host_path: true
+    ports:
+      - 127.0.0.1:2380:80
+      - 127.0.0.1:2381:443
+    healthcheck:
+      test: [CMD-SHELL, "curl -fsS http://127.0.0.1/status.php | grep -q '\"installed\":true'"]
+      interval: 30s
+      timeout: 5s
+      start_period: 300s
+      start_interval: 2s
+
+  nextcloud-fpm:
+    profiles: [nextcloud, nextcloud-nginx]
+    image: nextcloud:stable-fpm
+    container_name: hoplix-test-nextcloud-fpm
+    labels:
+      <<: *labels
+      purpose: Nextcloud WebDAV tests (PHP-FPM behind nginx)
+    entrypoint: [/bin/sh, /opt/hoplix/start.sh]
+    command: [php-fpm]
+    environment:
+      <<: *nextcloud-environment
+      HOPLIX_ENV_PREFIX: NEXTCLOUD_NGINX
+      HOPLIX_HTTP_URL: http://127.0.0.1:2382
+      HOPLIX_HTTPS_URL: https://127.0.0.1:2383
+    volumes:
+      - nextcloud-nginx-data:/var/www/html
+      - ../nextcloud:/opt/hoplix:ro
+      - type: bind
+        source: ${HOPLIX_TEST_HOME:-${USERPROFILE:-${HOME}}}/.hoplix-test-nextcloud-nginx
+        target: /state
+        bind:
+          create_host_path: true
+
+  nextcloud-nginx:
+    profiles: [nextcloud, nextcloud-nginx]
+    image: nginx:stable
+    container_name: hoplix-test-nextcloud-nginx
+    labels:
+      <<: *labels
+      purpose: nginx in front of the Nextcloud PHP-FPM test server
+    depends_on:
+      - nextcloud-fpm
+    entrypoint: [/bin/sh, /opt/hoplix/nginx-start.sh]
+    volumes:
+      - nextcloud-nginx-data:/var/www/html:ro
+      - ../nextcloud:/opt/hoplix:ro
+      - type: bind
+        source: ${HOPLIX_TEST_HOME:-${USERPROFILE:-${HOME}}}/.hoplix-test-nextcloud-nginx
+        target: /state
+        bind:
+          create_host_path: true
+    ports:
+      - 127.0.0.1:2382:80
+      - 127.0.0.1:2383:443
+    healthcheck:
+      test: [CMD-SHELL, "curl -fsS http://127.0.0.1/status.php | grep -q '\"installed\":true'"]
+      interval: 30s
+      timeout: 5s
+      start_period: 300s
+      start_interval: 2s
+
+  s3:
+    profiles: [s3]
+    build: ../s3
+    image: hoplix-test-s3:latest
+    container_name: hoplix-test-s3
+    labels:
+      <<: *labels
+      purpose: S3 server with SigV4 checks (Garage)
+    volumes:
+      - s3-meta:/var/lib/garage/meta
+      - s3-data:/var/lib/garage/data
+      - type: bind
+        source: ${HOPLIX_TEST_HOME:-${USERPROFILE:-${HOME}}}/.hoplix-test-s3
+        target: /state
+        bind:
+          create_host_path: true
+    ports:
+      - 127.0.0.1:2910:3900
+
+  desktop:
+    profiles: [desktop]
+    build: ../desktop
+    image: hoplix-test-desktop:latest
+    container_name: hoplix-test-desktop
+    hostname: hoplix-desktop
+    shm_size: 1g
+    labels:
+      <<: *labels
+      purpose: Linux desktop over RDP for GUI tests
+    volumes:
+      - type: bind
+        source: ${HOPLIX_TEST_HOME:-${USERPROFILE:-${HOME}}}/.hoplix-test-desktop
+        target: /state
+        bind:
+          create_host_path: true
+    ports:
+      - 127.0.0.1:3390:3389
+
+  debian12:
+    profiles: [packages]
+    image: debian:12
+    container_name: hoplix-test-debian12
+    labels:
+      <<: *labels
+      purpose: Hoplix Linux package tests (.deb, oldest supported glibc)
+    init: true
+    command: [sleep, infinity]
+
+  debian13:
+    profiles: [packages]
+    image: debian:13
+    container_name: hoplix-test-debian13
+    labels:
+      <<: *labels
+      purpose: Hoplix Linux package tests (.deb)
+    init: true
+    command: [sleep, infinity]
+
+  fedora:
+    profiles: [packages]
+    image: fedora:latest
+    container_name: hoplix-test-fedora
+    labels:
+      <<: *labels
+      purpose: Hoplix Linux package tests (.rpm)
+    init: true
+    command: [sleep, infinity]
+
+# Storage
+
+volumes:
+  nextcloud-apache-data:
+    labels: *labels
+  nextcloud-nginx-data:
+    labels: *labels
+  s3-meta:
+    labels: *labels
+  s3-data:
+    labels: *labels
+
+# Network
+
+networks:
+  default:
+    name: hoplix-test
+    labels: *labels

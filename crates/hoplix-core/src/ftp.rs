@@ -713,6 +713,10 @@ impl FileSystem for FtpFileSystem {
         })
     }
 
+    fn can_set_modified(&self) -> bool {
+        true
+    }
+
     fn set_modified(&self, path: &str, modified: SystemTime) -> BoxFuture<'_, Result<()>> {
         let path = path.to_string();
         Box::pin(async move {
@@ -736,6 +740,17 @@ impl FileSystem for FtpFileSystem {
         let path = path.to_string();
         Box::pin(async move {
             let mut properties = Properties::from_entry(self.metadata(&path).await?);
+            if properties.entry.modified.is_none() && !properties.entry.is_directory() {
+                let mut control = self.control().await?;
+                let result = control
+                    .client
+                    .custom_command(format!("MDTM {path}"), &[Status::File])
+                    .await;
+                if let Ok(reply) = control.check(result, &path) {
+                    properties.entry.modified =
+                        parse_mdtm_reply(&String::from_utf8_lossy(&reply.body));
+                }
+            }
             let mut details = UnixDetails::default();
             if self.capabilities.mlst {
                 let mut control = self.control().await?;
@@ -1112,6 +1127,25 @@ fn timestamp(time: SystemTime) -> Option<String> {
         rest % 3600 / 60,
         rest % 60
     ))
+}
+
+fn parse_mdtm_reply(reply: &str) -> Option<SystemTime> {
+    let line = reply.lines().find(|line| line.starts_with("213"))?;
+    let stamp = line.get(4..)?.trim();
+    let digits = stamp.split('.').next()?;
+    if digits.len() != 14 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let text = format!(
+        "{}-{}-{}T{}:{}:{}",
+        &digits[0..4],
+        &digits[4..6],
+        &digits[6..8],
+        &digits[8..10],
+        &digits[10..12],
+        &digits[12..14]
+    );
+    crate::s3::time::parse_iso8601(&text).and_then(crate::s3::time::system_time)
 }
 
 // Errors
@@ -1816,6 +1850,7 @@ mod tests {
                             "FEAT" => format!("211-Features:\r\n{features}211 End\r\n"),
                             "CWD" => "550 not a folder\r\n".to_string(),
                             "SIZE" => "213 3\r\n".to_string(),
+                            "MDTM" => "213 20260315130000\r\n".to_string(),
                             "OPTS" if argument.starts_with("HASH ") => {
                                 match HashAlgorithm::from_name(&argument[5..]) {
                                     Some(algorithm) => {
@@ -1992,6 +2027,38 @@ mod tests {
         assert_eq!(properties.owner.as_deref(), Some("demo"));
         assert_eq!(properties.group.as_deref(), Some("staff"));
         file_system.close().await;
+    }
+
+    const DEMO_TIME: u64 = 1_773_579_600;
+
+    #[tokio::test]
+    async fn properties_without_mlst_read_the_time_with_mdtm() {
+        let server = hash_server(" SIZE\r\n MDTM\r\n");
+        let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+        let properties = file_system
+            .properties("/data/notes.txt")
+            .await
+            .expect("properties failed");
+        assert_eq!(
+            properties.entry.modified,
+            Some(UNIX_EPOCH + Duration::from_secs(DEMO_TIME))
+        );
+        file_system.close().await;
+        assert!(
+            server
+                .commands()
+                .contains(&"MDTM /data/notes.txt".to_string())
+        );
+    }
+
+    #[test]
+    fn mdtm_replies_are_parsed() {
+        let expected = Some(UNIX_EPOCH + Duration::from_secs(DEMO_TIME));
+        assert_eq!(parse_mdtm_reply("213 20260315130000\r\n"), expected);
+        assert_eq!(parse_mdtm_reply("213 20260315130000.250"), expected);
+        for reply in ["550 not found", "213 2026031513", "213 2026031513000x", ""] {
+            assert_eq!(parse_mdtm_reply(reply), None, "{reply:?}");
+        }
     }
 
     const LISTING_WITH_OWNER: &[u8] =

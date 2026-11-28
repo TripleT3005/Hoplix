@@ -3,9 +3,10 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::file_system::ensure_directory;
 use crate::{
     ConflictPolicy, Entry, ErrorKind, FileSystem, JobId, JobOptions, Result, SiteLimit,
-    TransferQueue, TransferRequest, compare_names,
+    TransferQueue, TransferRequest, compare_names, is_safe_name,
 };
 
 // Constants
@@ -23,6 +24,7 @@ pub enum CompareStatus {
     NewerRight,
     SizeDiffers,
     KindDiffers,
+    InvalidName,
     Equal,
 }
 
@@ -39,6 +41,8 @@ pub struct CompareOptions {
     pub time_tolerance: Duration,
     pub skip_hidden: bool,
     pub exclude: Vec<Pattern>,
+    pub left_keeps_modified: bool,
+    pub right_keeps_modified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +106,7 @@ pub enum SyncAction {
 pub struct SyncPlan {
     pub actions: Vec<SyncAction>,
     pub conflicts: Vec<String>,
+    pub rejected: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -113,6 +118,7 @@ pub struct SyncSummary {
     pub directories: usize,
     pub deletions: usize,
     pub conflicts: usize,
+    pub rejected: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -237,11 +243,36 @@ impl Default for CompareOptions {
             time_tolerance: DEFAULT_TIME_TOLERANCE,
             skip_hidden: false,
             exclude: Vec::new(),
+            left_keeps_modified: true,
+            right_keeps_modified: true,
         }
     }
 }
 
 impl CompareOptions {
+    #[must_use]
+    pub fn with_modified_support(mut self, left: bool, right: bool) -> Self {
+        self.left_keeps_modified &= left;
+        self.right_keeps_modified &= right;
+        self
+    }
+
+    #[must_use]
+    pub fn for_endpoints(self, left: &SyncEndpoint, right: &SyncEndpoint) -> Self {
+        self.with_modified_support(
+            left.file_system.can_set_modified(),
+            right.file_system.can_set_modified(),
+        )
+    }
+
+    pub fn ignores_modified(&self, side: Side) -> bool {
+        !self.size_only
+            && match side {
+                Side::Left => !self.left_keeps_modified,
+                Side::Right => !self.right_keeps_modified,
+            }
+    }
+
     pub fn includes(&self, name: &str, path: &str) -> bool {
         if self.skip_hidden && name.starts_with('.') {
             return false;
@@ -252,6 +283,12 @@ impl CompareOptions {
     }
 
     fn status(&self, left: Option<&Entry>, right: Option<&Entry>) -> CompareStatus {
+        if left
+            .or(right)
+            .is_some_and(|entry| !is_safe_name(&entry.name))
+        {
+            return CompareStatus::InvalidName;
+        }
         let (left, right) = match (left, right) {
             (Some(left), Some(right)) => (left, right),
             (Some(_), None) => return CompareStatus::OnlyLeft,
@@ -267,10 +304,11 @@ impl CompareOptions {
             && let (Some(a), Some(b)) = (left.modified, right.modified)
         {
             let (a, b) = coarsen(a, b);
-            if newer(a, b, self.time_tolerance) {
+            let same_size = left.size.is_some() && left.size == right.size;
+            if newer(a, b, self.time_tolerance) && (self.left_keeps_modified || !same_size) {
                 return CompareStatus::NewerLeft;
             }
-            if newer(b, a, self.time_tolerance) {
+            if newer(b, a, self.time_tolerance) && (self.right_keeps_modified || !same_size) {
                 return CompareStatus::NewerRight;
             }
         }
@@ -373,10 +411,21 @@ pub async fn compare(
             Some(path) => right.file_system.list(path).await?,
             None => Vec::new(),
         };
-        let entries = compare_entries(&prefix, &left_entries, &right_entries, options);
+        let mut entries = compare_entries(&prefix, &left_entries, &right_entries, options);
+        for entry in &mut entries {
+            let allowed = left.file_system.check_name(&entry.name).is_ok()
+                && right.file_system.check_name(&entry.name).is_ok();
+            if !allowed {
+                entry.status = CompareStatus::InvalidName;
+            }
+        }
         if options.recursive && depth < MAX_DEPTH {
             for entry in &entries {
-                if entry.status == CompareStatus::KindDiffers || !entry.is_directory() {
+                if matches!(
+                    entry.status,
+                    CompareStatus::KindDiffers | CompareStatus::InvalidName
+                ) || !entry.is_directory()
+                {
                     continue;
                 }
                 let walkable = [&entry.left, &entry.right]
@@ -390,7 +439,7 @@ pub async fn compare(
                     |side: &Option<Entry>, base: &Option<String>, endpoint: &SyncEndpoint| {
                         side.as_ref()
                             .and(base.as_ref())
-                            .map(|base| endpoint.file_system.join(base, &entry.name))
+                            .and_then(|base| endpoint.file_system.child(base, &entry.name).ok())
                     };
                 pending.push_back((
                     entry.path.clone(),
@@ -421,7 +470,11 @@ pub fn refine(entries: &[ComparedEntry], options: &CompareOptions) -> Vec<Compar
             })
         })
         .map(|entry| ComparedEntry {
-            status: options.status(entry.left.as_ref(), entry.right.as_ref()),
+            status: if entry.status == CompareStatus::InvalidName {
+                CompareStatus::InvalidName
+            } else {
+                options.status(entry.left.as_ref(), entry.right.as_ref())
+            },
             ..entry.clone()
         })
         .collect()
@@ -452,8 +505,15 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
     let mut directories = Vec::new();
     let mut copies = Vec::new();
     let mut conflicts = Vec::new();
+    let mut rejected = Vec::new();
     for entry in entries {
         if entry.is_directory() && !options.compare.recursive {
+            continue;
+        }
+        if entry.status == CompareStatus::InvalidName {
+            if is_relevant(entry, options) {
+                rejected.push(entry.path.clone());
+            }
             continue;
         }
         let decision = match options.direction {
@@ -502,7 +562,20 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
     let mut actions: Vec<SyncAction> = deletions.into_iter().map(|(_, action)| action).collect();
     actions.extend(directories);
     actions.extend(copies);
-    SyncPlan { actions, conflicts }
+    SyncPlan {
+        actions,
+        conflicts,
+        rejected,
+    }
+}
+
+fn is_relevant(entry: &ComparedEntry, options: &SyncOptions) -> bool {
+    let deletes = options.mode == SyncMode::Mirror && options.delete_extra;
+    match options.direction {
+        SyncDirection::LeftToRight => entry.left.is_some() || deletes,
+        SyncDirection::RightToLeft => entry.right.is_some() || deletes,
+        SyncDirection::Both => true,
+    }
 }
 
 enum Decision {
@@ -527,9 +600,10 @@ fn one_way(entry: &ComparedEntry, source: Side, options: &SyncOptions) -> Decisi
             Decision::Delete(source.other())
         }
         CompareStatus::KindDiffers => Decision::Conflict,
-        CompareStatus::NewerRight | CompareStatus::OnlyRight | CompareStatus::Equal => {
-            Decision::Nothing
-        }
+        CompareStatus::NewerRight
+        | CompareStatus::OnlyRight
+        | CompareStatus::InvalidName
+        | CompareStatus::Equal => Decision::Nothing,
     }
 }
 
@@ -538,7 +612,7 @@ fn both_ways(entry: &ComparedEntry) -> Decision {
         CompareStatus::OnlyLeft | CompareStatus::NewerLeft => Decision::Copy(Side::Left),
         CompareStatus::OnlyRight | CompareStatus::NewerRight => Decision::Copy(Side::Right),
         CompareStatus::SizeDiffers | CompareStatus::KindDiffers => Decision::Conflict,
-        CompareStatus::Equal => Decision::Nothing,
+        CompareStatus::InvalidName | CompareStatus::Equal => Decision::Nothing,
     }
 }
 
@@ -556,6 +630,7 @@ impl SyncPlan {
     pub fn summary(&self) -> SyncSummary {
         let mut summary = SyncSummary {
             conflicts: self.conflicts.len(),
+            rejected: self.rejected.len(),
             ..SyncSummary::default()
         };
         for action in &self.actions {
@@ -590,6 +665,33 @@ impl SyncSummary {
     }
 }
 
+impl SyncOptions {
+    #[must_use]
+    pub fn with_modified_support(mut self, left: bool, right: bool) -> Self {
+        let left = left || self.direction != SyncDirection::RightToLeft;
+        let right = right || self.direction != SyncDirection::LeftToRight;
+        self.compare = self.compare.with_modified_support(left, right);
+        self
+    }
+
+    #[must_use]
+    pub fn for_endpoints(self, left: &SyncEndpoint, right: &SyncEndpoint) -> Self {
+        self.with_modified_support(
+            left.file_system.can_set_modified(),
+            right.file_system.can_set_modified(),
+        )
+    }
+
+    pub fn target_ignores_modified(&self) -> Option<Side> {
+        match self.direction {
+            SyncDirection::LeftToRight => Some(Side::Right),
+            SyncDirection::RightToLeft => Some(Side::Left),
+            SyncDirection::Both => None,
+        }
+        .filter(|side| self.compare.ignores_modified(*side))
+    }
+}
+
 // Running
 
 impl SyncEndpoint {
@@ -600,12 +702,12 @@ impl SyncEndpoint {
         }
     }
 
-    pub fn resolve(&self, relative: &str) -> String {
+    pub fn resolve(&self, relative: &str) -> Result<String> {
         relative
             .split('/')
             .filter(|part| !part.is_empty())
-            .fold(self.path.clone(), |base, part| {
-                self.file_system.join(&base, part)
+            .try_fold(self.path.clone(), |base, part| {
+                self.file_system.child(&base, part)
             })
     }
 }
@@ -615,8 +717,9 @@ pub async fn plan(
     right: &SyncEndpoint,
     options: &SyncOptions,
 ) -> Result<SyncPlan> {
+    let options = options.clone().for_endpoints(left, right);
     let entries = compare(left, right, &options.compare).await?;
-    Ok(build_plan(&entries, options))
+    Ok(build_plan(&entries, &options))
 }
 
 pub async fn execute_plan(
@@ -648,7 +751,7 @@ pub async fn execute_plan_with(
                 is_directory,
             } => {
                 let target = endpoint(*side);
-                let full = target.resolve(path);
+                let full = target.resolve(path)?;
                 let result = if *is_directory {
                     target.file_system.remove_directory(&full).await
                 } else {
@@ -668,13 +771,8 @@ pub async fn execute_plan_with(
             }
             SyncAction::CreateDirectory { side, path } => {
                 let target = endpoint(*side);
-                let full = target.resolve(path);
-                if let Err(error) = target.file_system.create_directory(&full).await {
-                    match target.file_system.metadata(&full).await {
-                        Ok(existing) if existing.is_directory() => {}
-                        _ => return Err(error),
-                    }
-                }
+                let full = target.resolve(path)?;
+                ensure_directory(target.file_system.as_ref(), &full).await?;
             }
             SyncAction::Copy {
                 from,
@@ -685,12 +783,12 @@ pub async fn execute_plan_with(
                 let source = endpoint(*from);
                 let target = endpoint(from.other());
                 let (directory, name) = match path.rsplit_once('/') {
-                    Some((parent, name)) => (target.resolve(parent), name),
+                    Some((parent, name)) => (target.resolve(parent)?, name),
                     None => (target.path.clone(), path.as_str()),
                 };
                 let request = TransferRequest {
                     source: Arc::clone(&source.file_system),
-                    source_path: source.resolve(path),
+                    source_path: source.resolve(path)?,
                     target: Arc::clone(&target.file_system),
                     target_directory: directory,
                     target_name: Some(name.to_string()),
@@ -728,9 +826,15 @@ mod tests {
     #[derive(Debug, Default)]
     struct MemoryFileSystem {
         folders: HashMap<String, Vec<Entry>>,
+        upload_times: bool,
     }
 
     impl MemoryFileSystem {
+        fn with_upload_times(mut self) -> Self {
+            self.upload_times = true;
+            self
+        }
+
         fn with(mut self, folder: &str, entries: Vec<Entry>) -> Self {
             self.folders.insert(folder.to_string(), entries);
             self
@@ -754,6 +858,10 @@ mod tests {
                 .cloned()
                 .ok_or_else(|| Error::new(ErrorKind::NotFound, path));
             Box::pin(async move { found })
+        }
+
+        fn can_set_modified(&self) -> bool {
+            !self.upload_times
         }
 
         fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
@@ -989,6 +1097,108 @@ mod tests {
     }
 
     #[test]
+    fn newer_times_on_sides_without_modification_times_count_only_with_other_sizes() {
+        let left = [
+            file("edited.txt", 5, 900),
+            file("grown.txt", 6, 0),
+            file("same.txt", 5, 0),
+        ];
+        let right = [
+            file("edited.txt", 5, 500),
+            file("grown.txt", 5, 500),
+            file("same.txt", 5, 500),
+        ];
+        let options = CompareOptions::default().with_modified_support(true, false);
+        assert!(options.ignores_modified(Side::Right));
+        assert!(!options.ignores_modified(Side::Left));
+        assert_eq!(
+            statuses(&compare_entries("", &left, &right, &options)),
+            [
+                ("edited.txt", CompareStatus::NewerLeft),
+                ("grown.txt", CompareStatus::NewerRight),
+                ("same.txt", CompareStatus::Equal),
+            ]
+        );
+        assert_eq!(
+            statuses(&compare_entries(
+                "",
+                &left,
+                &right,
+                &CompareOptions::default()
+            )),
+            [
+                ("edited.txt", CompareStatus::NewerLeft),
+                ("grown.txt", CompareStatus::NewerRight),
+                ("same.txt", CompareStatus::NewerRight),
+            ]
+        );
+        let size_only = CompareOptions {
+            size_only: true,
+            ..options
+        };
+        assert!(!size_only.ignores_modified(Side::Right));
+    }
+
+    #[test]
+    fn only_sync_targets_without_modification_times_ignore_newer_times() {
+        let mirror = |direction| options(direction, SyncMode::Mirror, false);
+        let to_right = mirror(SyncDirection::LeftToRight).with_modified_support(false, false);
+        assert!(to_right.compare.left_keeps_modified);
+        assert!(!to_right.compare.right_keeps_modified);
+        assert_eq!(to_right.target_ignores_modified(), Some(Side::Right));
+        let to_left = mirror(SyncDirection::RightToLeft).with_modified_support(true, false);
+        assert!(to_left.compare.right_keeps_modified);
+        assert_eq!(to_left.target_ignores_modified(), None);
+        let both = mirror(SyncDirection::Both).with_modified_support(false, false);
+        assert_eq!(both.compare, mirror(SyncDirection::Both).compare);
+        assert_eq!(both.target_ignores_modified(), None);
+    }
+
+    #[tokio::test]
+    async fn mirroring_to_targets_without_modification_times_is_repeatable() {
+        let left = MemoryFileSystem::default().with(
+            "/l",
+            vec![file("old.txt", 4, 0), file("edited.txt", 4, 900)],
+        );
+        let right = MemoryFileSystem::default().with_upload_times().with(
+            "/r",
+            vec![file("old.txt", 4, 500), file("edited.txt", 4, 500)],
+        );
+        let left = SyncEndpoint::new(Arc::new(left), "/l");
+        let right = SyncEndpoint::new(Arc::new(right), "/r");
+        let mirror = options(SyncDirection::LeftToRight, SyncMode::Mirror, true);
+        let planned = plan(&left, &right, &mirror).await.expect("planning failed");
+        assert_eq!(
+            planned.actions,
+            [SyncAction::Copy {
+                from: Side::Left,
+                path: "edited.txt".to_string(),
+                size: 4,
+                modified: Some(at(900))
+            }]
+        );
+        let compared = compare(
+            &left,
+            &right,
+            &CompareOptions::default().for_endpoints(&left, &right),
+        )
+        .await
+        .expect("comparing failed");
+        assert_eq!(
+            statuses(&compared),
+            [
+                ("edited.txt", CompareStatus::NewerLeft),
+                ("old.txt", CompareStatus::Equal),
+            ]
+        );
+        let backwards = options(SyncDirection::RightToLeft, SyncMode::Mirror, false);
+        let planned = plan(&left, &right, &backwards)
+            .await
+            .expect("planning failed");
+        assert_eq!(planned.summary().to_left, 2);
+    }
+
+    #[test]
     fn size_only_ignores_times() {
         let left = [file("a.txt", 5, 0), file("b.txt", 6, 0)];
         let right = [file("a.txt", 5, 500), file("b.txt", 7, 500)];
@@ -1053,6 +1263,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unsafe_names_are_reported_and_never_resolved() {
+        let directory = temporary_directory("unsafe");
+        let target = directory.join("data").join("sub");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let left = MemoryFileSystem::default().with(
+            "/l",
+            vec![
+                file("good.txt", 4, 0),
+                folder(".."),
+                folder("."),
+                folder(""),
+                file("../dotdot.txt", 1, 0),
+                file("..\\escape.txt", 1, 0),
+                file("a:b", 1, 0),
+            ],
+        );
+        let left = SyncEndpoint::new(Arc::new(left), "/l");
+        let right = local(&target);
+        let options = options(SyncDirection::LeftToRight, SyncMode::Mirror, true);
+        let plan = plan(&left, &right, &options)
+            .await
+            .expect("planning failed");
+
+        let mut rejected = plan.rejected.clone();
+        rejected.sort();
+        let mut expected = vec!["", ".", "..", "../dotdot.txt"];
+        if cfg!(windows) {
+            expected.extend(["..\\escape.txt", "a:b"]);
+        }
+        expected.sort_unstable();
+        assert_eq!(rejected, expected);
+        assert_eq!(plan.summary().rejected, expected.len());
+        let copied: Vec<&str> = plan
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                SyncAction::Copy { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut wanted = vec!["good.txt"];
+        if !cfg!(windows) {
+            wanted.extend(["..\\escape.txt", "a:b"]);
+        }
+        wanted.sort_unstable();
+        let mut copied = copied;
+        copied.sort_unstable();
+        assert_eq!(copied, wanted);
+
+        for relative in ["..", "../x", "sub/../../x", "./x"] {
+            let error = right
+                .resolve(relative)
+                .expect_err("an escaping path resolved");
+            assert_eq!(error.kind(), ErrorKind::InvalidName, "{relative}");
+        }
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test]
     async fn fake_trees_compare_recursively() {
         let left = MemoryFileSystem::default()
             .with(
@@ -1087,7 +1356,10 @@ mod tests {
                 ("top.txt", CompareStatus::Equal),
             ]
         );
-        assert_eq!(left.resolve("both/inner.txt"), "/l/both/inner.txt");
+        assert_eq!(
+            left.resolve("both/inner.txt").as_deref(),
+            Ok("/l/both/inner.txt")
+        );
 
         let refined = refine(
             &tree,

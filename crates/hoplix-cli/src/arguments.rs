@@ -86,6 +86,7 @@ pub struct Options {
     pub proxy_password_env: Option<String>,
     pub passphrase_env: Option<String>,
     pub password_env: Option<String>,
+    pub to_password_env: Option<String>,
     pub master_password_env: Option<String>,
     pub accept_host_key: bool,
     pub remember_host_key: bool,
@@ -131,6 +132,17 @@ impl Options {
         };
         own.as_deref().or(other.as_deref())
     }
+
+    pub fn for_second_target(&self) -> Self {
+        let mut options = self.clone();
+        if let Some(name) = &self.to_password_env {
+            options.password_env = Some(name.clone());
+            options.key = None;
+            options.passphrase_env = None;
+            options.agent = false;
+        }
+        options
+    }
 }
 
 // Parsing
@@ -165,7 +177,10 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
                 options.proxy_password_env = Some(value("--proxy-password-env")?);
             }
             "--passphrase-env" => options.passphrase_env = Some(value("--passphrase-env")?),
-            "--password-env" => options.password_env = Some(value("--password-env")?),
+            "--password-env" | "--from-password-env" => {
+                options.password_env = Some(value(argument.as_str())?);
+            }
+            "--to-password-env" => options.to_password_env = Some(value("--to-password-env")?),
             "--master-password-env" => {
                 options.master_password_env = Some(value("--master-password-env")?);
             }
@@ -221,8 +236,9 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
             "-r" | "--recursive" => recursive = true,
             "-h" | "--help" => positional.insert(0, "help".to_string()),
             "-V" | "--version" => positional.insert(0, "version".to_string()),
-            "--password" | "--passphrase" | "--master-password" | "--jump-password"
-            | "--jump-passphrase" | "--proxy-password" | "--secret" | "--session-token" => {
+            "--password" | "--from-password" | "--to-password" | "--passphrase"
+            | "--master-password" | "--jump-password" | "--jump-passphrase"
+            | "--proxy-password" | "--secret" | "--session-token" => {
                 return Err(format!(
                     "{argument} is not supported, pass the name of an environment variable with {argument}-env"
                 ));
@@ -261,6 +277,9 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
         && (options.mirror || options.delete || options.dry_run)
     {
         return Err("--mirror, --delete and --dry-run only work with sync".to_string());
+    }
+    if options.to_password_env.is_some() && !comparing && !matches!(command, Command::Copy { .. }) {
+        return Err("--to-password-env only works with get, put, cp, compare and sync".to_string());
     }
     let transferring = matches!(command, Command::Copy { .. } | Command::Sync { .. });
     let tuned = options.retries.is_some()
@@ -595,6 +614,12 @@ fn command_from(positional: &[String], recursive: bool) -> Result<Command, Strin
 
 // Help
 
+pub const HELP_HINT: &str = "Run `hoplix-cli help` for usage.";
+
+pub fn usage_error(message: &str) -> String {
+    format!("hoplix-cli: {message}\n{HELP_HINT}")
+}
+
 pub const USAGE: &str = "\
 Usage: hoplix-cli <command> [options]
 
@@ -635,7 +660,8 @@ sign in anonymously. WebDAV uploads cannot be resumed and start again.
 scp:// is SSH without resume and needs a POSIX shell and GNU ls on the server.
 When an SSH server asks for more, such as a one-time code, hoplix-cli asks on
 the terminal; without --key, --agent or --password-env all of the server's
-questions are asked there. --password-env answers one 'Password:' question.
+questions are asked there. --password-env answers the 'Password:' question
+once per attempt, also when the server starts over after a wrong code.
 Saved sites are targets too: site://<name>/path (encode / in folder/name as %2F).
 They use the saved password or passphrase unless you pass --password-env or --key.
 S3 buckets are targets like s3://bucket/folder/file (Amazon S3 or a compatible
@@ -647,6 +673,11 @@ Options:
                             Windows: OpenSSH agent or Pageant, else SSH_AUTH_SOCK)
   --passphrase-env <name>   Read the key passphrase from this environment variable
   --password-env <name>     Read the password from this environment variable
+                            (alias --from-password-env)
+  --to-password-env <name>  get, put, cp, compare and sync: read the password of
+                            the second target (<to>, or <b> in compare) from this
+                            variable; --password-env, --key and --agent then only
+                            apply to the first target
   --master-password-env <name>
                             Read the Hoplix master password from this environment
                             variable (only when saved passwords use a master password)
@@ -692,8 +723,8 @@ S3:
 
 Transfers:
   --resume                  Continue interrupted files (existing smaller files are
-                            completed, equal ones skipped; not with SCP, which
-                            copies them again); default: overwrite
+                            completed, equal ones skipped; SCP and WebDAV uploads
+                            copy smaller ones again); default: overwrite
   --skip-existing           Leave files that already exist untouched
   --keep-both               Store new files next to existing ones as name (1).ext
   --retries <n>             Retry a file this often when the connection drops
@@ -729,7 +760,9 @@ Compare and sync:
   --dry-run                 Only show what sync would do
 
 compare prints one line per difference: only-first, only-second, newer-first,
-newer-second, size (same time, different size) or type (file and folder).
+newer-second, size (same time, different size), type (file and folder) or
+invalid-name (a name that is not allowed on the other side). cp -r and sync
+skip such names, report each one and end with exit code 1.
 ";
 
 #[cfg(test)]
@@ -1316,6 +1349,75 @@ mod tests {
             ])
             .is_ok()
         );
+    }
+
+    #[test]
+    fn the_second_target_can_have_its_own_password() {
+        let invocation = run(&[
+            "cp",
+            "sftp://demo@one.example.test/a",
+            "sftp://demo@two.example.test/a",
+            "--from-password-env",
+            "DEMO_ONE",
+            "--to-password-env",
+            "DEMO_TWO",
+        ])
+        .expect("valid");
+        let options = invocation.options;
+        assert_eq!(options.password_env.as_deref(), Some("DEMO_ONE"));
+        assert_eq!(options.to_password_env.as_deref(), Some("DEMO_TWO"));
+        let second = options.for_second_target();
+        assert_eq!(second.password_env.as_deref(), Some("DEMO_TWO"));
+        assert_eq!(second.sign_in_variable(false), Some("DEMO_TWO"));
+
+        let options = run(&[
+            "sync",
+            "sftp://demo@one.example.test/a",
+            "site://Backup",
+            "--key",
+            "id_ed25519",
+            "--to-password-env",
+            "DEMO_TWO",
+        ])
+        .expect("valid")
+        .options;
+        let second = options.for_second_target();
+        assert!(second.key.is_none() && !second.agent);
+        assert_eq!(second.password_env.as_deref(), Some("DEMO_TWO"));
+        assert_eq!(options.key, Some(PathBuf::from("id_ed25519")));
+
+        let options = run(&["compare", "a", "b", "--password-env", "DEMO_ONE"])
+            .expect("valid")
+            .options;
+        assert_eq!(options.for_second_target(), options);
+
+        for arguments in [
+            &[
+                "ls",
+                "sftp://demo@one.example.test/",
+                "--to-password-env",
+                "X",
+            ][..],
+            &["mv", "a", "b", "--to-password-env", "X"],
+            &["cp", "a", "b", "--to-password-env"],
+            &["cp", "a", "b", "--to-password", "hunter2"],
+        ] {
+            assert!(run(arguments).is_err(), "{arguments:?}");
+        }
+        assert!(USAGE.contains("--to-password-env <name>"));
+        assert!(USAGE.contains("--from-password-env"));
+    }
+
+    #[test]
+    fn argument_errors_point_to_the_help_instead_of_printing_it() {
+        let text = usage_error("unknown option: --bogus");
+        assert_eq!(
+            text,
+            "hoplix-cli: unknown option: --bogus\nRun `hoplix-cli help` for usage."
+        );
+        assert_eq!(text.lines().count(), 2);
+        let error = run(&["ls", "sftp://demo@host/~/50%off"]).expect_err("accepted");
+        assert!(error.contains("write % as %25"), "{error}");
     }
 
     #[test]

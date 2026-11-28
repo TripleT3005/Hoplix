@@ -8,8 +8,8 @@ use hoplix_core::{
     Bookmarks, BoxFuture, Conflict, ConflictDecision, ConnectionOptions, ConnectionParams, Entry,
     Error, ErrorKind, FileSystem, HostAddress, HostKeyTrust, JobId, JobSnapshot, Keyring,
     LocalFileSystem, Moved, RecentList, Route, SecretBackend, SharedPrompter, SiteList, SortKey,
-    SortOrder, TransferEvent, TransferQueue, TrustStore, Vault, config_dir, is_valid_name,
-    remove_recursive, sort_entries,
+    SortOrder, TransferEvent, TransferQueue, TrustStore, Vault, config_dir, is_safe_name,
+    is_valid_name, remove_recursive, sort_entries,
 };
 use iced::keyboard::{Key, Modifiers};
 use iced::theme::Mode;
@@ -193,8 +193,9 @@ pub enum Message {
     },
     SiteEditCancelled,
     SiteConnect(String),
-    SecretsLoaded(String, Result<Vec<(String, String)>, Error>),
-    SecretSaved(Result<(), Error>),
+    SecretsLoaded(String, Result<Vec<(String, Option<String>)>, Error>),
+    SecretStored(String, Result<(), Error>),
+    SecretDeleted(Result<(), Error>),
     ConnectSaveAsSite,
     SecretBackendSelected(SecretBackend),
     ChangeMasterPassword,
@@ -272,6 +273,7 @@ pub struct Hoplix {
     pub focused_pane: usize,
     pub page: Page,
     pub notice: Option<String>,
+    pub secret_notice: Option<String>,
     pub connect_form: ConnectForm,
     pub recent: RecentList,
     pub dialog: Option<Dialog>,
@@ -515,6 +517,7 @@ impl Hoplix {
             focused_pane: 0,
             page: Page::Browser,
             notice: None,
+            secret_notice: None,
             connect_form: ConnectForm::default(),
             recent: RecentList::default(),
             dialog: None,
@@ -990,6 +993,7 @@ impl Hoplix {
         let tab = self.tab_mut(id).filter(|tab| tab.request == request)?;
         match result {
             Ok(mut entries) => {
+                entries.retain(|entry| is_safe_name(&entry.name));
                 sort_entries(&mut entries, tab.sort_key, tab.sort_order);
                 tab.path_input.clone_from(&path);
                 if tab.path != path {

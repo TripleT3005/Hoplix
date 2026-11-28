@@ -15,12 +15,13 @@ use crate::{format, theme, ui};
 const COMPARE_WIDTH: f32 = 220.0;
 const PREVIEW_LIMIT: usize = 200;
 const PREVIEW_HEIGHT: f32 = 160.0;
-const LEGEND: [Mark; 6] = [
+const LEGEND: [Mark; 7] = [
     Mark::OnlyHere,
     Mark::NewerHere,
     Mark::OlderHere,
     Mark::SizeDiffers,
     Mark::KindDiffers,
+    Mark::InvalidName,
     Mark::ContentDiffers,
 ];
 
@@ -243,6 +244,16 @@ pub fn sync_body<'a>(app: &'a Hoplix, dialog: &'a SyncDialog) -> Element<'a, Mes
     let Some(plan) = dialog.plan() else {
         return body.push(text(strings.get("sync.loading")).size(13)).into();
     };
+    let options = dialog.options();
+    if let Some(side) = options.target_ignores_modified() {
+        let name = match side {
+            Side::Left => &dialog.left_title,
+            Side::Right => &dialog.right_title,
+        };
+        body = body.push(ui::notice(
+            strings.format("sync.modified_ignored", &[("name", name)]),
+        ));
+    }
     body = body.push(summary(app, dialog, &plan));
     if plan.is_empty() {
         return body.into();
@@ -271,7 +282,7 @@ pub fn sync_body<'a>(app: &'a Hoplix, dialog: &'a SyncDialog) -> Element<'a, Mes
 
 fn summary<'a>(app: &'a Hoplix, dialog: &SyncDialog, plan: &SyncPlan) -> Element<'a, Message> {
     let strings = &app.strings;
-    if plan.is_empty() && plan.conflicts.is_empty() {
+    if plan.is_empty() && plan.conflicts.is_empty() && plan.rejected.is_empty() {
         return text(strings.get("sync.summary.nothing")).size(13).into();
     }
     let separator = strings.get("number.decimal_separator");
@@ -332,6 +343,12 @@ fn summary<'a>(app: &'a Hoplix, dialog: &SyncDialog, plan: &SyncPlan) -> Element
         lines.push(strings.format(
             "sync.summary.conflicts",
             &[("count", &summary.conflicts.to_string())],
+        ));
+    }
+    if summary.rejected > 0 {
+        lines.push(strings.format(
+            "sync.summary.rejected",
+            &[("count", &summary.rejected.to_string())],
         ));
     }
     lines.push(strings.format(

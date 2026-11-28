@@ -33,6 +33,7 @@ struct Store {
     log: Vec<String>,
     skew_once: Option<i64>,
     reject: Option<(u16, &'static str)>,
+    reject_message: Option<&'static str>,
     next_upload: usize,
     bad_signatures: usize,
 }
@@ -152,8 +153,13 @@ fn response(status: u16, headers: &[(&str, String)], body: &[u8], head_only: boo
 }
 
 fn error_body(code: &str, extra: &str) -> Vec<u8> {
+    error_body_with(code, &format!("{code} message"), extra)
+}
+
+fn error_body_with(code: &str, message: &str, extra: &str) -> Vec<u8> {
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>{code} message</Message>{extra}</Error>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>{}</Message>{extra}</Error>",
+        xml::escape(message)
     )
     .into_bytes()
 }
@@ -335,10 +341,13 @@ fn handle(request: &Received, store: &Arc<Mutex<Store>>, secret: &str) -> Vec<u8
         );
     }
     if let Some((status, code)) = store.reject {
+        let message = store
+            .reject_message
+            .map_or_else(|| format!("{code} message"), str::to_string);
         return response(
             status,
             &[],
-            &error_body(code, "<Region>us-west-2</Region>"),
+            &error_body_with(code, &message, "<Region>us-west-2</Region>"),
             head_only,
         );
     }
@@ -348,6 +357,7 @@ fn handle(request: &Received, store: &Arc<Mutex<Store>>, secret: &str) -> Vec<u8
         .expect("path-style request");
     let key = decode(path.strip_prefix('/').unwrap_or(path));
     match (request.method.as_str(), key.is_empty()) {
+        ("GET", true) if request.query_value("uploads").is_some() => list_uploads(&store, request),
         ("GET", true) => list(&store, request),
         ("POST", true) => delete_many(&mut store, request),
         ("HEAD", false) => match store.objects.get(&key) {
@@ -407,6 +417,30 @@ fn handle(request: &Received, store: &Arc<Mutex<Store>>, secret: &str) -> Vec<u8
         }
         _ => response(400, &[], &error_body("NotImplemented", ""), false),
     }
+}
+
+fn list_uploads(store: &Store, request: &Received) -> Vec<u8> {
+    let prefix = request.query_value("prefix").unwrap_or_default();
+    let mut uploads: Vec<(&String, &String)> = store
+        .uploads
+        .iter()
+        .filter(|(_, (key, _))| key.starts_with(prefix))
+        .map(|(id, (key, _))| (key, id))
+        .collect();
+    uploads.sort();
+    let entries: String = uploads
+        .into_iter()
+        .map(|(key, id)| {
+            format!(
+                "<Upload><Key>{}</Key><UploadId>{id}</UploadId><Initiated>{LISTED_MODIFIED}</Initiated></Upload>",
+                xml::escape(key)
+            )
+        })
+        .collect();
+    let body = format!(
+        "<ListMultipartUploadsResult><Bucket>{BUCKET}</Bucket><IsTruncated>false</IsTruncated>{entries}</ListMultipartUploadsResult>"
+    );
+    response(200, &[], body.as_bytes(), false)
 }
 
 fn copy_source(store: &Store, request: &Received) -> Option<Vec<u8>> {
@@ -923,6 +957,58 @@ async fn interrupted_multipart_uploads_are_aborted() {
 }
 
 #[tokio::test]
+async fn stale_multipart_uploads_of_the_same_key_are_discarded() {
+    let fake = Fake::new();
+    let file_system = fake.file_system(true);
+    {
+        let mut store = fake.store();
+        for (id, key) in [
+            ("stale-1", "big.bin"),
+            ("stale-2", "big.bin"),
+            ("other", "big.bin.part"),
+            ("elsewhere", "docs/big.bin"),
+        ] {
+            store
+                .uploads
+                .insert(id.to_string(), (key.to_string(), BTreeMap::new()));
+        }
+    }
+    let content = data(PART_SIZE + 10);
+    write_object(&file_system, "/big.bin", 0, &content).await;
+    assert_eq!(fake.object("big.bin"), Some(content));
+    let mut left: Vec<String> = fake.store().uploads.keys().cloned().collect();
+    left.sort();
+    assert_eq!(left, ["elsewhere", "other"]);
+    let log = fake.log();
+    assert_eq!(
+        log.iter()
+            .filter(|line| *line == "GET /demo prefix,uploads")
+            .count(),
+        1
+    );
+    write_object(&file_system, "/small.bin", 0, &data(1000)).await;
+    assert_eq!(
+        fake.log()
+            .iter()
+            .filter(|line| *line == "GET /demo prefix,uploads")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn upload_listings_keep_exact_keys_only() {
+    let document = b"<ListMultipartUploadsResult><Upload><Key>a b</Key><UploadId>1</UploadId></Upload>\
+<Upload><Key>a b2</Key><UploadId>2</UploadId></Upload><Upload><Key>a b</Key><UploadId> </UploadId></Upload>\
+</ListMultipartUploadsResult>";
+    assert_eq!(
+        client::parse_uploads(document, "a b"),
+        Some(vec!["1".to_string()])
+    );
+    assert_eq!(client::parse_uploads(b"<Error/>", "a b"), None);
+}
+
+#[tokio::test]
 async fn uploads_continue_after_existing_data() {
     let fake = Fake::new();
     let file_system = fake.file_system(true);
@@ -1015,6 +1101,99 @@ async fn folders_come_from_prefixes_and_markers() {
     );
     fake.insert("empty/", b"");
     assert_eq!(file_system.list("/empty").await, Ok(Vec::new()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_with_empty_or_dot_segments_are_listed_but_never_downloaded() {
+    let fake = Fake::new();
+    for key in [
+        "odd/dbl//x.txt",
+        "odd/dot/./y.txt",
+        "trav4/../../dotdot.txt",
+        "trav4/ok.txt",
+    ] {
+        fake.insert(key, key.as_bytes());
+    }
+    let file_system: Arc<dyn FileSystem> = Arc::new(fake.file_system(true));
+    assert_eq!(
+        names(&file_system.list("/odd").await.expect("listing failed")),
+        ["dbl/", "dot/"]
+    );
+    assert_eq!(
+        names(&file_system.list("/odd/dbl").await.expect("listing failed")),
+        ["/"]
+    );
+    assert_eq!(
+        names(&file_system.list("/trav4").await.expect("listing failed")),
+        ["../", "ok.txt"]
+    );
+
+    let directory = std::env::temp_dir().join(format!("hoplix-s3-unsafe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let target = directory.join("data").join("sub");
+    std::fs::create_dir_all(&target).expect("creating failed");
+    let queue = crate::TransferQueue::default();
+    let mut events = queue.subscribe();
+    tokio::spawn(queue.clone().drive());
+    assert_eq!(file_system.root_name().as_deref(), Some(BUCKET));
+    for (source, rejected) in [
+        ("/odd", vec!["/odd/dbl/", "/odd/dot/."]),
+        ("/trav4", vec!["/trav4/.."]),
+        ("/", vec!["/trav4/..", "/odd/dbl/", "/odd/dot/."]),
+    ] {
+        let id = queue.add(crate::TransferRequest {
+            source: Arc::clone(&file_system),
+            source_path: source.to_string(),
+            target: Arc::new(crate::LocalFileSystem),
+            target_directory: target.to_string_lossy().into_owned(),
+            target_name: None,
+        });
+        let done = loop {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+                .await
+                .expect("timed out")
+                .expect("the queue stopped");
+            if let crate::TransferEvent::Updated(snapshot) = event
+                && snapshot.id == id
+                && snapshot.status.is_finished()
+            {
+                break snapshot;
+            }
+        };
+        assert!(
+            matches!(&done.status, crate::JobStatus::Failed(error) if error.kind() == ErrorKind::InvalidName),
+            "{source}: {:?}",
+            done.status
+        );
+        assert_eq!(done.rejected, rejected);
+    }
+    assert_eq!(
+        std::fs::read(target.join("trav4").join("ok.txt")).expect("ok.txt missing"),
+        b"trav4/ok.txt"
+    );
+    assert!(target.join("odd").join("dbl").is_dir());
+    let mut written = Vec::new();
+    let mut pending = vec![directory.clone()];
+    while let Some(folder) = pending.pop() {
+        for item in std::fs::read_dir(&folder)
+            .expect("listing failed")
+            .flatten()
+        {
+            if item.path().is_dir() {
+                pending.push(item.path());
+            } else {
+                written.push(item.path());
+            }
+        }
+    }
+    written.sort();
+    let mut expected = vec![
+        target.join("trav4").join("ok.txt"),
+        target.join(BUCKET).join("trav4").join("ok.txt"),
+    ];
+    expected.sort();
+    assert_eq!(written, expected);
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
 #[tokio::test]
@@ -1162,8 +1341,67 @@ async fn server_errors_map_to_error_kinds() {
     assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
     assert_eq!(
         error.detail(),
-        "demo @ s3.example.test (SignatureDoesNotMatch)"
+        "demo @ s3.example.test (SignatureDoesNotMatch: SignatureDoesNotMatch message)"
     );
+}
+
+#[tokio::test]
+async fn access_denied_for_wrong_credentials_is_a_sign_in_failure() {
+    let fake = Fake::new();
+    let file_system = fake.file_system(true);
+    for (message, kind) in [
+        (
+            "Forbidden: Invalid signature",
+            ErrorKind::AuthenticationFailed,
+        ),
+        ("No such key: demo-key", ErrorKind::AuthenticationFailed),
+        (
+            "The access key ID you provided does not exist",
+            ErrorKind::AuthenticationFailed,
+        ),
+        (
+            "Operation is not allowed for this key.",
+            ErrorKind::PermissionDenied,
+        ),
+        ("Access Denied", ErrorKind::PermissionDenied),
+    ] {
+        {
+            let mut store = fake.store();
+            store.reject = Some((403, "AccessDenied"));
+            store.reject_message = Some(message);
+        }
+        let error = file_system.list("/").await.expect_err("accepted");
+        assert_eq!(error.kind(), kind, "{message}");
+        if kind == ErrorKind::AuthenticationFailed {
+            let expected = format!("demo @ s3.example.test (AccessDenied: {message})");
+            assert!(error.detail().starts_with(&expected), "{}", error.detail());
+        }
+        assert!(!error.detail().contains(&fake.secret));
+    }
+    {
+        let mut store = fake.store();
+        store.reject = Some((403, "InvalidAccessKeyId"));
+        store.reject_message = Some("  The key\r\n\tdoes not exist  ");
+    }
+    let error = file_system.list("/").await.expect_err("accepted");
+    assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+    assert!(
+        error
+            .detail()
+            .starts_with("demo @ s3.example.test (InvalidAccessKeyId: The key does not exist)"),
+        "{}",
+        error.detail()
+    );
+}
+
+#[test]
+fn server_messages_are_cleaned_and_shortened() {
+    assert_eq!(client::sanitise(" \n "), None);
+    assert_eq!(client::sanitise("a\u{7}b\tc"), Some("a b c".to_string()));
+    let long = "x".repeat(500);
+    let shortened = client::sanitise(&long).expect("shortened");
+    assert_eq!(shortened.chars().count(), 201);
+    assert!(shortened.ends_with('…'));
 }
 
 #[tokio::test]

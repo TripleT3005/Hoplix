@@ -270,6 +270,7 @@ impl Hoplix {
             let id = self.transfers.add_with(
                 request,
                 JobOptions {
+                    keep_modified: true,
                     site_limits: site_limits.clone(),
                     ..JobOptions::default()
                 },
@@ -659,10 +660,12 @@ mod tests {
                 is_directory: false,
                 status: JobStatus::WaitingForDecision,
                 transferred: 0,
+                existing_bytes: 0,
                 total: Some(1),
                 files_done: 0,
                 files_total: Some(1),
                 skipped: 0,
+                rejected: Vec::new(),
                 bytes_per_second: 0.0,
                 current_file: None,
                 checksum: None,
@@ -702,10 +705,12 @@ mod tests {
             is_directory: false,
             status: JobStatus::Running,
             transferred: 0,
+            existing_bytes: 0,
             total: Some(1),
             files_done: 0,
             files_total: Some(1),
             skipped: 0,
+            rejected: Vec::new(),
             bytes_per_second: 0.0,
             current_file: None,
             checksum: None,

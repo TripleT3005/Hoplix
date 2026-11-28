@@ -67,12 +67,22 @@ impl Uploader {
         if let Some(upload) = &self.upload {
             return Ok(upload.clone());
         }
+        self.discard_stale().await;
         let upload = self.client.create_upload(&self.key).await?;
         if let Ok(mut shared) = self.shared.lock() {
             *shared = Some(upload.clone());
         }
         self.upload = Some(upload.clone());
         Ok(upload)
+    }
+
+    async fn discard_stale(&self) {
+        let Ok(stale) = self.client.list_uploads(&self.key).await else {
+            return;
+        };
+        for upload in stale {
+            let _ = self.client.abort_upload(&self.key, &upload).await;
+        }
     }
 
     async fn send_part(&mut self, data: Vec<u8>) -> Result<()> {
