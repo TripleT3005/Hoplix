@@ -108,6 +108,9 @@ impl Hoplix {
             Message::SecretsLoaded(id, result) => return self.finish_secret_load(&id, result),
             Message::SecretStored(name, Err(error)) => self.fail_secret_store(&name, &error),
             Message::SecretDeleted(Err(error)) => self.report_secret_error(&error),
+            Message::SecretStored(_, Ok(())) | Message::SecretDeleted(Ok(())) => {
+                self.clear_secret_notice();
+            }
             Message::ConnectSaveAsSite => {
                 let host = self.connect_form.host.trim();
                 let name = if host.is_empty() {
@@ -549,15 +552,30 @@ impl Hoplix {
     }
 
     fn report_secret_error(&mut self, error: &Error) {
-        self.notice = Some(self.secret_notice("secrets.failed", "", error));
+        let text = self.secret_notice("secrets.failed", "", error);
+        self.show_secret_notice(text);
     }
 
     fn fail_secret_store(&mut self, name: &str, error: &Error) {
         let changed = self.forget_saved_flags(&[name.to_string()]);
-        self.notice = Some(match changed.first() {
+        let text = match changed.first() {
             Some(site) => self.secret_notice("secrets.not_saved", site, error),
             None => self.secret_notice("secrets.failed", "", error),
-        });
+        };
+        self.show_secret_notice(text);
+    }
+
+    fn show_secret_notice(&mut self, text: String) {
+        self.secret_notice = Some(text.clone());
+        self.notice = Some(text);
+    }
+
+    fn clear_secret_notice(&mut self) {
+        if let Some(text) = self.secret_notice.take()
+            && self.notice.as_deref() == Some(text.as_str())
+        {
+            self.notice = None;
+        }
     }
 
     fn secret_notice(&self, key: &str, site: &str, error: &Error) -> String {

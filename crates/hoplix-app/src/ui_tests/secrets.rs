@@ -253,6 +253,29 @@ fn failed_keyring_saves_do_not_claim_a_saved_password() {
         harness.keyring_secret(&site.id).as_deref(),
         Some(password())
     );
+    assert!(!harness.contains("could not be saved"));
+    assert_eq!(harness.app.notice, None);
+}
+
+#[test]
+fn other_notices_stay_when_a_later_save_succeeds() {
+    let mut harness = without_saved_password("keyring-other-notice");
+    keyring_available(&harness, false);
+    harness.click("Web");
+    harness.fill("Password", password());
+    harness.click("Save password");
+    harness.click("Save");
+    assert!(harness.contains("could not be saved"));
+    harness.app.notice = Some("Something else happened".to_string());
+    keyring_available(&harness, true);
+    harness.click("Save password");
+    harness.fill("Password", password());
+    harness.click("Save");
+    assert!(stored_site(&harness).save_secrets);
+    assert_eq!(
+        harness.app.notice.as_deref(),
+        Some("Something else happened")
+    );
 }
 
 #[test]
