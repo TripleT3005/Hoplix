@@ -1642,6 +1642,7 @@ mod tests {
             files_done: 1,
             files_total: Some(1),
             skipped,
+            rejected: Vec::new(),
             bytes_per_second: 0.0,
             current_file: None,
             checksum: None,
