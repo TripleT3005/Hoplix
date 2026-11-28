@@ -442,9 +442,17 @@ fn assert_actions_fit(harness: &mut Harness, labels: &[&str], case: &str) {
             found[pane].push(bounds);
         }
     }
+    let overflows = harness.find_all(crate::ui::OVERFLOW_LABEL);
     for (pane, actions) in found.iter().enumerate() {
-        assert!(actions.len() >= 9, "{case}: pane {pane} shows {actions:?}");
         let left = OUTER_PADDING + pane as f32 * (pane_width + PANE_SPACING);
+        let overflow = overflows.iter().any(|bounds| {
+            bounds.y > ACTION_LINE * 2.0 && bounds.x >= left && bounds.x < left + pane_width
+        });
+        let minimum = if overflow { 7 } else { 9 };
+        assert!(
+            actions.len() >= minimum,
+            "{case}: pane {pane} shows {actions:?}"
+        );
         let tab = harness.app.panes[pane].active_tab().expect("no tab").id;
         let path = harness.input_bounds(&crate::ui::path_input_id(tab));
         assert!(

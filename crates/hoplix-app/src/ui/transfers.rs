@@ -8,18 +8,23 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length};
 
-use crate::app::{Hoplix, Message};
+use crate::app::{Hoplix, MenuId, Message};
 use crate::i18n::Strings;
 use crate::queue_store::{HistoryMessage, PanelTab, checksum_text, result_text, time_text};
+use crate::settings::Layout;
 use crate::transfers::{Direction, TransferAction};
-use crate::ui::{self, Choice};
+use crate::ui::{self, Choice, menu};
 use crate::{format, theme};
 
 // Constants
 
 const LIST_HEIGHT: f32 = 220.0;
-const MIN_LIST_HEIGHT: f32 = 80.0;
-const LIST_SHARE: f32 = 0.2;
+const MIN_LIST_HEIGHT: f32 = 56.0;
+const BROWSER_RESERVE: f32 = 400.0;
+const CLASSIC_RESERVE: f32 = 40.0;
+const FULL_HEADER_HEIGHT: f32 = 72.0;
+const COMPACT_HEADER_HEIGHT: f32 = 36.0;
+const COMPACT_BELOW: f32 = 170.0;
 const DETAILS_WIDTH: f32 = 300.0;
 const POLICY_WIDTH: f32 = 190.0;
 const EXPORT_WIDTH: f32 = 260.0;
@@ -32,6 +37,13 @@ const ACTIONS_WIDTH: f32 = 150.0;
 const DETAIL_SIZE: u32 = 12;
 const NAME_SIZE: u32 = 13;
 const CHAR_WIDTH: f32 = 0.6;
+const POLICIES: [(ConflictPolicy, &str); 5] = [
+    (ConflictPolicy::Ask, "transfer.policy.ask"),
+    (ConflictPolicy::Overwrite, "transfer.policy.overwrite"),
+    (ConflictPolicy::Resume, "transfer.policy.resume"),
+    (ConflictPolicy::Rename, "transfer.policy.rename"),
+    (ConflictPolicy::Skip, "transfer.policy.skip"),
+];
 
 // Panel
 
@@ -83,7 +95,13 @@ pub fn view(app: &Hoplix) -> Option<Element<'_, Message>> {
             column![header_row(groups), history_view(app)].spacing(4),
         ));
     }
-    if app.transfer_panel_open {
+    if app.transfer_panel_open && compact(app) {
+        let open = (app.menu == Some(MenuId::Transfers)).then(|| menu::list(panel_menu(app)));
+        groups.push(menu::drop_down(
+            menu::more_button(MenuId::Transfers, strings.get("menu.more"), 13),
+            open,
+        ));
+    } else if app.transfer_panel_open {
         groups.push(
             row![
                 text(strings.get("transfer.policy")).size(13),
@@ -130,8 +148,56 @@ pub fn view(app: &Hoplix) -> Option<Element<'_, Message>> {
     Some(panel(content))
 }
 
+fn panel_space(app: &Hoplix) -> f32 {
+    let reserve = if app.settings.layout == Layout::Classic {
+        BROWSER_RESERVE + CLASSIC_RESERVE
+    } else {
+        BROWSER_RESERVE
+    };
+    app.window.height - reserve
+}
+
+fn compact(app: &Hoplix) -> bool {
+    panel_space(app) < COMPACT_BELOW
+}
+
 fn list_height(app: &Hoplix) -> f32 {
-    (app.window.height * LIST_SHARE).clamp(MIN_LIST_HEIGHT, LIST_HEIGHT)
+    let header = if compact(app) {
+        COMPACT_HEADER_HEIGHT
+    } else {
+        FULL_HEADER_HEIGHT
+    };
+    (panel_space(app) - header).clamp(MIN_LIST_HEIGHT, LIST_HEIGHT)
+}
+
+fn panel_menu(app: &Hoplix) -> Vec<Element<'_, Message>> {
+    let strings = &app.strings;
+    let current = app.transfers.policy();
+    let mut items = vec![menu::heading(strings.get("transfer.policy"))];
+    items.extend(POLICIES.into_iter().map(|(policy, key)| {
+        let label = if policy == current {
+            format!("✓ {}", strings.get(key))
+        } else {
+            format!("    {}", strings.get(key))
+        };
+        menu::item(
+            label,
+            Some(Message::Transfer(TransferAction::PolicySelected(policy))),
+        )
+    }));
+    items.push(menu::separator());
+    for (key, action) in [
+        ("transfer.pause_all", TransferAction::PauseAll),
+        ("transfer.resume_all", TransferAction::ResumeAll),
+        ("transfer.cancel_all", TransferAction::CancelAll),
+        ("transfer.clear", TransferAction::ClearFinished),
+    ] {
+        items.push(menu::item(
+            strings.get(key),
+            Some(Message::Transfer(action)),
+        ));
+    }
+    items
 }
 
 fn header_row(groups: Vec<Element<'_, Message>>) -> Element<'_, Message> {
@@ -287,7 +353,7 @@ fn history_view(app: &Hoplix) -> Element<'_, Message> {
     .height(Length::Shrink);
     column![
         controls,
-        scrollable(list.push(rows)).height(Length::Fixed(list_height(app) - 32.0))
+        scrollable(list.push(rows)).height(Length::Fixed(list_height(app)))
     ]
     .spacing(4)
     .into()
@@ -436,27 +502,13 @@ fn summary(app: &Hoplix) -> String {
 
 fn policy_picker(app: &Hoplix) -> Element<'_, Message> {
     let strings = &app.strings;
-    let policies: Vec<Choice<ConflictPolicy>> = [
-        ConflictPolicy::Ask,
-        ConflictPolicy::Overwrite,
-        ConflictPolicy::Resume,
-        ConflictPolicy::Rename,
-        ConflictPolicy::Skip,
-    ]
-    .into_iter()
-    .map(|value| Choice {
-        value,
-        label: strings
-            .get(match value {
-                ConflictPolicy::Ask => "transfer.policy.ask",
-                ConflictPolicy::Overwrite => "transfer.policy.overwrite",
-                ConflictPolicy::Resume => "transfer.policy.resume",
-                ConflictPolicy::Rename => "transfer.policy.rename",
-                ConflictPolicy::Skip => "transfer.policy.skip",
-            })
-            .to_string(),
-    })
-    .collect();
+    let policies: Vec<Choice<ConflictPolicy>> = POLICIES
+        .into_iter()
+        .map(|(value, key)| Choice {
+            value,
+            label: strings.get(key).to_string(),
+        })
+        .collect();
     let current = app.transfers.policy();
     let selected = policies.iter().find(|c| c.value == current).cloned();
     pick_list(policies, selected, |choice| {

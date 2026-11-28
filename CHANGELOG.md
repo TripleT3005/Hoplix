@@ -14,7 +14,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The bookmarks button is now a compact star (☆/★) with the tooltip “Bookmarks (Ctrl+B)”, leaving more room for the path field. Its menu is as wide as its entries.
 - The **Up** button is now an arrow (↑) like Back and Forward; the arrows show their shortcuts as tooltips.
 - The transfers summary also counts finished transfers, e.g. “0 running, 0 waiting, 3 done”, with singular forms where the language needs them.
-- In a low window, the transfer list takes less height so the file list stays visible.
+- The file list keeps room for at least five rows: in a low window the transfer list shrinks first (down to two rows) and the transfers header becomes one line, with the “If a file exists” choice and the actions for all transfers in a **…** menu.
+- In a narrow pane, actions that do not fit in one row (for example Edit, Preview, Copy to other side, Copy to…) move into a **…** menu of the pane.
 
 #### Fixed
 
@@ -31,7 +32,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Lesezeichen-Schaltfläche ist jetzt ein kompakter Stern (☆/★) mit dem Tooltip „Lesezeichen (Strg+B)“, damit das Pfadfeld mehr Platz hat. Ihr Menü ist so breit wie seine Einträge.
 - **Nach oben** ist jetzt ein Pfeil (↑) wie Zurück und Vorwärts; die Pfeile zeigen ihre Tastenkürzel als Tooltip.
 - Die Zusammenfassung der Übertragungen zählt auch erledigte Übertragungen, z. B. „0 laufen, 0 warten, 3 erledigt“, mit Einzahlformen wie „1 läuft“.
-- In einem niedrigen Fenster nimmt die Übertragungsliste weniger Höhe ein, damit die Dateiliste sichtbar bleibt.
+- Die Dateiliste behält Platz für mindestens fünf Zeilen: In einem niedrigen Fenster schrumpft zuerst die Übertragungsliste (bis auf zwei Zeilen), und die Kopfzeile der Übertragungen wird einzeilig, mit der Auswahl „Wenn die Datei existiert“ und den Aktionen für alle Übertragungen in einem **…**-Menü.
+- In einem schmalen Bereich wandern Aktionen, die nicht in eine Zeile passen (z. B. Bearbeiten, Vorschau, Zur anderen Seite kopieren, Kopieren nach …), in ein **…**-Menü des Bereichs.
 
 #### Behoben
 

@@ -164,7 +164,9 @@ pub enum Dialog {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuId {
     Bookmarks(TabId),
+    PaneActions(TabId),
     TopBar,
+    Transfers,
 }
 
 #[derive(Debug, Clone)]

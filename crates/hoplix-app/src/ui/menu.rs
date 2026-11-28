@@ -4,7 +4,7 @@ use iced::advanced::{Clipboard, Shell, mouse, overlay, renderer};
 use iced::widget::{button, container, scrollable, text, tooltip};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 
-use crate::app::{MenuMessage, Message};
+use crate::app::{MenuId, MenuMessage, Message};
 use crate::theme;
 
 // Constants
@@ -55,6 +55,25 @@ pub fn item<'a>(
     .style(theme::menu_item)
     .on_press_maybe(message.map(|message| Message::Menu(MenuMessage::Choose(Box::new(message)))))
     .into()
+}
+
+pub fn heading<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
+    container(text(label).size(ITEM_SIZE).style(text::secondary))
+        .padding(ITEM_PADDING)
+        .into()
+}
+
+pub fn separator<'a>() -> Element<'a, Message> {
+    iced::widget::rule::horizontal(1).into()
+}
+
+pub fn more_button<'a>(menu: MenuId, label: &'a str, size: u32) -> Element<'a, Message> {
+    tip(
+        button(text(crate::ui::OVERFLOW_LABEL).size(size))
+            .style(button::text)
+            .on_press(Message::Menu(MenuMessage::Toggle(menu))),
+        label,
+    )
 }
 
 pub fn tip<'a>(
