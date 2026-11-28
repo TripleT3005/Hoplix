@@ -10,6 +10,9 @@ use crate::connect_form::AuthMethod;
 
 const HOST: &str = "ftp.example.test";
 const CHECKBOX: &str = "Sign in anonymously";
+const WARNING: &str = "FTP is not encrypted: your password";
+const ANONYMOUS_WARNING: &str = "FTP is not encrypted: all files";
+const ANONYMOUS_HINT: &str = "Hoplix signs in as anonymous";
 
 // Helpers
 
@@ -22,6 +25,67 @@ fn anonymous_ftp(name: &str) -> Harness {
     harness.pick("Protocol", 1);
     harness.click(CHECKBOX);
     harness
+}
+
+fn position(texts: &[String], part: &str) -> usize {
+    texts
+        .iter()
+        .position(|text| text == part || (part.len() > 20 && text.starts_with(part)))
+        .unwrap_or_else(|| panic!("{part:?} not found in {texts:?}"))
+}
+
+fn assert_order(harness: &mut Harness, parts: &[&str]) {
+    let texts = harness.texts();
+    let positions: Vec<usize> = parts.iter().map(|part| position(&texts, part)).collect();
+    assert!(
+        positions.windows(2).all(|pair| pair[0] < pair[1]),
+        "{parts:?} not in order in {texts:?}"
+    );
+}
+
+fn assert_sign_in_layout(harness: &mut Harness) {
+    harness.click(CHECKBOX);
+    assert!(!is_anonymous(harness));
+    assert_order(
+        harness,
+        &[
+            "Protocol",
+            "Server",
+            WARNING,
+            CHECKBOX,
+            "User name",
+            "Password",
+        ],
+    );
+    assert!(!harness.contains(ANONYMOUS_WARNING));
+    assert!(!harness.contains(ANONYMOUS_HINT));
+
+    harness.click(CHECKBOX);
+    assert!(is_anonymous(harness));
+    assert_order(
+        harness,
+        &[
+            "Protocol",
+            "Server",
+            ANONYMOUS_WARNING,
+            CHECKBOX,
+            ANONYMOUS_HINT,
+        ],
+    );
+    assert!(!harness.contains(WARNING));
+    assert!(!harness.has("User name"));
+    assert!(!harness.has("Password"));
+}
+
+fn is_anonymous(harness: &Harness) -> bool {
+    match harness.app.page {
+        Page::Sites => harness
+            .app
+            .site_form
+            .as_ref()
+            .is_some_and(|form| form.connection.is_anonymous()),
+        _ => harness.app.connect_form.is_anonymous(),
+    }
 }
 
 fn remote_labels(harness: &Harness) -> Vec<String> {
@@ -63,6 +127,7 @@ fn anonymous_sign_in_connects_without_a_password_and_resets_on_other_protocols()
     assert!(!form.uses_secret());
     assert!(!harness.has("Save password"));
     assert!(harness.contains("Nothing is saved."));
+    assert_sign_in_layout(&mut harness);
 
     harness.pick("Protocol", 2);
     assert!(harness.app.connect_form.is_anonymous());
@@ -104,6 +169,7 @@ fn anonymous_sites_are_saved_without_a_secret_and_reload() {
     assert_eq!(harness.app.page, Page::Sites);
     assert!(harness.has(CHECKBOX));
     assert!(!harness.has("Save password"));
+    assert_sign_in_layout(&mut harness);
     harness.click("Save");
 
     let saved = SiteList::load(&harness.root.config())

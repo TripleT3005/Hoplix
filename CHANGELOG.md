@@ -10,13 +10,13 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Added
 
-- *Sign in anonymously* on the *Connect* page and in the site editor for FTP and FTPS: Hoplix signs in as `anonymous` with the password `anonymous@`, saves no password, shows the sign-in as anonymous in recent connections and copies paths without a user name.
+- *Sign in anonymously* on the *Connect* page and in the site editor for FTP and FTPS: Hoplix hides the user name and password fields, signs in as `anonymous` with the password `anonymous@`, saves no password, shows the sign-in as anonymous in recent connections and copies paths without a user name.
 
 ### Deutsch
 
 #### Neu
 
-- *Anonym anmelden* auf der Seite *Verbinden* und im Servereditor für FTP und FTPS: Hoplix meldet sich als `anonymous` mit dem Passwort `anonymous@` an, speichert kein Passwort, zeigt die Anmeldung in den letzten Verbindungen als anonym und kopiert Pfade ohne Benutzernamen.
+- *Anonym anmelden* auf der Seite *Verbinden* und im Servereditor für FTP und FTPS: Hoplix blendet Benutzername und Passwort aus, meldet sich als `anonymous` mit dem Passwort `anonymous@` an, speichert kein Passwort, zeigt die Anmeldung in den letzten Verbindungen als anonym und kopiert Pfade ohne Benutzernamen.
 
 ## [0.6.1] – 2026-11-28
 

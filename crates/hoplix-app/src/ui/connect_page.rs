@@ -1,4 +1,4 @@
-use hoplix_core::{ANONYMOUS_PASSWORD, ANONYMOUS_USER, JumpHost, Protocol, ProxyKind};
+use hoplix_core::{JumpHost, Protocol, ProxyKind};
 use iced::widget::{
     Column, Space, button, checkbox, column, container, pick_list, row, rule, scrollable, text,
     text_input,
@@ -287,17 +287,50 @@ pub fn connection_fields<'a>(
             .spacing(8)
             .into(),
         ),
-        setting(
-            strings.get(username_label),
-            if form.is_anonymous() {
-                text_input(strings.get(username_label), ANONYMOUS_USER)
-                    .padding(8)
-                    .into()
-            } else {
-                input(strings.get(username_label), &form.username, Field::Username).into()
-            },
-        ),
     ];
+    if form.protocol.is_webdav() {
+        fields.push(setting(
+            strings.get("connect.base_path"),
+            input(
+                strings.get("connect.base_path.placeholder"),
+                &form.base_path,
+                Field::BasePath,
+            )
+            .into(),
+        ));
+    }
+    if !form.protocol.is_encrypted() {
+        let key = if form.protocol.is_webdav() {
+            "connect.unencrypted.dav"
+        } else if form.is_anonymous() {
+            "connect.unencrypted.anonymous"
+        } else {
+            "connect.unencrypted"
+        };
+        fields.push(ui::warning(strings.get(key).to_string()));
+    }
+    if form.protocol == Protocol::Scp {
+        fields.push(hint(strings.get("connect.scp_hint")));
+    }
+    if form.protocol.supports_anonymous() {
+        fields.push(indented_checkbox(
+            strings.get("connect.anonymous"),
+            form.is_anonymous(),
+            enabled.then_some(move |anonymous| {
+                wrap(Field::Method(if anonymous {
+                    AuthMethod::Anonymous
+                } else {
+                    AuthMethod::Password
+                }))
+            }),
+        ));
+    }
+    if !form.is_anonymous() {
+        fields.push(setting(
+            strings.get(username_label),
+            input(strings.get(username_label), &form.username, Field::Username).into(),
+        ));
+    }
     if s3 {
         fields.push(setting(
             strings.get("connect.s3.bucket"),
@@ -330,31 +363,6 @@ pub fn connection_fields<'a>(
         }
     }
 
-    if form.protocol.is_webdav() {
-        fields.insert(
-            2,
-            setting(
-                strings.get("connect.base_path"),
-                input(
-                    strings.get("connect.base_path.placeholder"),
-                    &form.base_path,
-                    Field::BasePath,
-                )
-                .into(),
-            ),
-        );
-    }
-    if !form.protocol.is_encrypted() {
-        let key = if form.protocol.is_webdav() {
-            "connect.unencrypted.dav"
-        } else {
-            "connect.unencrypted"
-        };
-        fields.push(ui::warning(strings.get(key).to_string()));
-    }
-    if form.protocol == Protocol::Scp {
-        fields.push(hint(strings.get("connect.scp_hint")));
-    }
     if form.protocol.supports_key_files() {
         fields.push(setting(
             strings.get("connect.method"),
@@ -363,19 +371,6 @@ pub fn connection_fields<'a>(
             })
             .width(Length::Fill)
             .into(),
-        ));
-    }
-    if form.protocol.supports_anonymous() {
-        fields.push(indented_checkbox(
-            strings.get("connect.anonymous"),
-            form.is_anonymous(),
-            enabled.then_some(move |anonymous| {
-                wrap(Field::Method(if anonymous {
-                    AuthMethod::Anonymous
-                } else {
-                    AuthMethod::Password
-                }))
-            }),
         ));
     }
 
@@ -412,15 +407,7 @@ pub fn connection_fields<'a>(
             ));
         }
         AuthMethod::Agent => fields.push(hint(strings.get("connect.agent.hint"))),
-        AuthMethod::Anonymous => {
-            fields.push(setting(
-                strings.get(password_label),
-                text_input(strings.get(password_label), ANONYMOUS_PASSWORD)
-                    .padding(8)
-                    .into(),
-            ));
-            fields.push(hint(strings.get("connect.anonymous.hint")));
-        }
+        AuthMethod::Anonymous => fields.push(hint(strings.get("connect.anonymous.hint"))),
     }
     fields
 }

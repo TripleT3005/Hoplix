@@ -93,6 +93,7 @@ connect.protocol.davs = WebDAV (HTTPS)
 connect.protocol.scp = SCP (SSH, ohne Fortsetzen)
 connect.scp_hint = SCP braucht auf dem Server eine POSIX-Shell mit GNU ls und kann abgebrochene Übertragungen nicht fortsetzen. Nimm lieber SFTP, wenn der Server es anbietet.
 connect.unencrypted = FTP ist nicht verschlüsselt: Dein Passwort und alle Dateien werden im Klartext übertragen und können unterwegs mitgelesen werden. Nutze SFTP oder FTPS, wenn der Server es unterstützt.
+connect.unencrypted.anonymous = FTP ist nicht verschlüsselt: Alle Dateien werden im Klartext übertragen und können unterwegs mitgelesen werden. Nutze FTPS, wenn der Server es unterstützt.
 connect.unencrypted.dav = WebDAV über HTTP ist nicht verschlüsselt: Dein Passwort und alle Dateien werden im Klartext übertragen und können unterwegs mitgelesen werden. Nutze WebDAV über HTTPS, wenn der Server es unterstützt.
 connect.base_path = Basispfad
 connect.base_path.placeholder = Zum Beispiel /remote.php/dav/files/<benutzer>/
