@@ -6,10 +6,17 @@ use crate::{Error, ErrorKind, Result};
 // Constants
 
 pub const SERVICE: &str = "Hoplix";
+const UNAVAILABLE: &str = "the keyring is turned off";
 
 // Types
 
-type Memory = Arc<Mutex<HashMap<String, String>>>;
+type Memory = Arc<Mutex<MemoryStore>>;
+
+#[derive(Debug, Default)]
+struct MemoryStore {
+    secrets: HashMap<String, String>,
+    unavailable: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct Keyring {
@@ -57,9 +64,15 @@ impl Keyring {
         &self.service
     }
 
+    pub fn set_available(&self, available: bool) {
+        if let Some(memory) = &self.memory {
+            lock(memory).unavailable = !available;
+        }
+    }
+
     pub async fn get(&self, name: &str) -> Result<Option<String>> {
         match &self.memory {
-            Some(memory) => Ok(lock(memory).get(name).cloned()),
+            Some(memory) => available(memory).map(|store| store.secrets.get(name).cloned()),
             None => platform::get(&self.service, name).await,
         }
     }
@@ -67,7 +80,9 @@ impl Keyring {
     pub async fn set(&self, name: &str, secret: &str) -> Result<()> {
         match &self.memory {
             Some(memory) => {
-                lock(memory).insert(name.to_string(), secret.to_string());
+                available(memory)?
+                    .secrets
+                    .insert(name.to_string(), secret.to_string());
                 Ok(())
             }
             None => platform::set(&self.service, name, secret).await,
@@ -77,7 +92,7 @@ impl Keyring {
     pub async fn delete(&self, name: &str) -> Result<()> {
         match &self.memory {
             Some(memory) => {
-                lock(memory).remove(name);
+                available(memory)?.secrets.remove(name);
                 Ok(())
             }
             None => platform::delete(&self.service, name).await,
@@ -85,8 +100,17 @@ impl Keyring {
     }
 }
 
-fn lock(memory: &Memory) -> MutexGuard<'_, HashMap<String, String>> {
+fn lock(memory: &Memory) -> MutexGuard<'_, MemoryStore> {
     memory.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn available(memory: &Memory) -> Result<MutexGuard<'_, MemoryStore>> {
+    let store = lock(memory);
+    if store.unavailable {
+        Err(storage_error(UNAVAILABLE))
+    } else {
+        Ok(store)
+    }
 }
 
 fn storage_error(detail: impl std::fmt::Display) -> Error {
@@ -340,6 +364,33 @@ mod tests {
         );
         copy.delete("site/a").await.expect("deleting failed");
         assert_eq!(keyring.get("site/a").await.expect("reading failed"), None);
+    }
+
+    #[tokio::test]
+    async fn memory_keyrings_can_be_turned_off() {
+        let keyring = Keyring::in_memory();
+        keyring.set("site/a", "alpha").await.expect("saving failed");
+        keyring.set_available(false);
+        for error in [
+            keyring.get("site/a").await.map(|_| ()),
+            keyring.set("site/b", "beta").await,
+            keyring.delete("site/a").await,
+        ] {
+            assert_eq!(
+                error.map_err(|error| error.kind()),
+                Err(ErrorKind::SecretStorage)
+            );
+        }
+        keyring.set_available(true);
+        assert_eq!(
+            keyring
+                .get("site/a")
+                .await
+                .expect("reading failed")
+                .as_deref(),
+            Some("alpha")
+        );
+        assert_eq!(keyring.get("site/b").await.expect("reading failed"), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]

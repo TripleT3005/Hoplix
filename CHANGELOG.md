@@ -17,6 +17,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The Linux packages (`.deb`, `.rpm`, `.tar.gz`) work again on older distributions such as Debian 12/13 and Ubuntu 22.04/24.04; 0.6.0 required glibc 2.43. They now need glibc 2.35 or newer.
 - `hoplix-cli cp`, `sync` and `compare` between S3 and another server accept `--secret-env` and `--password-env` together: the secret is used for S3, the password for the other server.
 - WebDAV: sign-in works when folders on the same server use different sign-in methods (Digest, Basic) or realms.
+- If the system keyring cannot store a password, for example when the Secret Service is not running on Linux, the site no longer claims a saved password: “Save password” stays unticked, Hoplix asks for the password when connecting and suggests the master password store under Settings → Passwords. If a saved password cannot be read, Hoplix asks for it and keeps it marked as saved. Switching to a master password now works even while the keyring is unavailable.
 
 #### Security
 
@@ -33,6 +34,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Linux-Pakete (`.deb`, `.rpm`, `.tar.gz`) laufen wieder auf älteren Distributionen wie Debian 12/13 und Ubuntu 22.04/24.04; 0.6.0 brauchte glibc 2.43. Sie benötigen jetzt glibc 2.35 oder neuer.
 - `hoplix-cli cp`, `sync` und `compare` zwischen S3 und einem anderen Server nehmen `--secret-env` und `--password-env` gemeinsam an: das Geheimnis gilt für S3, das Passwort für den anderen Server.
 - WebDAV: Die Anmeldung klappt jetzt auch, wenn Ordner auf demselben Server unterschiedliche Anmeldeverfahren (Digest, Basic) oder Bereiche verwenden.
+- Kann der Schlüsselbund des Systems ein Passwort nicht speichern, etwa weil unter Linux kein Secret Service läuft, gibt der Server nicht mehr vor, ein Passwort gespeichert zu haben: „Passwort speichern“ bleibt abgewählt, Hoplix fragt beim Verbinden nach dem Passwort und schlägt den Speicher mit Master-Passwort unter Einstellungen → Passwörter vor. Lässt sich ein gespeichertes Passwort nicht lesen, fragt Hoplix danach und lässt es als gespeichert markiert. Der Wechsel zum Master-Passwort klappt jetzt auch, solange der Schlüsselbund nicht verfügbar ist.
 
 #### Sicherheit
 
