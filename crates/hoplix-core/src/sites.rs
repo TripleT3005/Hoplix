@@ -7,8 +7,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 use crate::key_value::{self, Section};
 use crate::options::{self, ConnectionOptions, FileNameEncoding, FtpMode};
 use crate::{
-    Bookmarks, ConnectionParams, Protocol, Route, S3Options, SiteJump, SiteProxy, jump_secret_name,
-    proxy_secret_name, secret_name,
+    ANONYMOUS_USER, Bookmarks, ConnectionParams, Protocol, Route, S3Options, SiteJump, SiteProxy,
+    jump_secret_name, proxy_secret_name, secret_name,
 };
 
 // Constants
@@ -26,6 +26,7 @@ pub enum SiteAuth {
     Password,
     KeyFile,
     Agent,
+    Anonymous,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -109,11 +110,11 @@ impl Site {
     }
 
     pub fn effective_auth(&self) -> SiteAuth {
-        if self.protocol.supports_key_files() {
-            self.auth
-        } else {
-            SiteAuth::Password
-        }
+        self.auth.effective(self.protocol)
+    }
+
+    pub fn is_anonymous(&self) -> bool {
+        self.effective_auth() == SiteAuth::Anonymous
     }
 
     pub fn active_jump(&self) -> Option<&SiteJump> {
@@ -127,7 +128,11 @@ impl Site {
             protocol: self.protocol,
             host: self.host.clone(),
             port: self.port,
-            username: self.username.clone(),
+            username: if self.is_anonymous() {
+                ANONYMOUS_USER.to_string()
+            } else {
+                self.username.clone()
+            },
             authentication: self.effective_auth().authentication(&self.key_path, secret),
         }
     }
@@ -148,7 +153,7 @@ impl Site {
 
     pub fn saved_secret_names(&self) -> Vec<String> {
         let mut names = Vec::new();
-        if self.save_secrets {
+        if self.save_secrets && !self.is_anonymous() {
             names.push(secret_name(&self.id));
         }
         if self
@@ -798,6 +803,30 @@ max_transfers = 0
         );
         web.protocol = Protocol::Ftp;
         assert!(!web.uses_key_file());
+    }
+
+    #[test]
+    fn anonymous_sites_need_no_secret() {
+        let mut ftp = site("Public", "");
+        ftp.protocol = Protocol::Ftp;
+        ftp.auth = SiteAuth::Anonymous;
+        ftp.save_secrets = true;
+        assert!(ftp.is_anonymous());
+        assert!(ftp.saved_secret_names().is_empty());
+        let params = ftp.to_params(Some(test_password()));
+        assert_eq!(params.username, crate::ANONYMOUS_USER);
+        assert_eq!(params.authentication, Authentication::anonymous());
+        let mut list = SiteList::default();
+        list.upsert(ftp.clone());
+        let text = list.to_text();
+        assert!(text.contains("auth = anonymous"));
+        assert_eq!(
+            SiteList::parse(&text).get(&ftp.id).map(|site| site.auth),
+            Some(SiteAuth::Anonymous)
+        );
+        ftp.protocol = Protocol::Sftp;
+        assert!(!ftp.is_anonymous());
+        assert_eq!(ftp.saved_secret_names().len(), 1);
     }
 
     #[test]

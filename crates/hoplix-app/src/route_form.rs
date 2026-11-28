@@ -103,7 +103,7 @@ impl JumpForm {
         match self.method {
             AuthMethod::Password => &self.password,
             AuthMethod::KeyFile => &self.passphrase,
-            AuthMethod::Agent => "",
+            AuthMethod::Agent | AuthMethod::Anonymous => "",
         }
     }
 
@@ -111,13 +111,13 @@ impl JumpForm {
         match self.method {
             AuthMethod::Password => self.password = secret,
             AuthMethod::KeyFile => self.passphrase = secret,
-            AuthMethod::Agent => {}
+            AuthMethod::Agent | AuthMethod::Anonymous => {}
         }
         self.secret_from_store = true;
     }
 
     pub fn uses_secret(&self) -> bool {
-        self.method != AuthMethod::Agent
+        !matches!(self.method, AuthMethod::Agent | AuthMethod::Anonymous)
     }
 
     pub fn clear_secrets(&mut self) {
@@ -231,6 +231,7 @@ impl AuthMethod {
             SiteAuth::Password => Self::Password,
             SiteAuth::KeyFile => Self::KeyFile,
             SiteAuth::Agent => Self::Agent,
+            SiteAuth::Anonymous => Self::Anonymous,
         }
     }
 
@@ -239,6 +240,7 @@ impl AuthMethod {
             Self::Password => SiteAuth::Password,
             Self::KeyFile => SiteAuth::KeyFile,
             Self::Agent => SiteAuth::Agent,
+            Self::Anonymous => SiteAuth::Anonymous,
         }
     }
 }

@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use hoplix_core::{
-    AGENT_MISSING, Authentication, BoxFuture, ConnectionOptions, ConnectionParams, Entry,
-    EntryKind, Error, ErrorKind, FileSystem, FtpMode, HostKeyTrust, LocalFileSystem, Properties,
-    Protocol, Reader, Result, Route, TrustStore, Writer, encode_url_path, ensure_passive_mode,
+    AGENT_MISSING, ANONYMOUS_USER, Authentication, BoxFuture, ConnectionOptions, ConnectionParams,
+    Entry, EntryKind, Error, ErrorKind, FileSystem, FtpMode, HostKeyTrust, LocalFileSystem,
+    Properties, Protocol, Reader, Result, Route, TrustStore, Writer, encode_url_path,
+    ensure_passive_mode,
 };
 
 use super::test_password;
@@ -448,6 +449,9 @@ fn check_host_key(
 
 fn sign_in(authentication: &Authentication, username: &str, label: &str) -> Result<()> {
     let accepted = match authentication {
+        Authentication::Password(_) if username == ANONYMOUS_USER => {
+            *authentication == Authentication::anonymous()
+        }
         Authentication::Password(offered) => offered == password(),
         Authentication::KeyFile { path, .. } => path.is_file(),
         Authentication::Agent if username == AGENT_USER => true,
