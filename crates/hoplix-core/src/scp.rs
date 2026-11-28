@@ -539,6 +539,10 @@ impl FileSystem for ScpFileSystem {
         })
     }
 
+    fn can_set_modified(&self) -> bool {
+        true
+    }
+
     fn set_modified(&self, path: &str, modified: SystemTime) -> BoxFuture<'_, Result<()>> {
         let path = path.to_string();
         Box::pin(async move {

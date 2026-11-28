@@ -128,6 +128,10 @@ impl FileSystem for Folder {
         self.inner.open_write(path, offset)
     }
 
+    fn can_set_modified(&self) -> bool {
+        self.inner.can_set_modified()
+    }
+
     fn set_modified(&self, path: &str, modified: SystemTime) -> BoxFuture<'_, Result<()>> {
         self.inner.set_modified(path, modified)
     }
