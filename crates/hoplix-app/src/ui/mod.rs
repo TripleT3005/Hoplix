@@ -222,6 +222,7 @@ pub fn error_text(strings: &Strings, error: &Error) -> String {
         ErrorKind::VaultLocked => "error.vault_locked",
         ErrorKind::SecretStorage => "error.secret_storage",
         ErrorKind::ChecksumMismatch => "error.checksum_mismatch",
+        ErrorKind::InsufficientStorage => "error.insufficient_storage",
         ErrorKind::Unsupported => "error.unsupported",
         ErrorKind::Other => "error.other",
     };

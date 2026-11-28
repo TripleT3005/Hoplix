@@ -25,6 +25,7 @@ pub enum ErrorKind {
     VaultLocked,
     SecretStorage,
     ChecksumMismatch,
+    InsufficientStorage,
     Unsupported,
     Other,
 }
@@ -60,6 +61,12 @@ impl Error {
     }
 
     pub fn from_io(error: &io::Error, path: &str) -> Self {
+        if let Some(inner) = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<Self>())
+        {
+            return inner.clone();
+        }
         let kind = match error.kind() {
             io::ErrorKind::NotFound => ErrorKind::NotFound,
             io::ErrorKind::PermissionDenied => ErrorKind::PermissionDenied,
@@ -121,6 +128,13 @@ mod tests {
         let error = Error::from_io(&io::Error::other("disk on fire"), "/data");
         assert_eq!(error.kind(), ErrorKind::Other);
         assert_eq!(error.detail(), "/data: disk on fire");
+    }
+
+    #[test]
+    fn wrapped_errors_keep_their_kind() {
+        let inner = Error::new(ErrorKind::InsufficientStorage, "/big.bin");
+        let error = Error::from_io(&io::Error::other(inner.clone()), "/other");
+        assert_eq!(error, inner);
     }
 
     #[test]

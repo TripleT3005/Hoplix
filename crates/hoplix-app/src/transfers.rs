@@ -270,6 +270,7 @@ impl Hoplix {
             let id = self.transfers.add_with(
                 request,
                 JobOptions {
+                    keep_modified: true,
                     site_limits: site_limits.clone(),
                     ..JobOptions::default()
                 },

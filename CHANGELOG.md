@@ -10,6 +10,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Changed
 
+- Uploads, downloads and copies in the app (also by drag and drop) and `hoplix-cli get`, `put` and `cp` keep the modification time of the source where the target can set it, as the README describes; before, only synchronising did.
 - When an SSH server asks the same sign-in questions again, for example after a wrong one-time code or a wrong saved password, the dialog and `hoplix-cli` say that the server did not accept the answer.
 
 #### Fixed
@@ -17,6 +18,11 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The Linux packages (`.deb`, `.rpm`, `.tar.gz`) work again on older distributions such as Debian 12/13 and Ubuntu 22.04/24.04; 0.6.0 required glibc 2.43. They now need glibc 2.35 or newer.
 - `hoplix-cli cp`, `sync` and `compare` between S3 and another server accept `--secret-env` and `--password-env` together: the secret is used for S3, the password for the other server.
 - WebDAV: sign-in works when folders on the same server use different sign-in methods (Digest, Basic) or realms.
+- WebDAV: an interrupted upload no longer leaves a shortened file on the server that looks complete, and a full quota is reported at once; uploads now announce their size.
+- WebDAV: a file the server refuses as too large (HTTP 413) or for lack of space (HTTP 507) is reported with a clear message at once instead of being retried as a lost connection.
+- WebDAV: modification times are kept on Nextcloud and ownCloud also with a plain `davs://…/remote.php/dav/files/…` address in `hoplix-cli`.
+- WebDAV: moving onto an existing name names the target in the error, not the source.
+- `--resume` and *Resume* skip files of the same size also where a connection cannot continue a file (WebDAV uploads, SCP) instead of copying them again.
 
 #### Security
 
@@ -26,6 +32,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Geändert
 
+- Uploads, Downloads und Kopien in der App (auch per Ziehen und Ablegen) sowie `hoplix-cli get`, `put` und `cp` behalten die Änderungszeit der Quelle, wo das Ziel sie setzen kann, wie in der README beschrieben; bisher tat das nur das Synchronisieren.
 - Stellt ein SSH-Server dieselben Anmeldefragen erneut, etwa nach einem falschen Einmalcode oder einem falschen gespeicherten Passwort, weisen der Dialog und `hoplix-cli` darauf hin, dass der Server die Antwort nicht angenommen hat.
 
 #### Behoben
@@ -33,6 +40,11 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Linux-Pakete (`.deb`, `.rpm`, `.tar.gz`) laufen wieder auf älteren Distributionen wie Debian 12/13 und Ubuntu 22.04/24.04; 0.6.0 brauchte glibc 2.43. Sie benötigen jetzt glibc 2.35 oder neuer.
 - `hoplix-cli cp`, `sync` und `compare` zwischen S3 und einem anderen Server nehmen `--secret-env` und `--password-env` gemeinsam an: das Geheimnis gilt für S3, das Passwort für den anderen Server.
 - WebDAV: Die Anmeldung klappt jetzt auch, wenn Ordner auf demselben Server unterschiedliche Anmeldeverfahren (Digest, Basic) oder Bereiche verwenden.
+- WebDAV: Ein abgebrochener Upload hinterlässt auf dem Server keine gekürzte Datei mehr, die vollständig aussieht, und ein volles Kontingent wird sofort gemeldet; Uploads nennen jetzt ihre Größe.
+- WebDAV: Lehnt der Server eine Datei als zu groß (HTTP 413) oder wegen fehlenden Platzes (HTTP 507) ab, erscheint sofort eine klare Meldung, statt dass Hoplix es als verlorene Verbindung erneut versucht.
+- WebDAV: Änderungszeiten bleiben bei Nextcloud und ownCloud auch mit einer einfachen Adresse `davs://…/remote.php/dav/files/…` in `hoplix-cli` erhalten.
+- WebDAV: Beim Verschieben auf einen vorhandenen Namen nennt der Fehler das Ziel statt der Quelle.
+- `--resume` und *Fortsetzen* überspringen gleich große Dateien auch dort, wo eine Verbindung eine Datei nicht fortsetzen kann (WebDAV-Uploads, SCP), statt sie neu zu kopieren.
 
 #### Sicherheit
 

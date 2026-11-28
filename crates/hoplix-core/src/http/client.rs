@@ -73,6 +73,8 @@ pub(crate) struct Upload {
     connection: Connection,
     idle: Pool,
     timeout: Duration,
+    length: Option<u64>,
+    sent: u64,
 }
 
 struct BodyReader {
@@ -392,9 +394,13 @@ impl Client {
         &self,
         target: String,
         headers: Vec<(&'static str, String)>,
+        length: Option<u64>,
     ) -> Result<std::result::Result<Upload, Head>> {
         let mut headers = headers;
-        headers.push(("Transfer-Encoding", "chunked".to_string()));
+        match length {
+            Some(length) => headers.push(("Content-Length", length.to_string())),
+            None => headers.push(("Transfer-Encoding", "chunked".to_string())),
+        }
         headers.push(("Expect", "100-continue".to_string()));
         let mut target = target;
         let mut redirects = 0;
@@ -425,6 +431,8 @@ impl Client {
                     connection,
                     idle: Arc::clone(&self.idle),
                     timeout: self.timeout,
+                    length,
+                    sent: 0,
                 }));
             };
             if head.status == 401 {
@@ -582,17 +590,44 @@ impl AsyncRead for BodyReader {
 
 impl Upload {
     async fn write(&mut self, data: &[u8]) -> io::Result<()> {
-        tokio::time::timeout(self.timeout, self.connection.send_chunk(data))
+        let timeout = self.timeout;
+        let connection = &mut self.connection;
+        let send = async {
+            match self.length {
+                Some(_) => connection.send(data).await,
+                None => connection.send_chunk(data).await,
+            }
+        };
+        tokio::time::timeout(timeout, send)
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "timed out"))?
     }
 
+    async fn interim_answer(&mut self) -> Option<Head> {
+        if !self.connection.answered_within(Duration::ZERO).await {
+            return None;
+        }
+        tokio::time::timeout(CONTINUE_WAIT, self.connection.read_any_head())
+            .await
+            .ok()?
+            .ok()
+            .filter(|head| !(100..200).contains(&head.status))
+    }
+
+    async fn early_answer(&mut self) -> Option<Head> {
+        tokio::time::timeout(CONTINUE_WAIT, self.connection.read_head())
+            .await
+            .ok()?
+            .ok()
+    }
+
     async fn finish(mut self) -> Result<Head> {
         let finish = async {
-            self.connection
-                .finish_chunks()
-                .await
-                .map_err(|error| io_error(&error))?;
+            let ended = match self.length {
+                Some(_) => self.connection.flush().await,
+                None => self.connection.finish_chunks().await,
+            };
+            ended.map_err(|error| io_error(&error))?;
             let head = self.connection.read_head().await?;
             let mut body = Body::new(head.framing(false)?);
             let drained = self.connection.read_to_end(&mut body, MAX_DRAIN).await;
@@ -638,13 +673,38 @@ impl Upload {
             if read == 0 {
                 break;
             }
-            self.write(&buffer[..read]).await?;
+            if self
+                .length
+                .is_some_and(|length| self.sent + read as u64 > length)
+            {
+                return Err(size_changed());
+            }
+            if let Some(head) = self.interim_answer().await {
+                let refusal = check(&head).err().unwrap_or_else(|| {
+                    Error::new(
+                        ErrorKind::Other,
+                        "the server answered before the upload ended",
+                    )
+                });
+                return Err(to_io(&refusal));
+            }
+            if let Err(error) = self.write(&buffer[..read]).await {
+                let refusal = match self.early_answer().await {
+                    Some(head) => check(&head).err(),
+                    None => None,
+                };
+                return Err(refusal.map_or(error, |refusal| to_io(&refusal)));
+            }
+            self.sent += read as u64;
         }
         if !committed.load(Ordering::SeqCst) {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "the upload was aborted",
             ));
+        }
+        if self.length.is_some_and(|length| self.sent != length) {
+            return Err(size_changed());
         }
         let head = self.finish().await.map_err(|error| to_io(&error))?;
         check(&head).map_err(|error| to_io(&error))
@@ -696,6 +756,13 @@ impl AsyncWrite for BodyWriter {
     }
 }
 
+fn size_changed() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "the size of the source changed during the upload",
+    )
+}
+
 pub(crate) fn to_io(error: &Error) -> io::Error {
     let kind = match error.kind() {
         ErrorKind::NotFound => io::ErrorKind::NotFound,
@@ -703,5 +770,5 @@ pub(crate) fn to_io(error: &Error) -> io::Error {
         ErrorKind::AlreadyExists => io::ErrorKind::AlreadyExists,
         _ => io::ErrorKind::Other,
     };
-    io::Error::new(kind, error.detail().to_string())
+    io::Error::new(kind, error.clone())
 }

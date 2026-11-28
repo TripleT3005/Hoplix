@@ -12,14 +12,14 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use hoplix_core::{
     Authentication, ChecksumMode, CompareOptions, CompareStatus, ComparedEntry, ConflictPolicy,
     ConnectionOptions, ConnectionParams, DEFAULT_PARALLELISM, Error, ErrorKind, ExportError,
-    ExportFile, ExportScope, FileSystem, HostKeyTrust, JobId, JobSnapshot, JobStatus, JumpHost,
-    Keyring, LocalFileSystem, PROMPT_UNAVAILABLE, Pattern, PermissionChange, ProxyCredentials,
-    RetryPolicy, Route, Search, SecretBackend, SharedPrompter, Site, SiteExport, SiteList, SortKey,
-    SortOrder, SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions,
-    SyncPlan, TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault, Verification,
-    can_resume, config_dir, decrypt_export, encrypt_export, jump_secret_name, mode_text,
-    permission_text, proxy_secret_name, remove_recursive, secret_name, set_permissions_with,
-    sort_entries, unlock_vault, utc_date,
+    ExportFile, ExportScope, FileSystem, HostKeyTrust, JobId, JobOptions, JobSnapshot, JobStatus,
+    JumpHost, Keyring, LocalFileSystem, PROMPT_UNAVAILABLE, Pattern, PermissionChange,
+    ProxyCredentials, RetryPolicy, Route, Search, SecretBackend, SharedPrompter, Site, SiteExport,
+    SiteList, SortKey, SortOrder, SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode,
+    SyncOptions, SyncPlan, TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault,
+    Verification, can_resume, config_dir, decrypt_export, encrypt_export, jump_secret_name,
+    mode_text, permission_text, proxy_secret_name, remove_recursive, secret_name,
+    set_permissions_with, sort_entries, unlock_vault, utc_date,
 };
 
 use arguments::{Command, Invocation, Options, USAGE};
@@ -323,7 +323,9 @@ async fn transfer(
         Err(error) => return Err(describe(error)),
     };
     if options.resume && !can_resume(source.file_system.as_ref(), target.file_system.as_ref()) {
-        eprintln!("this connection cannot resume: existing files are copied again from the start");
+        eprintln!(
+            "this connection cannot resume: existing smaller files are copied again from the start"
+        );
     }
     let queue = queue_for(1, options);
     queue.set_policy(if options.resume {
@@ -338,13 +340,19 @@ async fn transfer(
     let mut events = queue.subscribe();
     let driver = tokio::spawn(queue.clone().drive());
     let verify = options.verify;
-    queue.add(TransferRequest {
-        source: Arc::clone(&source.file_system),
-        source_path: source.path.clone(),
-        target: Arc::clone(&target.file_system),
-        target_directory: directory,
-        target_name: name,
-    });
+    queue.add_with(
+        TransferRequest {
+            source: Arc::clone(&source.file_system),
+            source_path: source.path.clone(),
+            target: Arc::clone(&target.file_system),
+            target_directory: directory,
+            target_name: name,
+        },
+        JobOptions {
+            keep_modified: true,
+            ..JobOptions::default()
+        },
+    );
     let interactive = std::io::stderr().is_terminal();
     let mut last_line = Instant::now() - PROGRESS_INTERVAL;
     let result = loop {
@@ -1256,6 +1264,9 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
         ErrorKind::ChecksumMismatch => {
             format!("the checksum of the copy does not match the original: {detail}")
         }
+        ErrorKind::InsufficientStorage => format!(
+            "the server refused the file: it is too large or there is not enough space: {detail}"
+        ),
         ErrorKind::Unsupported => format!("not supported here: {detail}"),
         ErrorKind::Other => detail.to_string(),
     }
