@@ -338,6 +338,7 @@ error.wrong_master_password = Das Master-Passwort ist falsch.
 error.vault_locked = Die gespeicherten Passwörter sind gesperrt.
 error.secret_storage = Der Schlüsselbund des Systems ist nicht verfügbar: {detail}
 error.checksum_mismatch = Die Prüfsumme der Kopie stimmt nicht mit dem Original überein: {detail}
+error.invalid_name = Übersprungen, der Name ist hier nicht erlaubt: {detail}
 
 # Transfers
 settings.parallel_transfers = Gleichzeitige Übertragungen
@@ -501,6 +502,7 @@ compare.mark.newer = neuer
 compare.mark.older = älter
 compare.mark.size = andere Größe
 compare.mark.kind = Datei und Ordner
+compare.mark.invalid_name = Name nicht erlaubt
 compare.mark.content = Inhalt unterschiedlich
 compare.mark.equal = gleich
 sync.open = Synchronisieren…
@@ -524,6 +526,7 @@ sync.summary.copy_to = Nach {name} kopieren: {count} ({size})
 sync.summary.folders = Neue Ordner: {count}
 sync.summary.delete = Löschen: {count}
 sync.summary.conflicts = Übersprungen: {count} (Datei und Ordner mit gleichem Namen oder andere Größe bei gleicher Zeit)
+sync.summary.rejected = Übersprungen: {count} (der Name ist auf der anderen Seite nicht erlaubt)
 sync.summary.total = Gesamtgröße: {size}
 sync.preview.more = … und {count} weitere
 sync.delete_warning = {count} Dateien und Ordner in {name} werden gelöscht. Das lässt sich nicht rückgängig machen.

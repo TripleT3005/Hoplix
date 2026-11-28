@@ -163,6 +163,78 @@ fn the_copy_button_sends_the_selection_to_the_other_pane() {
 }
 
 #[test]
+fn folder_downloads_skip_listed_names_that_leave_the_target() {
+    let mut harness = Harness::start("unsafe-names", Layout::Classic, |root| {
+        write_files(&root.remote(), &["pkg/readme.txt"]);
+        write_files(&root.data(), &["target/"]);
+        let mut extra = vec!["../", "./", "/", "../dotdot.txt", "a/b.txt"];
+        if cfg!(windows) {
+            extra.extend(["..\\escape.txt", "what?.txt", "a:b", "NUL"]);
+        }
+        fs::write(
+            root.remote().join("pkg").join(fakes::LISTED_EXTRA),
+            extra.join("\n"),
+        )
+        .expect("writing failed");
+    });
+    let server = fakes::Folder::remote(&harness.root.remote(), "demo@files.example.test".into());
+    harness.send(Message::Connected(Ok(server)));
+    assert!(harness.tab().file_system.label().is_some());
+    let target = text_of(&harness.root.data().join("target"));
+    let right = harness.app.panes[1].tabs[0].id;
+    let input = harness.input_bounds(&crate::ui::path_input_id(right));
+    harness.fill_at(input.center(), &target);
+    harness.key(Named::Enter);
+    let before = fs::read_dir(harness.root.data())
+        .expect("listing failed")
+        .count();
+
+    harness.click("pkg/");
+    harness.click("Copy to other side →");
+    harness.drive_transfers_until(finished);
+
+    let job = &harness.app.transfer_jobs[0];
+    assert!(
+        matches!(&job.status, JobStatus::Failed(error) if error.kind() == hoplix_core::ErrorKind::InvalidName),
+        "{:?}",
+        job.status
+    );
+    let expected = if cfg!(windows) { 9 } else { 5 };
+    assert_eq!(job.rejected.len(), expected, "{:?}", job.rejected);
+    assert!(harness.contains("Skipped, the name is not allowed here:"));
+    let copied = harness.root.data().join("target").join("pkg");
+    assert!(copied.join("readme.txt").is_file());
+    assert_eq!(
+        fs::read_dir(&copied).expect("listing failed").count(),
+        1,
+        "only the safe file was written"
+    );
+    assert_eq!(
+        fs::read_dir(harness.root.data())
+            .expect("listing failed")
+            .count(),
+        before
+    );
+    assert!(!harness.root.data().join("dotdot.txt").exists());
+    assert!(!harness.root.data().join("escape.txt").exists());
+
+    harness.double_click("pkg/");
+    assert!(harness.tab().file_system.label().is_some());
+    let shown: Vec<&str> = harness
+        .tab()
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert!(shown.contains(&"readme.txt"));
+    assert!(
+        shown.iter().all(|name| hoplix_core::is_safe_name(name)),
+        "{shown:?}"
+    );
+    assert_eq!(shown.len(), if cfg!(windows) { 5 } else { 1 });
+}
+
+#[test]
 fn the_copy_to_list_sends_the_selection_to_another_tab() {
     let mut harness = Harness::start("copy-to", Layout::Modern, |root| {
         write_files(&root.data(), &["a.txt", "target/"]);

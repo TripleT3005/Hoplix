@@ -20,11 +20,14 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - S3: a wrong secret access key or an unknown access key ID is reported as a failed sign-in with the server's message (for example from Garage) instead of "permission denied".
 - Synchronising to targets that cannot keep modification times (S3, WebDAV servers other than Nextcloud and ownCloud) no longer copies all files again on every run in *Mirror* mode, and `compare` no longer reports them as newer: a newer file there counts as unchanged if the size is the same. The sync dialog and `hoplix-cli` point this out.
 - S3: an unfinished multipart upload left behind by a crash or a forced exit is removed when the same file is uploaded again. The README now recommends a bucket lifecycle rule for other leftovers.
+- A folder download or synchronisation no longer stops at the first name that is not allowed on this system, such as `what?.txt` on Windows: the remaining files are still copied.
+- S3: folders whose keys contain an empty part (`//`) open as a normal folder, and downloading the folder above them no longer stops with *not found*.
 - If the system keyring cannot store a password, for example when the Secret Service is not running on Linux, the site no longer claims a saved password: “Save password” stays unticked, Hoplix asks for the password when connecting and suggests the master password store under Settings → Passwords. If a saved password cannot be read, Hoplix asks for it and keeps it marked as saved. Switching to a master password now works even while the keyring is unavailable.
 
 #### Security
 
 - `hoplix-cli` hides the input before it shows a secret sign-in question, so answers typed or sent early are no longer shown in clear text.
+- Downloads, copies and synchronisations of folders only write inside the chosen target folder, whatever names a server lists. Names that would point elsewhere or are not valid file names on this system are skipped and reported: the transfer list shows the job as failed with the skipped names, and `hoplix-cli` prints one warning per name and ends with exit code 1.
 
 ### Deutsch
 
@@ -40,11 +43,14 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - S3: Ein falscher geheimer Zugriffsschlüssel oder eine unbekannte Zugriffsschlüssel-ID erscheint als fehlgeschlagene Anmeldung mit der Meldung des Servers (zum Beispiel von Garage) statt als „Zugriff verweigert“.
 - Das Synchronisieren zu Zielen, die keine Änderungszeiten übernehmen können (S3, WebDAV-Server außer Nextcloud und ownCloud), kopiert im Modus *Spiegeln* nicht mehr bei jedem Lauf alle Dateien neu, und `compare` meldet sie nicht mehr als neuer: Eine neuere Datei dort gilt bei gleicher Größe als unverändert. Der Synchronisieren-Dialog und `hoplix-cli` weisen darauf hin.
 - S3: Ein unfertiger Multipart-Upload, der nach einem Absturz oder gewaltsamen Beenden liegen bleibt, wird entfernt, sobald dieselbe Datei erneut hochgeladen wird. Die README empfiehlt jetzt eine Lifecycle-Regel am Bucket für andere Überbleibsel.
+- Das Herunterladen oder Synchronisieren eines Ordners bricht nicht mehr beim ersten Namen ab, der auf diesem System nicht erlaubt ist, etwa `what?.txt` unter Windows: die übrigen Dateien werden trotzdem kopiert.
+- S3: Ordner, deren Schlüssel einen leeren Teil (`//`) enthalten, lassen sich normal öffnen, und das Herunterladen des Ordners darüber bricht nicht mehr mit *nicht gefunden* ab.
 - Kann der Schlüsselbund des Systems ein Passwort nicht speichern, etwa weil unter Linux kein Secret Service läuft, gibt der Server nicht mehr vor, ein Passwort gespeichert zu haben: „Passwort speichern“ bleibt abgewählt, Hoplix fragt beim Verbinden nach dem Passwort und schlägt den Speicher mit Master-Passwort unter Einstellungen → Passwörter vor. Lässt sich ein gespeichertes Passwort nicht lesen, fragt Hoplix danach und lässt es als gespeichert markiert. Der Wechsel zum Master-Passwort klappt jetzt auch, solange der Schlüsselbund nicht verfügbar ist.
 
 #### Sicherheit
 
 - `hoplix-cli` verdeckt die Eingabe, bevor eine geheime Anmeldefrage erscheint, damit früh getippte oder gesendete Antworten nicht mehr im Klartext zu sehen sind.
+- Beim Herunterladen, Kopieren und Synchronisieren von Ordnern landen Dateien nur noch im gewählten Zielordner, egal welche Namen ein Server auflistet. Namen, die woandershin zeigen würden oder auf diesem System keine gültigen Dateinamen sind, werden übersprungen und gemeldet: die Transferliste zeigt den Auftrag als fehlgeschlagen mit den übersprungenen Namen, `hoplix-cli` gibt pro Name eine Warnung aus und endet mit Code 1.
 
 ## [0.6.0] – 2026-11-28
 

@@ -1,11 +1,12 @@
+use std::ffi::OsStr;
 use std::fs;
 use std::io::SeekFrom;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use tokio::io::AsyncSeekExt;
 
-use crate::file_system::{Reader, Writer};
+use crate::file_system::{Reader, Writer, invalid_name, is_safe_local_name};
 use crate::{BoxFuture, Entry, EntryKind, Error, ErrorKind, FileSystem, Properties, Result};
 
 // Types
@@ -154,12 +155,40 @@ impl FileSystem for LocalFileSystem {
         Path::new(base).join(name).to_string_lossy().into_owned()
     }
 
+    fn check_name(&self, name: &str) -> Result<()> {
+        if is_safe_local_name(name) {
+            Ok(())
+        } else {
+            Err(invalid_name(name))
+        }
+    }
+
+    fn child(&self, base: &str, name: &str) -> Result<String> {
+        self.check_name(name)?;
+        contained_join(base, name)
+            .map(|path| path.to_string_lossy().into_owned())
+            .ok_or_else(|| invalid_name(name))
+    }
+
     fn parent(&self, path: &str) -> Option<String> {
         Path::new(path)
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .map(|parent| parent.to_string_lossy().into_owned())
     }
+}
+
+// Paths
+
+fn contained_join(base: &str, name: &str) -> Option<PathBuf> {
+    let mut components = Path::new(name).components();
+    let single = matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(part)), None) if part == OsStr::new(name)
+    );
+    let base = Path::new(base);
+    let joined = base.join(name);
+    (single && joined.starts_with(base) && joined.parent() == Some(base)).then_some(joined)
 }
 
 // Reading
@@ -487,5 +516,39 @@ mod tests {
             file_system.parent(if cfg!(windows) { "C:\\" } else { "/" }),
             None
         );
+    }
+
+    #[test]
+    fn children_stay_inside_their_folder() {
+        let file_system = LocalFileSystem;
+        let base = text(&std::env::temp_dir().join("hoplix-child"));
+        assert_eq!(
+            file_system.child(&base, "report.txt"),
+            Ok(file_system.join(&base, "report.txt"))
+        );
+        let mut escaping = vec!["", ".", "..", "../x", "a/b", "/abs", "dir/"];
+        if cfg!(windows) {
+            escaping.extend([
+                "..\\x",
+                "C:\\abs.txt",
+                "C:abs.txt",
+                "\\\\server\\share",
+                "a:b",
+            ]);
+        }
+        for name in escaping {
+            let error = file_system
+                .child(&base, name)
+                .expect_err("an escaping name was joined");
+            assert_eq!(error.kind(), ErrorKind::InvalidName, "{name:?}");
+        }
+        assert!(contained_join(&base, "../x").is_none());
+        assert!(contained_join(&base, "/abs").is_none());
+        assert!(contained_join(&base, "x").is_some());
+        if cfg!(windows) {
+            for name in ["..\\x", "C:\\abs.txt", "C:abs.txt", "\\abs.txt", "a\\b"] {
+                assert!(contained_join(&base, name).is_none(), "{name:?}");
+            }
+        }
     }
 }
