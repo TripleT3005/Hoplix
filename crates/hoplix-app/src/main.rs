@@ -3,6 +3,7 @@
 mod accent;
 mod app;
 mod appearance;
+mod batch_rename;
 mod commands;
 mod compare;
 mod connect_form;

@@ -1,4 +1,5 @@
 mod accent;
+mod batch_rename;
 mod browser;
 mod compare;
 mod connect_page;

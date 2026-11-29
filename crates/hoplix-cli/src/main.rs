@@ -25,6 +25,10 @@ use hoplix_core::{
 use hoplix_core::{
     AuthorizedKey, KeyInstall, generate_key, install_public_key, public_key_path, read_public_key,
 };
+use hoplix_core::{
+    RenameRules, RenameSource, RowStatus, Timestamp, apply_step, current_names, folder_name,
+    plan_renames,
+};
 
 use arguments::{Command, Invocation, Options, USAGE};
 use target::{RemotePath, RemoteTarget, SiteTarget, Target};
@@ -214,6 +218,12 @@ async fn run(invocation: Invocation) -> Result<(), String> {
                 return Err(format!("{unreadable} folder(s) could not be read"));
             }
         }
+        Command::Rename { target, pattern } => {
+            let opened = open(&target, options).await?;
+            let result = rename_entries(&opened, pattern.unwrap_or_default(), options).await;
+            opened.file_system.close().await;
+            result?;
+        }
         Command::MakeDirectory(target) => {
             let opened = open(&target, options).await?;
             opened
@@ -319,6 +329,94 @@ async fn run(invocation: Invocation) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// Renaming
+
+async fn rename_entries(opened: &Opened, pattern: String, options: &Options) -> Result<(), String> {
+    let file_system = opened.file_system.as_ref();
+    let mut entries = file_system.list(&opened.path).await.map_err(describe)?;
+    entries.retain(|entry| is_safe_name(&entry.name));
+    sort_entries(&mut entries, SortKey::Name, SortOrder::Ascending);
+    let sources: Vec<RenameSource> = entries
+        .iter()
+        .map(|entry| RenameSource {
+            name: entry.name.clone(),
+            is_directory: entry.is_directory(),
+            modified: entry.modified.map(Timestamp::utc),
+        })
+        .collect();
+    let rules = RenameRules {
+        pattern,
+        find: options.find.clone().unwrap_or_default(),
+        replace: options.replace.clone().unwrap_or_default(),
+        ..RenameRules::default()
+    };
+    let parent = folder_name(file_system, &opened.path);
+    let case_insensitive = !file_system.is_remote() && cfg!(any(windows, target_os = "macos"));
+    let plan = plan_renames(&rules, &sources, &parent, &[], case_insensitive, &|name| {
+        file_system.check_name(name).is_ok()
+    });
+    for row in plan
+        .rows
+        .iter()
+        .filter(|row| row.status != RowStatus::Unchanged)
+    {
+        match rename_problem(row.status) {
+            Some(problem) => println!("{} -> {} ({problem})", row.old, row.new),
+            None => println!("{} -> {}", row.old, row.new),
+        }
+    }
+    let problems = plan.rows.iter().filter(|row| row.status.is_error()).count();
+    if problems > 0 {
+        return Err(format!(
+            "{problems} name(s) have a problem, nothing was renamed"
+        ));
+    }
+    if options.dry_run || plan.changes() == 0 {
+        println!(
+            "{} of {} name(s) would change{}",
+            plan.changes(),
+            plan.rows.len(),
+            if options.dry_run {
+                ", nothing renamed (dry run)"
+            } else {
+                ""
+            }
+        );
+        return Ok(());
+    }
+    let steps = plan.steps();
+    for (index, step) in steps.iter().enumerate() {
+        if let Err(error) = apply_step(file_system, &opened.path, step).await {
+            let done = current_names(&plan.rows, &steps[..index]);
+            let mut message = format!("renaming {} failed: {}", step.from, describe(error));
+            if done.is_empty() {
+                message.push_str("; nothing was renamed");
+            } else {
+                message.push_str("; already renamed:");
+                for (old, current) in done {
+                    message.push_str(&format!(
+                        "
+  {old} -> {current}"
+                    ));
+                }
+            }
+            return Err(message);
+        }
+    }
+    println!("{} renamed", plan.changes());
+    Ok(())
+}
+
+fn rename_problem(status: RowStatus) -> Option<&'static str> {
+    match status {
+        RowStatus::Unchanged | RowStatus::Ready => None,
+        RowStatus::Duplicate => Some("conflict: same new name"),
+        RowStatus::Exists => Some("conflict: name exists"),
+        RowStatus::InvalidName => Some("invalid name"),
+        RowStatus::MissingDate => Some("invalid: no date"),
+    }
 }
 
 // Transfers
@@ -2146,6 +2244,62 @@ mod tests {
             completed_line(&finished(1000, 1000, 1)),
             "0 file(s), 0 bytes copied to demo.iso, 1 skipped because they already exist"
         );
+    }
+
+    // Renaming
+
+    #[test]
+    fn renaming_previews_applies_and_refuses_conflicts() {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-cli-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("creating failed");
+        for name in ["a.txt", "b.txt", "notes.md"] {
+            std::fs::write(directory.join(name), name).expect("writing failed");
+        }
+        let names = || {
+            let mut names: Vec<String> = std::fs::read_dir(&directory)
+                .expect("reading failed")
+                .map(|entry| {
+                    entry
+                        .expect("entry")
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            names.sort();
+            names
+        };
+        let opened = local_target(&directory);
+        let options = |find: &str, dry_run: bool| Options {
+            find: Some(find.to_string()),
+            replace: Some("x".to_string()),
+            dry_run,
+            ..Options::default()
+        };
+        block_on(rename_entries(
+            &opened,
+            String::new(),
+            &options(".txt", true),
+        ))
+        .expect("dry run failed");
+        assert_eq!(names(), ["a.txt", "b.txt", "notes.md"]);
+        let error = block_on(rename_entries(
+            &opened,
+            "same".to_string(),
+            &Options::default(),
+        ))
+        .expect_err("duplicates were renamed");
+        assert!(error.contains("3 name(s) have a problem"), "{error}");
+        block_on(rename_entries(
+            &opened,
+            "[C]-[N][E]".to_string(),
+            &options(".txt", false),
+        ))
+        .expect("renaming failed");
+        assert_eq!(names(), ["1-ax", "2-bx", "3-notes.md"]);
+        std::fs::remove_dir_all(&directory).expect("cleaning up failed");
     }
 
     // Synchronising

@@ -1,5 +1,6 @@
 mod accent;
 mod anonymous;
+mod batch_rename;
 mod browser;
 mod columns;
 mod compare;

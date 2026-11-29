@@ -138,7 +138,7 @@ fn a_second_shortcut_can_be_added() {
         [shortcut("F2"), shortcut("F6")]
     );
     assert!(harness.has("F2, F6"));
-    assert!(!harness.has("Add"));
+    assert_eq!(harness.find_all("Add").len(), 1);
 
     browse(&mut harness);
     harness.click("a.txt");

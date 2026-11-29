@@ -23,6 +23,7 @@ Hoplix is a file transfer client for Windows and Linux, written in Rust with [ic
 - Transfer queue with resume, parallel and speed limits, a history and optional checksum checks
 - Compare and synchronise folders, locally and on servers
 - Keep a server folder up to date: watch a local folder and upload changes automatically
+- Rename many files at once with patterns, counters, find and replace, and a live preview
 - Edit files from servers in an external editor and upload the saved changes
 - Preview of text files next to the file list
 - Modern layout with tabs or classic layout with two panes
@@ -98,6 +99,7 @@ Shortcuts work in the file list, not while you type in a text field.
 | Backspace, Alt+↑ | Parent folder |
 | F5 | Refresh |
 | F2 | Rename |
+| Shift+F2 | Rename multiple… (with one selected entry: Rename) |
 | Del | Delete (asks first) |
 | ↑, ↓, Page ↑, Page ↓, Home, End | Move the selection; with Shift, extend it |
 | Ctrl+A | Select all |
@@ -201,6 +203,7 @@ Hoplix ist ein Client zur Dateiübertragung für Windows und Linux, geschrieben 
 - Übertragungswarteschlange mit Fortsetzen, Parallel- und Tempolimits, Verlauf und optionaler Prüfsummenprüfung
 - Ordner vergleichen und synchronisieren, lokal und auf Servern
 - Server-Ordner aktuell halten: einen lokalen Ordner beobachten und Änderungen automatisch hochladen
+- Viele Dateien auf einmal umbenennen, mit Mustern, Zähler, Suchen und Ersetzen und Live-Vorschau
 - Dateien von Servern in einem externen Editor bearbeiten und die gespeicherten Änderungen hochladen
 - Vorschau von Textdateien neben der Dateiliste
 - Moderne Ansicht mit Tabs oder klassische Ansicht mit zwei Bereichen
@@ -277,6 +280,7 @@ Die Kürzel wirken in der Dateiliste, nicht während du in ein Textfeld tippst.
 | Rücktaste, Alt+↑ | Übergeordneter Ordner |
 | F5 | Aktualisieren |
 | F2 | Umbenennen |
+| Umschalt+F2 | Mehrere umbenennen … (bei einem ausgewählten Eintrag: Umbenennen) |
 | Entf | Löschen (mit Rückfrage) |
 | ↑, ↓, Bild ↑, Bild ↓, Pos1, Ende | Auswahl bewegen; mit Umschalt erweitern |
 | Strg+A | Alles auswählen |

@@ -142,6 +142,12 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             "sync.start",
             sync.plan().is_some_and(|plan| plan.has_deletions()),
         ),
+        Dialog::BatchRename(rename) => (
+            ui::batch_rename::title(app, rename),
+            ui::batch_rename::body(app, rename),
+            "",
+            false,
+        ),
         Dialog::Watch(watch) => (
             strings.get("watch.title").to_string(),
             ui::watch::body(app, watch),
@@ -197,10 +203,10 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
         ),
     };
 
-    let buttons = if let Dialog::Conflict { conflict, .. } = dialog {
-        conflict_buttons(app, conflict)
-    } else {
-        standard_buttons(app, dialog, confirm, danger)
+    let buttons = match dialog {
+        Dialog::Conflict { conflict, .. } => conflict_buttons(app, conflict),
+        Dialog::BatchRename(rename) => ui::batch_rename::buttons(app, rename),
+        _ => standard_buttons(app, dialog, confirm, danger),
     };
 
     let card = container(
@@ -215,6 +221,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             Dialog::Conflict { .. }
                 | Dialog::Sync(_)
                 | Dialog::Watch(_)
+                | Dialog::BatchRename(_)
                 | Dialog::Properties(_)
                 | Dialog::FolderChooser(_)
                 | Dialog::KeyGen(_)

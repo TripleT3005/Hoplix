@@ -9,6 +9,7 @@ pub struct DateTime {
     pub day: u32,
     pub hour: u32,
     pub minute: u32,
+    pub second: u32,
 }
 
 // Conversion
@@ -28,6 +29,7 @@ pub fn utc(seconds: i64) -> DateTime {
         day,
         hour: u32::try_from(remainder / 3600).unwrap_or(0),
         minute: u32::try_from(remainder % 3600 / 60).unwrap_or(0),
+        second: u32::try_from(remainder % 60).unwrap_or(0),
     }
 }
 
@@ -102,6 +104,7 @@ fn platform_local(seconds: i64) -> Option<DateTime> {
         day: u32::from(local.wDay),
         hour: u32::from(local.wHour),
         minute: u32::from(local.wMinute),
+        second: u32::from(local.wSecond),
     })
 }
 
@@ -117,6 +120,7 @@ fn platform_local(seconds: i64) -> Option<DateTime> {
         day: u32::try_from(fields.tm_mday).unwrap_or(1),
         hour: u32::try_from(fields.tm_hour).unwrap_or(0),
         minute: u32::try_from(fields.tm_min).unwrap_or(0),
+        second: u32::try_from(fields.tm_sec).unwrap_or(0),
     })
 }
 
@@ -154,6 +158,7 @@ mod tests {
             day: 4,
             hour: 7,
             minute: 5,
+            second: 0,
         };
         assert_eq!(
             format(&time, "{year}-{month}-{day} {hour}:{minute}"),

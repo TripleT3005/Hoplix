@@ -179,7 +179,7 @@ const fn text_bindable(
     }
 }
 
-pub static BINDABLES: [Bindable; 34] = [
+pub static BINDABLES: [Bindable; 35] = [
     text_bindable(
         "app.command_palette",
         "command.palette",
@@ -372,6 +372,16 @@ pub static BINDABLES: [Bindable; 34] = [
         Context::FileList,
         Action::Rename,
         &[plain(Named::F2)],
+    ),
+    bindable(
+        "file.rename_multiple",
+        "command.batch_rename",
+        Context::FileList,
+        Action::BatchRename,
+        &[Shortcut {
+            shift: true,
+            ..plain(Named::F2)
+        }],
     ),
     bindable(
         "file.delete",

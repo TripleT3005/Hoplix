@@ -21,6 +21,7 @@ mod queue_file;
 mod rate;
 mod recent;
 mod remote_shell;
+mod rename;
 mod route;
 mod s3;
 mod scp;
@@ -88,6 +89,12 @@ pub use proxy::{Proxy, ProxyCredentials, ProxyKind};
 pub use queue_file::{Location, QUEUE_FILE, SavedJob, SavedQueue};
 pub use rate::RateLimiter;
 pub use recent::{MAX_RECENT, RECENT_FILE, RecentConnection, RecentList};
+pub use rename::{
+    CaseChange, CaseScope, Counter, DEFAULT_RENAME_PATTERN, PlannedRename, RenamePlan, RenameRules,
+    RenameSource, RenameStep, RowStatus, Timestamp, apply_step, change_case, current_names,
+    folder_name, new_name, plan as plan_renames, replace as replace_text, split_extension,
+    undo_steps,
+};
 pub use route::{JumpHost, Route, connect_via, connect_via_prompting, connect_via_with};
 pub use s3::{S3_DEFAULT_REGION, S3FileSystem, S3Options, is_valid_bucket};
 pub use scp::{SCP_NO_RESUME, ScpFileSystem};
