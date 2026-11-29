@@ -167,6 +167,7 @@ impl Hoplix {
                 }
                 self.persist(false);
                 if finished && !was_finished {
+                    self.finish_watch_transfer(id, &status);
                     return Task::batch([
                         self.refresh_target(id),
                         self.finish_edit_transfer(id, &status),

@@ -142,6 +142,12 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             "sync.start",
             sync.plan().is_some_and(|plan| plan.has_deletions()),
         ),
+        Dialog::Watch(watch) => (
+            strings.get("watch.title").to_string(),
+            ui::watch::body(app, watch),
+            "watch.start",
+            false,
+        ),
         Dialog::Update { version, .. } => (
             strings.format("update.title", &[("version", version)]),
             text(strings.format("update.text", &[("version", version)])).into(),
@@ -206,6 +212,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             dialog,
             Dialog::Conflict { .. }
                 | Dialog::Sync(_)
+                | Dialog::Watch(_)
                 | Dialog::Properties(_)
                 | Dialog::FolderChooser(_)
         ) {

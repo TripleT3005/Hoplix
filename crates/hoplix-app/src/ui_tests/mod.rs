@@ -23,6 +23,7 @@ mod site_editor;
 mod site_manager;
 mod sites;
 mod updates;
+mod watch;
 
 use std::collections::hash_map::RandomState;
 use std::fs;
@@ -211,6 +212,7 @@ impl Harness {
             update_source: fakes::update_source(Arc::clone(&updates)),
             update_delay: Duration::ZERO,
             preview_delay: Duration::ZERO,
+            watch_settle: Duration::ZERO,
             prompts: crate::prompts::PromptBroker::default(),
             portable,
         };

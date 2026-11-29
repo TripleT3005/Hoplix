@@ -39,9 +39,10 @@ use crate::site_form::{SiteField, SiteForm};
 use crate::transfer_settings::TransferSetting;
 use crate::transfers::{Drag, DropTarget, TransferAction, TransferTarget};
 use crate::updates::{CheckState, UpdateMessage, UpdateSource};
+use crate::watch::{FolderWatch, WatchDialog, WatchMessage};
 use crate::{
     edits, file_list, opener, preview, prompts, queue_store, theme, title_bar, transfers, ui,
-    updates,
+    updates, watch,
 };
 
 // Types
@@ -163,6 +164,7 @@ pub enum Dialog {
     Bookmarks(Box<BookmarksDialog>),
     Prompt(Box<PromptDialog>),
     FolderChooser(Box<FolderChooser>),
+    Watch(Box<WatchDialog>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,6 +273,7 @@ pub enum Message {
     Prompt(PromptMessage),
     FolderChooser(ChooserMessage),
     SettingsNavigation(NavigationMessage),
+    Watch(WatchMessage),
 }
 
 #[derive(Debug, Clone)]
@@ -324,6 +327,7 @@ pub struct Hoplix {
     pub menu: Option<MenuId>,
     pub context: ContextState,
     pub compare: CompareState,
+    pub watch: Option<FolderWatch>,
     pub(crate) window: WindowState,
     window_id: Option<window::Id>,
     pub(crate) reconnect: Option<(TabId, String)>,
@@ -365,6 +369,7 @@ pub(crate) struct Services {
     pub update_source: UpdateSource,
     pub update_delay: Duration,
     pub preview_delay: Duration,
+    pub watch_settle: Duration,
     pub prompts: PromptBroker,
     pub portable: bool,
 }
@@ -395,6 +400,7 @@ impl Default for Services {
             update_source: updates::github_source(),
             update_delay: updates::STARTUP_DELAY,
             preview_delay: preview::DEBOUNCE,
+            watch_settle: hoplix_core::DEFAULT_SETTLE,
             prompts,
             portable: false,
         }
@@ -485,6 +491,7 @@ impl Dialog {
             Self::Search(dialog) => dialog.can_start(),
             Self::Properties(dialog) => dialog.can_confirm(),
             Self::FolderChooser(dialog) => dialog.can_confirm(),
+            Self::Watch(dialog) => dialog.can_start(),
             Self::Bookmarks(_) | Self::Prompt(_) => true,
             Self::Delete { .. }
             | Self::Conflict { .. }
@@ -585,6 +592,7 @@ impl Hoplix {
             menu: None,
             context: ContextState::default(),
             compare: CompareState::default(),
+            watch: None,
             window: WindowState::default(),
             window_id: None,
             reconnect: None,
@@ -639,6 +647,7 @@ impl Hoplix {
             file_list::subscription(),
             preview::subscription(self),
             prompts::subscription(self),
+            watch::subscription(self),
         ])
     }
 
@@ -651,6 +660,7 @@ impl Hoplix {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let active = self.active_tabs();
         let task = self.handle(message);
+        self.check_watch();
         let task = match self.follow_active_tabs(&active) {
             Some(follow) => Task::batch([task, follow]),
             None => task,
@@ -725,6 +735,7 @@ impl Hoplix {
                 };
             }
             Message::Compare(message) => return self.update_compare(message),
+            Message::Watch(message) => return self.update_watch(message),
             Message::ConnectField(field) => self.connect_form.edit(field),
             Message::ConnectSubmitted => return self.connect(None),
             Message::Connected(result) => return self.finish_connect(result),
@@ -1202,6 +1213,7 @@ impl Hoplix {
             Dialog::Prompt(_) => return self.answer_prompt(true),
             Dialog::Conflict { .. } => return self.answer_conflict(ConflictDecision::Overwrite),
             Dialog::Sync(_) => return self.start_sync(),
+            Dialog::Watch(_) => return self.start_watch(),
             Dialog::Update { url, .. } => {
                 self.dialog = None;
                 self.open_release_page(&url);

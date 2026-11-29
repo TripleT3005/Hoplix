@@ -13,6 +13,7 @@ use crate::preview::PreviewMessage;
 use crate::settings::Layout;
 use crate::transfers::DropTarget;
 use crate::ui::Choice;
+use crate::watch::WatchMessage;
 use crate::{format, local_time, theme, ui};
 
 // Constants
@@ -333,8 +334,28 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         .into_iter()
         .map(|(value, label)| Choice { value, label })
         .collect();
+    let watching = app.watch.as_ref().is_some_and(|watch| watch.involves(id));
+    let extra = vec![if watching {
+        PaneAction::new(
+            strings.get("command.stop_watch"),
+            Some(Message::Watch(WatchMessage::Stop)),
+        )
+    } else {
+        PaneAction::new(
+            strings.get("command.watch"),
+            ready.then_some(Message::Watch(WatchMessage::Open(Some(id)))),
+        )
+    }];
     let actions = responsive(move |size| {
-        action_row(app, id, &actions, &destinations, can_transfer, size.width)
+        action_row(
+            app,
+            id,
+            &actions,
+            &extra,
+            &destinations,
+            can_transfer,
+            size.width,
+        )
     })
     .height(Length::Shrink);
 
@@ -396,6 +417,7 @@ fn action_row<'a>(
     app: &'a Hoplix,
     id: TabId,
     actions: &[PaneAction],
+    extra: &[PaneAction],
     destinations: &[Choice<TabId>],
     can_transfer: bool,
     width: f32,
@@ -406,7 +428,7 @@ fn action_row<'a>(
         widths.push(DESTINATION_WIDTH);
     }
     let needed = |shown: usize| {
-        let overflow = if shown < widths.len() {
+        let overflow = if shown < widths.len() || !extra.is_empty() {
             OVERFLOW_WIDTH + ACTION_SPACING
         } else {
             0.0
@@ -480,6 +502,14 @@ fn action_row<'a>(
                     }),
                 ));
             }
+        }
+    }
+    if !extra.is_empty() {
+        if !hidden.is_empty() {
+            hidden.push(ui::menu::separator());
+        }
+        for action in extra {
+            hidden.push(ui::menu::item(action.label.clone(), action.message.clone()));
         }
     }
     if !hidden.is_empty() {
