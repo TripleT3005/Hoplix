@@ -320,6 +320,27 @@ pub fn tab(theme: &Theme, status: button::Status, active: bool) -> button::Style
     }
 }
 
+pub fn navigation_entry(theme: &Theme, status: button::Status, active: bool) -> button::Style {
+    let palette = theme.extended_palette();
+    let (background, text_color) = match (active, status) {
+        (true, _) => (Some(palette.primary.weak.color), palette.primary.weak.text),
+        (false, button::Status::Hovered | button::Status::Pressed) => (
+            Some(palette.background.strong.color),
+            palette.background.strong.text,
+        ),
+        (false, _) => (None, palette.background.base.text),
+    };
+    button::Style {
+        background: background.map(Background::Color),
+        text_color,
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        ..button::Style::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

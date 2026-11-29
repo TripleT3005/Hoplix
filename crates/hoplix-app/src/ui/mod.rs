@@ -5,6 +5,7 @@ mod dialog;
 mod edits;
 mod exchange;
 mod file_list;
+mod folder_chooser;
 pub mod menu;
 mod palette;
 mod preview;
@@ -36,6 +37,8 @@ const BUTTON_CHAR_WIDTH: f32 = 16.0 * 0.6;
 pub use dialog::{dialog_input_id, focus_id, focus_input};
 #[cfg(test)]
 pub use file_list::UP_LABEL;
+#[cfg(test)]
+pub use folder_chooser::PATH_INPUT_ID as FOLDER_CHOOSER_PATH_ID;
 #[cfg(test)]
 pub use settings_page::SCROLL_ID as SETTINGS_SCROLL_ID;
 #[cfg(test)]

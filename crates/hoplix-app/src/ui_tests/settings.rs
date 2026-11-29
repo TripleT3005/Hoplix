@@ -6,6 +6,7 @@ use hoplix_core::{RetryPolicy, SpeedLimits};
 use super::*;
 use crate::app::Page;
 use crate::settings::{RateUnit, SpeedLimit, ThemePreference};
+use crate::settings_navigation::Section;
 
 // Helpers
 
@@ -288,4 +289,188 @@ fn saved_transfer_settings_apply_at_start() {
             delay: Duration::from_secs(20),
         }
     );
+}
+
+// Navigation
+
+const HEADING_TOP: f32 = 24.0;
+const NARROW: Size = Size::new(760.0, 560.0);
+const SHORT: Size = Size::new(1280.0, 700.0);
+
+#[derive(Clone)]
+struct PageScroll {
+    viewport: Rectangle,
+    offset: f32,
+    max: f32,
+}
+
+fn page_scroll(harness: &mut Harness) -> PageScroll {
+    let wanted = widget::Id::new(SETTINGS_SCROLL_ID);
+    harness
+        .search(
+            move |candidate: Candidate<'_>| match candidate {
+                Candidate::Scrollable {
+                    id: Some(id),
+                    bounds,
+                    content_bounds,
+                    translation,
+                    ..
+                } if *id == wanted => Some(PageScroll {
+                    viewport: bounds,
+                    offset: translation.y,
+                    max: (content_bounds.height - bounds.height).max(0.0),
+                }),
+                _ => None,
+            },
+            false,
+        )
+        .pop()
+        .expect("the settings page is not scrollable")
+}
+
+fn heading(harness: &mut Harness, title: &str) -> Option<Rectangle> {
+    let left = page_scroll(harness).viewport.x;
+    harness
+        .find_all(title)
+        .into_iter()
+        .find(|bounds| bounds.x >= left)
+}
+
+fn wheel(harness: &mut Harness, pixels: f32) {
+    let viewport = page_scroll(harness).viewport;
+    harness.move_to(viewport.center());
+    harness.event(Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -pixels },
+    }));
+}
+
+fn assert_heading_on_top(harness: &mut Harness, title: &str) {
+    let scroll = page_scroll(harness);
+    let heading = heading(harness, title).unwrap_or_else(|| panic!("{title} is not visible"));
+    let top = heading.y - scroll.viewport.y;
+    let at_bottom = scroll.offset >= scroll.max - 1.0;
+    assert!(
+        (top - HEADING_TOP).abs() <= 1.5 || (at_bottom && top >= 0.0),
+        "{title} is {top} px below the top at offset {} of {}",
+        scroll.offset,
+        scroll.max
+    );
+}
+
+#[test]
+fn the_navigation_jumps_to_every_section() {
+    let mut harness = settings_page("navigation");
+    harness.resize(SHORT);
+    assert_eq!(harness.app.settings_navigation.active, Section::General);
+    let sections = [
+        ("Transfers", Section::Transfers),
+        ("Connections", Section::Connections),
+        ("Passwords", Section::Passwords),
+        ("Editing", Section::Editor),
+        ("Preview", Section::Preview),
+        ("Updates", Section::Updates),
+    ];
+    for (title, section) in sections {
+        harness.click(title);
+        harness.redraw();
+        assert_eq!(harness.app.settings_navigation.active, section, "{title}");
+        assert_heading_on_top(&mut harness, title);
+    }
+    for (title, _) in &sections[..3] {
+        harness.click(title);
+        let scroll = page_scroll(&mut harness);
+        let heading = heading(&mut harness, title).expect("the heading is not visible");
+        assert!(
+            (heading.y - scroll.viewport.y - HEADING_TOP).abs() <= 1.5,
+            "{title} {heading:?} {:?} {} {}",
+            scroll.viewport,
+            scroll.offset,
+            scroll.max
+        );
+        assert!(scroll.offset < scroll.max);
+    }
+
+    harness.click("General");
+    harness.redraw();
+    assert_eq!(page_scroll(&mut harness).offset, 0.0);
+    assert_eq!(harness.app.settings_navigation.active, Section::General);
+    assert!(harness.has("Settings"));
+
+    harness.pick("Language", 1);
+    harness.click("Passwörter");
+    harness.redraw();
+    assert_eq!(harness.app.settings_navigation.active, Section::Passwords);
+    assert_heading_on_top(&mut harness, "Passwörter");
+}
+
+#[test]
+fn the_highlight_follows_scrolling() {
+    let mut harness = settings_page("navigation-scroll");
+    harness.resize(SHORT);
+    let mut seen = vec![harness.app.settings_navigation.active];
+    for _ in 0..200 {
+        wheel(&mut harness, 60.0);
+        let active = harness.app.settings_navigation.active;
+        if seen.last() != Some(&active) {
+            seen.push(active);
+        }
+        let scroll = page_scroll(&mut harness);
+        if scroll.offset >= scroll.max {
+            break;
+        }
+    }
+    assert_eq!(seen.first(), Some(&Section::General));
+    assert_eq!(seen.last(), Some(&Section::Updates));
+    for section in [
+        Section::Transfers,
+        Section::Connections,
+        Section::Passwords,
+        Section::Editor,
+    ] {
+        assert!(seen.contains(&section), "{section:?} missing in {seen:?}");
+    }
+    let order = |section: &Section| Section::ALL.iter().position(|item| item == section);
+    assert!(
+        seen.windows(2)
+            .all(|pair| order(&pair[0]) < order(&pair[1]))
+    );
+
+    harness.click("Connections");
+    harness.redraw();
+    assert_eq!(harness.app.settings_navigation.active, Section::Connections);
+    wheel(&mut harness, -100.0);
+    assert_eq!(harness.app.settings_navigation.active, Section::Transfers);
+    harness.scroll_settings(0.0);
+    harness.redraw();
+    assert_eq!(harness.app.settings_navigation.active, Section::General);
+}
+
+#[test]
+fn narrow_windows_show_a_section_picker_instead() {
+    let mut harness = settings_page("navigation-narrow");
+    let count = |harness: &mut Harness| {
+        harness
+            .texts()
+            .iter()
+            .filter(|text| *text == "Passwords")
+            .count()
+    };
+    assert_eq!(count(&mut harness), 2);
+
+    harness.resize(NARROW);
+    assert_eq!(count(&mut harness), 1);
+    let viewport = page_scroll(&mut harness).viewport;
+    assert!(viewport.x < 1.0 && viewport.width >= NARROW.width - 1.0);
+    let height = FONT_SIZE * LINE_HEIGHT + PICK_LIST_PADDING;
+    let picker = Point::new(viewport.center_x(), viewport.y - 1.0 - 12.0 - height / 2.0);
+    harness.pick_at(picker, 3, Section::ALL.len(), FONT_SIZE);
+    harness.redraw();
+    assert_eq!(harness.app.settings_navigation.active, Section::Passwords);
+    assert_heading_on_top(&mut harness, "Passwords");
+
+    wheel(&mut harness, 2000.0);
+    assert_eq!(harness.app.settings_navigation.active, Section::Updates);
+
+    harness.resize(VIEWPORT);
+    assert_eq!(count(&mut harness), 2);
 }

@@ -11,9 +11,15 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Added
 
 - *Sign in anonymously* on the *Connect* page and in the site editor for FTP and FTPS: Hoplix hides the user name and password fields, signs in as `anonymous` with the password `anonymous@`, saves no password, shows the sign-in as anonymous in recent connections and copies paths without a user name.
+- The site editor has a folder chooser for *Local folder* (*…*): it shows only folders, goes up and into folders, takes a typed path and lists the drives on Windows.
+- *Use current folder* fills *Local folder* with the folder of the active local tab and *Remote folder* with the folder of an open tab connected to the site.
 
 #### Changed
 
+- Site folders are now called groups (*New group*, *Group*), so they are not mixed up with folders on the server. The *Group* field offers the existing groups and takes a new name, which is created when you save; `/` makes subgroups. Existing site lists keep their folders as groups. `hoplix-cli` accepts `--group`; `--folder` still works.
+- Short hints in the site editor explain the group, the folder on the server and the local folder.
+- In the modern layout, connecting to a site with a local folder no longer opens another local tab each time: a local tab that already shows the folder is kept, otherwise one opens next to the server tab, and the server tab stays in front.
+- The settings page has a list of its sections on the left: a click scrolls to the section, and the section you are looking at is highlighted while you scroll. In narrow windows a section picker at the top replaces the list.
 - The top bar no longer shows the app name (the window title does). In a narrow window, the buttons that do not fit move into a **…** menu.
 - The bookmarks button is now a compact star (☆/★) with the tooltip “Bookmarks (Ctrl+B)”, leaving more room for the path field. Its menu is as wide as its entries.
 - The **Up** button is now an arrow (↑) like Back and Forward; the arrows show their shortcuts as tooltips.
@@ -33,9 +39,15 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Neu
 
 - *Anonym anmelden* auf der Seite *Verbinden* und im Servereditor für FTP und FTPS: Hoplix blendet Benutzername und Passwort aus, meldet sich als `anonymous` mit dem Passwort `anonymous@` an, speichert kein Passwort, zeigt die Anmeldung in den letzten Verbindungen als anonym und kopiert Pfade ohne Benutzernamen.
+- Der Servereditor hat eine Ordnerauswahl für *Lokaler Ordner* (*…*): Sie zeigt nur Ordner, geht nach oben und in Ordner hinein, nimmt einen eingetippten Pfad und listet unter Windows die Laufwerke.
+- *Aktuellen Ordner übernehmen* füllt *Lokaler Ordner* mit dem Ordner des aktiven lokalen Tabs und *Ordner auf dem Server* mit dem Ordner eines offenen Tabs, der mit dem Server verbunden ist.
 
 #### Geändert
 
+- Die Ordner der Serverliste heißen jetzt Gruppen (*Neue Gruppe*, *Gruppe*), damit man sie nicht mit Ordnern auf dem Server verwechselt. Das Feld *Gruppe* bietet die vorhandenen Gruppen an und nimmt einen neuen Namen, der beim Speichern angelegt wird; mit `/` entstehen Untergruppen. Vorhandene Serverlisten behalten ihre Ordner als Gruppen. `hoplix-cli` versteht `--group`; `--folder` funktioniert weiter.
+- Kurze Hinweise im Servereditor erklären die Gruppe, den Ordner auf dem Server und den lokalen Ordner.
+- In der modernen Ansicht öffnet das Verbinden mit einem Server mit lokalem Ordner nicht mehr jedes Mal einen weiteren lokalen Tab: Ein lokaler Tab, der den Ordner schon zeigt, bleibt, sonst öffnet sich einer neben dem Server-Tab, und der Server-Tab bleibt vorn.
+- Die Einstellungsseite hat links eine Liste ihrer Abschnitte: Ein Klick scrollt zum Abschnitt, und beim Scrollen ist der Abschnitt hervorgehoben, den du gerade siehst. In schmalen Fenstern ersetzt eine Abschnittsauswahl oben die Liste.
 - Die obere Leiste zeigt den Programmnamen nicht mehr (er steht im Fenstertitel). In einem schmalen Fenster wandern die Schaltflächen, die nicht mehr passen, in ein **…**-Menü.
 - Die Lesezeichen-Schaltfläche ist jetzt ein kompakter Stern (☆/★) mit dem Tooltip „Lesezeichen (Strg+B)“, damit das Pfadfeld mehr Platz hat. Ihr Menü ist so breit wie seine Einträge.
 - **Nach oben** ist jetzt ein Pfeil (↑) wie Zurück und Vorwärts; die Pfeile zeigen ihre Tastenkürzel als Tooltip.
