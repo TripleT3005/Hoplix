@@ -21,7 +21,7 @@ use crate::settings::{
 use crate::settings_navigation::{NavigationMessage, PAGE_PADDING, Section};
 use crate::theme;
 use crate::transfer_settings::TransferSetting;
-use crate::ui::Choice;
+use crate::ui::{Choice, accent};
 use crate::updates::{CheckState, UpdateMessage};
 
 // Constants
@@ -33,6 +33,7 @@ const NAVIGATION_WIDTH: f32 = 200.0;
 const NAVIGATION_MIN_WIDTH: f32 = 900.0;
 const LABEL_WIDTH: f32 = 160.0;
 const PICKER_WIDTH: f32 = 380.0;
+const ACCENT_EDITOR_WIDTH: f32 = 460.0;
 const ROW_SPACING: f32 = 12.0;
 const STACKED_SPACING: f32 = 6.0;
 const STACK_MAX_WIDTH: f32 = 720.0;
@@ -187,56 +188,62 @@ fn general(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
         .collect();
     let selected_layout = selected(&layouts, &app.settings.layout);
 
-    section(
-        strings,
-        Section::General,
-        stacked,
-        vec![
-            setting(
-                strings.get("settings.theme"),
-                pick_list(themes, selected_theme, |choice| {
-                    Message::ThemeSelected(choice.value)
-                })
-                .width(Length::Fill)
+    let mut rows = vec![
+        setting(
+            strings.get("settings.theme"),
+            pick_list(themes, selected_theme, |choice| {
+                Message::ThemeSelected(choice.value)
+            })
+            .width(Length::Fill)
+            .into(),
+        ),
+        field(strings.get("settings.accent"), accent::swatches(app)),
+    ];
+    if app.accent_editor.open {
+        rows.push(checkbox_row(
+            container(accent::editor(app))
+                .max_width(ACCENT_EDITOR_WIDTH)
                 .into(),
-            ),
-            setting(
-                strings.get("settings.language"),
-                pick_list(languages, selected_language, |choice| {
-                    Message::LanguageSelected(choice.value)
+        ));
+    }
+    rows.extend([
+        setting(
+            strings.get("settings.language"),
+            pick_list(languages, selected_language, |choice| {
+                Message::LanguageSelected(choice.value)
+            })
+            .width(Length::Fill)
+            .into(),
+        ),
+        setting(
+            strings.get("settings.layout"),
+            pick_list(layouts, selected_layout, |choice| {
+                Message::LayoutSelected(choice.value)
+            })
+            .width(Length::Fill)
+            .into(),
+        ),
+        checkbox_row(
+            checkbox(app.settings.show_permissions)
+                .label(strings.get("settings.column.permissions"))
+                .on_toggle(|shown| {
+                    Message::List(ListMessage::ColumnToggled(
+                        OptionalColumn::Permissions,
+                        shown,
+                    ))
                 })
-                .width(Length::Fill)
                 .into(),
-            ),
-            setting(
-                strings.get("settings.layout"),
-                pick_list(layouts, selected_layout, |choice| {
-                    Message::LayoutSelected(choice.value)
+        ),
+        checkbox_row(
+            checkbox(app.settings.show_owner)
+                .label(strings.get("settings.column.owner"))
+                .on_toggle(|shown| {
+                    Message::List(ListMessage::ColumnToggled(OptionalColumn::Owner, shown))
                 })
-                .width(Length::Fill)
                 .into(),
-            ),
-            checkbox_row(
-                checkbox(app.settings.show_permissions)
-                    .label(strings.get("settings.column.permissions"))
-                    .on_toggle(|shown| {
-                        Message::List(ListMessage::ColumnToggled(
-                            OptionalColumn::Permissions,
-                            shown,
-                        ))
-                    })
-                    .into(),
-            ),
-            checkbox_row(
-                checkbox(app.settings.show_owner)
-                    .label(strings.get("settings.column.owner"))
-                    .on_toggle(|shown| {
-                        Message::List(ListMessage::ColumnToggled(OptionalColumn::Owner, shown))
-                    })
-                    .into(),
-            ),
-        ],
-    )
+        ),
+    ]);
+    section(strings, Section::General, stacked, rows)
 }
 
 fn transfers(app: &Hoplix, stacked: bool) -> Element<'_, Message> {

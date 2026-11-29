@@ -1,3 +1,4 @@
+mod accent;
 mod anonymous;
 mod browser;
 mod columns;
