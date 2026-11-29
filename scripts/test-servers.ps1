@@ -146,7 +146,7 @@ function Import-TestEnvironment {
 }
 
 function Show-Status {
-    $services = Get-Services
+    $services = @(Get-Services)
     Invoke-Compose ps --all @services
     foreach ($service in $services) {
         if ($portDescriptions.ContainsKey($service)) {
@@ -165,7 +165,7 @@ function Start-Servers {
     foreach ($folder in Get-StateFolders) {
         New-Item -ItemType Directory -Force $folder | Out-Null
     }
-    $services = Get-Services
+    $services = @(Get-Services)
     Invoke-Compose up --detach --build --wait @services
     Show-Status
 }
@@ -176,7 +176,7 @@ switch ($Command) {
     }
     'stop' {
         Assert-NoStandaloneContainers
-        $services = Get-Services
+        $services = @(Get-Services)
         Invoke-Compose stop @services
         Show-Status
     }
@@ -188,13 +188,13 @@ switch ($Command) {
     }
     'rebuild' {
         Assert-NoStandaloneContainers
-        $services = Get-Services
+        $services = @(Get-Services)
         Invoke-Compose build --pull @services
         Invoke-Compose up --detach --wait --force-recreate @services
         Show-Status
     }
     'reset' {
-        $services = Get-Services
+        $services = @(Get-Services)
         $folders = Get-StateFolders
         $volumeNames = Get-VolumeNames
         $target = (@($services) + $volumeNames + $folders) -join ', '
