@@ -7,7 +7,8 @@ use hoplix_core::{
 };
 use iced::Task;
 
-use crate::app::{Dialog, Hoplix, MasterMode, Message, Page, SiteSelection};
+use crate::app::{Dialog, Hoplix, MasterMode, Message, Page, Pane, SiteSelection, Tab};
+use crate::folder_chooser::ChooserTarget;
 use crate::session::TabOrigin;
 use crate::site_exchange::ExportDialog;
 use crate::site_form::SiteForm;
@@ -37,7 +38,7 @@ impl Hoplix {
         match message {
             Message::SiteSelected(selection) => {
                 self.site_form = match &selection {
-                    SiteSelection::Site(id) => self.sites.get(id).map(SiteForm::edit),
+                    SiteSelection::Site(id) => self.edit_site_form(id),
                     SiteSelection::Folder(_) => None,
                 };
                 self.site_selection = Some(selection);
@@ -45,7 +46,7 @@ impl Hoplix {
             Message::SiteNew => {
                 let mut site = Site::new(self.strings.get("sites.new_name"));
                 site.folder = self.selected_folder();
-                self.site_form = Some(SiteForm::create(&site));
+                self.site_form = Some(self.with_groups(SiteForm::create(&site)));
                 self.site_selection = None;
             }
             Message::SiteFolderNew => {
@@ -64,7 +65,7 @@ impl Hoplix {
                         .format("sites.copy_name", &[("name", &original.name)]);
                     if let Some(copy) = self.sites.duplicate(&id.clone(), &name) {
                         self.save_sites();
-                        self.site_form = Some(SiteForm::edit(&copy));
+                        self.site_form = Some(self.with_groups(SiteForm::edit(&copy)));
                         self.site_selection = Some(SiteSelection::Site(copy.id));
                     }
                 }
@@ -99,10 +100,19 @@ impl Hoplix {
             }
             Message::SiteSave { connect } => return self.save_site(connect),
             Message::SiteEditCancelled => {
-                self.site_form = match &self.site_selection {
-                    Some(SiteSelection::Site(id)) => self.sites.get(id).map(SiteForm::edit),
+                self.site_form = match self.site_selection.clone() {
+                    Some(SiteSelection::Site(id)) => self.edit_site_form(&id),
                     _ => None,
                 };
+            }
+            Message::SiteChooseLocalPath => {
+                let start = self
+                    .site_form
+                    .as_ref()
+                    .map(|form| form.local_path.clone())
+                    .filter(|path| !path.trim().is_empty())
+                    .or_else(|| self.current_local_folder());
+                return self.open_folder_chooser(ChooserTarget::SiteLocalPath, start);
             }
             Message::SiteConnect(id) => return self.connect_site(&id),
             Message::SecretsLoaded(id, result) => return self.finish_secret_load(&id, result),
@@ -119,7 +129,8 @@ impl Hoplix {
                     host.to_string()
                 };
                 let site = Site::new(&name);
-                self.site_form = Some(SiteForm::from_connection(&site, &self.connect_form));
+                self.site_form =
+                    Some(self.with_groups(SiteForm::from_connection(&site, &self.connect_form)));
                 self.site_selection = None;
                 self.page = Page::Sites;
             }
@@ -681,7 +692,7 @@ impl Hoplix {
             .unwrap_or_default();
         self.sites.upsert(site.clone());
         self.save_sites();
-        self.site_form = Some(SiteForm::edit(&site));
+        self.site_form = Some(self.with_groups(SiteForm::edit(&site)));
         self.site_selection = Some(SiteSelection::Site(site.id.clone()));
 
         let new_names = site.saved_secret_names();
@@ -850,12 +861,22 @@ impl Hoplix {
 
     fn show_local_path(&mut self, remote_pane: usize, path: String) -> Task<Message> {
         if self.panes.len() < 2 {
+            let Some(pane) = self.panes.get(remote_pane) else {
+                return Task::none();
+            };
+            if pane
+                .tabs
+                .iter()
+                .any(|tab| tab.is_local() && tab.shows_folder(&path))
+            {
+                return Task::none();
+            }
             return self.open_local_tab(remote_pane, Some(path));
         }
         let other = usize::from(remote_pane == 0);
         let local = self.panes[other]
             .active_tab()
-            .filter(|tab| tab.title.is_none() && tab.file_system.label().is_none())
+            .filter(|tab| tab.is_local())
             .map(|tab| tab.id);
         let task = match local {
             Some(id) => self.navigate(id, path),
@@ -863,6 +884,46 @@ impl Hoplix {
         };
         self.focused_pane = remote_pane;
         task
+    }
+
+    pub(crate) fn current_local_folder(&self) -> Option<String> {
+        self.current_folder(Tab::is_local)
+    }
+
+    pub(crate) fn current_site_folder(&self, id: &str) -> Option<String> {
+        self.current_folder(|tab| tab.origin == TabOrigin::Site(id.to_string()))
+    }
+
+    fn current_folder(&self, wanted: impl Fn(&Tab) -> bool) -> Option<String> {
+        let panes: Vec<&Pane> = self
+            .panes
+            .get(self.focused_pane)
+            .into_iter()
+            .chain(
+                self.panes
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| *index != self.focused_pane)
+                    .map(|(_, pane)| pane),
+            )
+            .collect();
+        let usable = |tab: &&Tab| wanted(tab) && !tab.path.is_empty();
+        panes
+            .iter()
+            .filter_map(|pane| pane.active_tab())
+            .find(usable)
+            .or_else(|| panes.iter().flat_map(|pane| &pane.tabs).find(usable))
+            .map(|tab| tab.path.clone())
+    }
+
+    fn with_groups(&self, form: SiteForm) -> SiteForm {
+        form.with_groups(self.sites.all_folders())
+    }
+
+    fn edit_site_form(&self, id: &str) -> Option<SiteForm> {
+        self.sites
+            .get(id)
+            .map(|site| self.with_groups(SiteForm::edit(site)))
     }
 
     pub(crate) fn save_sites(&mut self) {

@@ -418,7 +418,7 @@ fn all_site_list_actions_fit_and_work_in_german() {
         &mut harness,
         &[
             "Neuer Server",
-            "Neuer Ordner",
+            "Neue Gruppe",
             "Verbinden",
             "Duplizieren",
             "Löschen",
@@ -441,7 +441,7 @@ fn all_site_list_actions_fit_in_english() {
         &mut harness,
         &[
             "New site",
-            "New folder",
+            "New group",
             "Connect",
             "Duplicate",
             "Delete",
@@ -524,6 +524,7 @@ fn s3_sites_are_edited_and_connected_with_their_bucket() {
         Some("demo-bucket".to_string())
     );
     harness.fill("Region", "eu-west-1");
+    harness.scroll(EDITOR_SCROLL_ID, 4000.0);
     harness.click("Save");
     let saved = stored(&harness).sites[0].clone();
     assert_eq!(saved.options.s3.bucket, "demo-bucket");
