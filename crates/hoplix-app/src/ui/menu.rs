@@ -1,7 +1,7 @@
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Shell, mouse, overlay, renderer};
-use iced::widget::{button, container, row, scrollable, text, tooltip};
+use iced::widget::{Space, button, container, row, scrollable, text, tooltip};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 
 use crate::app::{MenuId, MenuMessage, Message};
@@ -16,6 +16,8 @@ const ITEM_SIZE: u32 = 13;
 const DETAIL_SIZE: u32 = 11;
 const DETAIL_SPACING: f32 = 8.0;
 const ITEM_SPACING: f32 = 1.0;
+const SHORTCUT_SPACING: f32 = 24.0;
+const DISABLED_ALPHA: f32 = 0.5;
 
 // Builders
 
@@ -26,6 +28,24 @@ pub fn drop_down<'a>(
     Element::new(DropDown {
         anchor: anchor.into(),
         menu,
+        on_dismiss: Message::Menu(MenuMessage::Close),
+    })
+}
+
+pub fn context_area<'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_open: impl Fn(Point, bool) -> Option<Message> + 'a,
+    menu: Option<(Point, Element<'a, Message>)>,
+) -> Element<'a, Message> {
+    let (position, menu) = match menu {
+        Some((position, menu)) => (position, Some(menu)),
+        None => (Point::ORIGIN, None),
+    };
+    Element::new(ContextArea {
+        content: content.into(),
+        on_open: Box::new(on_open),
+        menu,
+        position,
         on_dismiss: Message::Menu(MenuMessage::Close),
     })
 }
@@ -82,6 +102,51 @@ pub fn detail_item<'a>(
     .style(theme::menu_item)
     .on_press(Message::Menu(MenuMessage::Choose(Box::new(message))))
     .into()
+}
+
+pub fn shortcut_item<'a>(
+    label: impl text::IntoFragment<'a>,
+    shortcut: Option<&'a str>,
+    message: Option<Message>,
+    highlighted: bool,
+) -> Element<'a, Message> {
+    let enabled = message.is_some();
+    let mut content = row![
+        text(label)
+            .size(ITEM_SIZE)
+            .wrapping(text::Wrapping::WordOrGlyph),
+        Space::new().width(Length::Fill),
+    ]
+    .spacing(SHORTCUT_SPACING)
+    .align_y(iced::Alignment::Center);
+    if let Some(shortcut) = shortcut {
+        content = content.push(
+            text(shortcut)
+                .size(DETAIL_SIZE)
+                .wrapping(text::Wrapping::None)
+                .style(move |theme: &Theme| {
+                    let mut style = text::secondary(theme);
+                    if !enabled {
+                        style.color = style.color.map(|color| color.scale_alpha(DISABLED_ALPHA));
+                    }
+                    style
+                }),
+        );
+    }
+    button(content)
+        .width(Length::Fill)
+        .padding(ITEM_PADDING)
+        .style(move |theme, status| {
+            let status = match status {
+                button::Status::Active if highlighted => button::Status::Hovered,
+                status => status,
+            };
+            theme::menu_item(theme, status)
+        })
+        .on_press_maybe(
+            message.map(|message| Message::Menu(MenuMessage::Choose(Box::new(message)))),
+        )
+        .into()
 }
 
 pub fn heading<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
@@ -250,6 +315,159 @@ impl Widget<Message, Theme, Renderer> for DropDown<'_> {
         }
         self.anchor.as_widget_mut().overlay(
             &mut anchor_tree[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+}
+
+// Context area
+
+struct ContextArea<'a> {
+    content: Element<'a, Message>,
+    on_open: Box<dyn Fn(Point, bool) -> Option<Message> + 'a>,
+    menu: Option<Element<'a, Message>>,
+    position: Point,
+    on_dismiss: Message,
+}
+
+impl Widget<Message, Theme, Renderer> for ContextArea<'_> {
+    fn children(&self) -> Vec<Tree> {
+        let mut children = vec![Tree::new(&self.content)];
+        children.extend(self.menu.as_ref().map(Tree::new));
+        children
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        match &self.menu {
+            Some(menu) => tree.diff_children(&[self.content.as_widget(), menu.as_widget()]),
+            None => tree.diff_children(&[self.content.as_widget()]),
+        }
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let captured = shell.is_event_captured();
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event
+            && let Some(position) = cursor.position_over(layout.bounds())
+        {
+            let on_item = !captured && shell.is_event_captured();
+            if let Some(message) = (self.on_open)(position, on_item) {
+                shell.publish(message);
+                shell.capture_event();
+            }
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let (content_tree, rest) = tree.children.split_at_mut(1);
+        if let (Some(menu), Some(menu_tree)) = (self.menu.as_mut(), rest.first_mut()) {
+            return Some(overlay::Element::new(Box::new(Menu {
+                content: menu,
+                tree: menu_tree,
+                anchor: Rectangle::new(self.position + translation, Size::ZERO),
+                on_dismiss: &self.on_dismiss,
+            })));
+        }
+        self.content.as_widget_mut().overlay(
+            &mut content_tree[0],
             layout,
             renderer,
             viewport,
@@ -434,7 +652,9 @@ impl overlay::Overlay<Message, Theme, Renderer> for Menu<'_, '_> {
         let x = if self.anchor.x + size.width <= bounds.width {
             self.anchor.x
         } else {
-            (self.anchor.x + self.anchor.width - size.width).max(0.0)
+            (self.anchor.x + self.anchor.width - size.width)
+                .min(bounds.width - size.width)
+                .max(0.0)
         };
         let y = if opens_below {
             below

@@ -3,9 +3,10 @@ use iced::widget::{
     Column, Row, Space, button, checkbox, column, container, mouse_area, row, rule, scrollable,
     text, text_input,
 };
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Point};
 
 use crate::app::{Hoplix, MenuId, MenuMessage, Message, Tab, TabId, TabMessage};
+use crate::context_menu::{ContextMessage, ContextTarget};
 use crate::file_list::{BookmarkChoice, BookmarksDialog, ListMessage};
 use crate::i18n::Strings;
 use crate::properties::{Loaded, PropertiesDialog, PropertiesMessage, SizeState};
@@ -140,6 +141,7 @@ pub fn results_view<'a>(
     tab: &'a Tab,
     results: &'a SearchResults,
     show_modified: bool,
+    menu: Option<(Point, Element<'a, Message>)>,
 ) -> Element<'a, Message> {
     let id = tab.id;
     let count = results.hits.len().to_string();
@@ -238,13 +240,20 @@ pub fn results_view<'a>(
         results.hits.iter().enumerate().map(|(index, hit)| {
             result_row(strings, id, results, (index, hit), marker, show_modified)
         });
-    view.push(header)
-        .push(
-            scrollable(Column::with_children(rows).padding(iced::Padding::ZERO.right(12)))
-                .id(ui::results_list_id(id))
-                .height(Length::Fill),
-        )
-        .into()
+    let list = scrollable(Column::with_children(rows).padding(iced::Padding::ZERO.right(12)))
+        .id(ui::results_list_id(id))
+        .height(Length::Fill);
+    let list = menu::context_area(
+        list,
+        move |position, on_hit| {
+            on_hit.then_some(Message::ContextMenu(ContextMessage::Open(
+                ContextTarget::Result(id),
+                position,
+            )))
+        },
+        menu,
+    );
+    view.push(header).push(list).into()
 }
 
 fn result_row<'a>(
@@ -311,6 +320,7 @@ fn result_row<'a>(
             .style(move |theme| theme::row(theme, selected, even)),
     )
     .on_press(Message::Search(SearchMessage::Select(id, index)))
+    .on_right_press(Message::ContextMenu(ContextMessage::ResultRow(id, index)))
     .on_double_click(Message::Search(SearchMessage::Reveal(id, index)))
     .into()
 }

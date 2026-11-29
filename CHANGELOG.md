@@ -4,6 +4,22 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Added
+
+- A right-click in the file list opens a context menu with the actions for the selection (Open, Edit, Preview, copy, download or upload targets, Rename, Delete, Copy path, Properties) or, on empty space, for the current folder; every entry shows its shortcut. The menu key and Shift+F10 open it from the keyboard. Search results and transfers have a context menu too.
+- The command palette offers *Edit site: <name>* for every saved site and opens it in the site editor.
+
+### Deutsch
+
+#### Neu
+
+- Ein Rechtsklick in die Dateiliste öffnet ein Kontextmenü mit den Aktionen für die Auswahl (Öffnen, Bearbeiten, Vorschau, Kopier-, Download- oder Upload-Ziele, Umbenennen, Löschen, Pfad kopieren, Eigenschaften) oder, auf einer freien Stelle, für den aktuellen Ordner; jeder Eintrag zeigt sein Kürzel. Die Menütaste und Umschalt+F10 öffnen es per Tastatur. Auch Suchergebnisse und Übertragungen haben ein Kontextmenü.
+- Die Befehlspalette bietet für jeden gespeicherten Server *Server bearbeiten: <Name>* an und öffnet ihn im Server-Editor.
+
 ## [0.6.2] – 2026-11-29
 
 ### English
