@@ -16,6 +16,7 @@ use iced::theme::Mode;
 use iced::widget::scrollable::Viewport;
 use iced::{Element, Point, Subscription, Task, Theme, window};
 
+use crate::appearance::{AccentEditor, AccentMessage};
 use crate::commands::{Action, Palette};
 use crate::compare::{CompareMessage, CompareState, SyncDialog};
 use crate::connect_form::{ConnectForm, Field};
@@ -194,6 +195,7 @@ pub enum Message {
     SystemThemeChanged(Mode),
     ShowPage(Page),
     ThemeSelected(ThemePreference),
+    Accent(AccentMessage),
     LanguageSelected(Option<String>),
     LayoutSelected(Layout),
     NewTab(usize),
@@ -299,6 +301,7 @@ pub enum TabMessage {
 
 pub struct Hoplix {
     pub settings: Settings,
+    pub accent_editor: AccentEditor,
     pub system_mode: Mode,
     pub languages: Vec<LanguageInfo>,
     pub strings: Strings,
@@ -567,6 +570,7 @@ impl Hoplix {
             .map(SecretBackend::detect)
             .unwrap_or_default();
         Self {
+            accent_editor: AccentEditor::new(settings.accent),
             system_mode: theme::mode_override().unwrap_or_default(),
             languages: Vec::new(),
             strings: Strings::default(),
@@ -638,7 +642,7 @@ impl Hoplix {
             ThemePreference::Light => Mode::Light,
             ThemePreference::Dark => Mode::Dark,
         };
-        theme::app_theme(mode)
+        theme::app_theme(mode, self.settings.accent)
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -708,6 +712,7 @@ impl Hoplix {
                 self.save_settings();
                 return self.apply_title_bar();
             }
+            Message::Accent(message) => return self.update_accent(message),
             Message::LanguageSelected(language) => {
                 self.settings.language = language;
                 self.strings = i18n::load(&i18n::resolve(
