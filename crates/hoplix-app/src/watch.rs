@@ -303,6 +303,7 @@ impl Hoplix {
         let upload_differences = dialog.upload_differences;
         Task::perform(
             async move {
+                hoplix_core::prepare_target(&remote).await?;
                 let snapshot = scan_in_background(root, options.clone()).await?;
                 let mut jobs = Vec::new();
                 if upload_differences {
@@ -422,7 +423,10 @@ impl Hoplix {
         let changes = watcher.poll(&snapshot, Instant::now(), |path| {
             !jobs.values().any(|busy| busy == path) && hoplix_core::can_read(root, path)
         });
-        if changes.iter().all(WatchChange::is_upload) {
+        if changes
+            .iter()
+            .all(|change| change.is_upload() && !change.path().contains('/'))
+        {
             self.queue_watch_changes(&changes, Vec::new());
             return Task::none();
         }
@@ -440,8 +444,8 @@ impl Hoplix {
     }
 
     fn queue_watch_changes(&mut self, changes: &[WatchChange], failures: Vec<(String, Error)>) {
-        for (path, error) in failures {
-            self.watch_failed(&path, &error);
+        for (path, error) in &failures {
+            self.watch_failed(path, error);
         }
         let Some(watch) = &self.watch else {
             return;
@@ -451,7 +455,9 @@ impl Hoplix {
             watch.remote.clone(),
             watch.site_limits.clone(),
         );
-        for change in changes.iter().filter(|change| change.is_upload()) {
+        for change in changes.iter().filter(|change| {
+            change.is_upload() && !failures.iter().any(|(path, _)| path == change.path())
+        }) {
             let path = change.path();
             match hoplix_core::upload_request(&local, &remote, path) {
                 Ok(request) => {

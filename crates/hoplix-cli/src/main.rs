@@ -588,6 +588,40 @@ fn change_line(change: &WatchChange) -> Option<String> {
     }
 }
 
+async fn initial_uploads(
+    local: &SyncEndpoint,
+    remote: &SyncEndpoint,
+    options: &WatchOptions,
+    queue: &TransferQueue,
+) -> Result<Vec<(JobId, String)>, String> {
+    let sync_options = SyncOptions {
+        compare: options.compare_options(),
+        direction: SyncDirection::LeftToRight,
+        mode: SyncMode::Update,
+        delete_extra: false,
+    }
+    .for_endpoints(local, remote);
+    let plan = hoplix_core::plan(local, remote, &sync_options)
+        .await
+        .map_err(describe)?;
+    for path in &plan.rejected {
+        warn_skipped(path);
+    }
+    println!("{}", plan_summary(&plan));
+    let copies: Vec<String> = plan
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            SyncAction::Copy { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    let ids = hoplix_core::execute_plan(&plan, local, remote, queue)
+        .await
+        .map_err(describe)?;
+    Ok(ids.into_iter().zip(copies).collect())
+}
+
 async fn watch(
     local: &str,
     target: &Opened,
@@ -599,7 +633,10 @@ async fn watch(
         return Err(format!("{local} is not a folder"));
     }
     let local_endpoint = SyncEndpoint::new(Arc::new(LocalFileSystem), local.to_string());
-    let remote = folder(target).await?;
+    let remote = SyncEndpoint::new(Arc::clone(&target.file_system), target.path.clone());
+    hoplix_core::prepare_target(&remote)
+        .await
+        .map_err(describe)?;
     let watch_options = watch_options(recursive, options);
     let interval = options
         .interval
@@ -620,6 +657,15 @@ async fn watch(
     let mut events = queue.subscribe();
     let driver = tokio::spawn(queue.clone().drive());
     let mut jobs: HashMap<JobId, String> = HashMap::new();
+    if options.initial_sync {
+        match initial_uploads(&local_endpoint, &remote, &watch_options, &queue).await {
+            Ok(started) => jobs.extend(started),
+            Err(error) => {
+                driver.abort();
+                return Err(error);
+            }
+        }
+    }
     let (mut uploaded, mut failed) = (0usize, 0usize);
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

@@ -120,6 +120,7 @@ pub struct Options {
     pub find: Option<String>,
     pub replace: Option<String>,
     pub interval: Option<u32>,
+    pub initial_sync: bool,
     pub retries: Option<u32>,
     pub retry_delay: Option<u32>,
     pub limit_download: Option<u64>,
@@ -221,6 +222,7 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
             "--mirror" => options.mirror = true,
             "--delete" => options.delete = true,
             "--dry-run" => options.dry_run = true,
+            "--initial-sync" => options.initial_sync = true,
             "--find" => options.find = Some(value("--find")?),
             "--replace" => options.replace = Some(value("--replace")?),
             "--interval" => {
@@ -335,6 +337,9 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     }
     if options.interval.is_some() && !watching {
         return Err("--interval only works with watch".to_string());
+    }
+    if options.initial_sync && !watching {
+        return Err("--initial-sync only works with watch".to_string());
     }
     if options.to_password_env.is_some() && !comparing && !matches!(command, Command::Copy { .. }) {
         return Err("--to-password-env only works with get, put, cp, compare and sync".to_string());
@@ -778,13 +783,16 @@ Commands:
                           shows old -> new, --dry-run renames nothing
   compare [-r] <a> <b>    Show the differences between two folders
   sync [-r] <from> <to>   Copy new and newer files so that <to> matches <from>
-  watch [-r] [--interval <s>] [--delete] [--exclude <pattern>] <local> <remote>
+  watch [-r] [--interval <s>] [--delete] [--initial-sync] [--exclude <pattern>]
+        <local> <remote>
                           Keep <remote> up to date: check the local folder every
                           2 seconds (--interval 1 to 60) and upload new and
                           changed files once they stop changing, until Ctrl+C;
                           -r includes subfolders, --delete also deletes on the
-                          server what was deleted locally. Ignored by default:
-                          *.tmp, ~$* and .git/ (--exclude replaces these)
+                          server what was deleted locally, --initial-sync first
+                          uploads everything that is new or newer locally.
+                          Missing folders on the server are created. Ignored by
+                          default: *.tmp, ~$* and .git/ (--exclude replaces these)
   sites                   List the sites saved in Hoplix
   sites export <file>     Save the site list to a file (without passwords unless
                           --include-passwords is given)
@@ -1077,6 +1085,7 @@ mod tests {
             "--interval",
             "5",
             "--delete",
+            "--initial-sync",
             "--exclude",
             "*.log",
             "site",
@@ -1093,8 +1102,14 @@ mod tests {
         );
         let options = invocation.options;
         assert_eq!(options.interval, Some(5));
-        assert!(options.delete);
+        assert!(options.delete && options.initial_sync);
         assert_eq!(options.exclude, ["*.log"]);
+        assert!(
+            !run(&["watch", "a", "b"])
+                .expect("valid")
+                .options
+                .initial_sync
+        );
         assert!(run(&["watch", "a", "b", "--limit-upload", "1M", "--verify"]).is_ok());
     }
 
@@ -1107,6 +1122,7 @@ mod tests {
         assert!(run(&["watch", "a", "b", "--mirror"]).is_err());
         assert!(run(&["watch", "a", "b", "--size-only"]).is_err());
         assert!(run(&["sync", "a", "b", "--interval", "2"]).is_err());
+        assert!(run(&["sync", "a", "b", "--initial-sync"]).is_err());
         assert!(run(&["compare", "a", "b", "--delete"]).is_err());
     }
 

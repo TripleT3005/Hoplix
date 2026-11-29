@@ -4,8 +4,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::sync::{copy_request, create_directory, delete_entry};
-use crate::{CompareOptions, Error, Pattern, SyncEndpoint, TransferRequest, is_safe_name};
+use crate::sync::{copy_request, delete_entry};
+use crate::{
+    CompareOptions, Error, Pattern, SyncEndpoint, TransferRequest, create_directory_all,
+    is_safe_name,
+};
 
 // Constants
 
@@ -361,24 +364,56 @@ impl Watcher {
 
 // Applying
 
+pub async fn prepare_target(remote: &SyncEndpoint) -> crate::Result<()> {
+    create_directory_all(remote.file_system.as_ref(), &remote.path).await
+}
+
 pub async fn apply_structure(
     changes: &[WatchChange],
     remote: &SyncEndpoint,
 ) -> Vec<(String, Error)> {
     let mut failures = Vec::new();
+    let mut folders = HashMap::new();
     for change in changes {
         let result = match change {
-            WatchChange::CreateDirectory(path) => create_directory(remote, path).await,
+            WatchChange::CreateDirectory(path) => ensure_folder(remote, path, &mut folders).await,
             WatchChange::Delete { path, is_directory } => {
                 delete_entry(remote, path, *is_directory).await
             }
-            WatchChange::Upload { .. } => continue,
+            WatchChange::Upload { path, .. } => match parent(path) {
+                Some(parent) => ensure_folder(remote, parent, &mut folders).await,
+                None => continue,
+            },
         };
         if let Err(error) = result {
             failures.push((change.path().to_string(), error));
         }
     }
     failures
+}
+
+async fn ensure_folder(
+    remote: &SyncEndpoint,
+    path: &str,
+    folders: &mut HashMap<String, crate::Result<()>>,
+) -> crate::Result<()> {
+    if let Some(result) = folders.get(path) {
+        return result.clone();
+    }
+    let result = match remote.resolve(path) {
+        Ok(full) => create_directory_all(remote.file_system.as_ref(), &full).await,
+        Err(error) => Err(error),
+    };
+    if result.is_ok() {
+        let mut ancestor = Some(path);
+        while let Some(folder) = ancestor {
+            folders.insert(folder.to_string(), Ok(()));
+            ancestor = parent(folder);
+        }
+    } else {
+        folders.insert(path.to_string(), result.clone());
+    }
+    result
 }
 
 pub fn upload_request(
@@ -758,6 +793,82 @@ mod tests {
         );
         assert!(upload_request(&local, &remote, "../a.txt").is_err());
         assert!(upload_request(&local, &remote, "docs/../../a.txt").is_err());
+        fs::remove_dir_all(&directory).expect("cleaning up failed");
+    }
+    #[tokio::test]
+    async fn uploads_into_folders_that_existed_at_the_start_create_them_on_the_server() {
+        let directory = temporary_directory("parents");
+        let local_root = directory.join("local");
+        let remote_root = directory.join("remote");
+        fs::create_dir_all(local_root.join("sub")).expect("creating failed");
+        fs::create_dir_all(&remote_root).expect("creating failed");
+        let local = SyncEndpoint::new(Arc::new(LocalFileSystem), local_root.to_string_lossy());
+        let remote = SyncEndpoint::new(Arc::new(LocalFileSystem), remote_root.to_string_lossy());
+        let initial = scan(&local_root, &WatchOptions::default()).expect("scanning failed");
+        let mut watcher = Watcher::new(options(false), &initial);
+        fs::write(remote_root.join("sub"), "x").expect("writing failed");
+        fs::create_dir_all(local_root.join("sub").join("new")).expect("creating failed");
+        fs::write(local_root.join("sub").join("deep.txt"), "abc").expect("writing failed");
+        fs::write(local_root.join("sub").join("other.txt"), "de").expect("writing failed");
+        let clock = Clock(Instant::now());
+        let current = scan(&local_root, &WatchOptions::default()).expect("scanning failed");
+        watcher.poll(&current, clock.after(0), always);
+        let changes = watcher.poll(&current, clock.after(2), always);
+        assert_eq!(changes.len(), 3);
+        let failures = apply_structure(&changes, &remote).await;
+        assert_eq!(
+            failures
+                .iter()
+                .map(|(path, error)| (path.as_str(), error.kind()))
+                .collect::<Vec<_>>(),
+            [
+                ("sub/new", ErrorKind::NotADirectory),
+                ("sub/deep.txt", ErrorKind::NotADirectory),
+                ("sub/other.txt", ErrorKind::NotADirectory),
+            ]
+        );
+        fs::remove_file(remote_root.join("sub")).expect("deleting failed");
+        fs::write(local_root.join("sub").join("deep.txt"), "abcd").expect("writing failed");
+        let edited = scan(&local_root, &WatchOptions::default()).expect("scanning failed");
+        watcher.poll(&edited, clock.after(4), always);
+        let retried = watcher.poll(&edited, clock.after(6), always);
+        assert_eq!(
+            retried.iter().map(WatchChange::path).collect::<Vec<_>>(),
+            ["sub/deep.txt"]
+        );
+        assert!(apply_structure(&retried, &remote).await.is_empty());
+        assert!(remote_root.join("sub").is_dir());
+        let request = upload_request(&local, &remote, "sub/deep.txt").expect("a request");
+        assert!(Path::new(&request.target_directory).is_dir());
+        let nested = [
+            WatchChange::CreateDirectory("one/two".to_string()),
+            upload("three/four/five.txt", file(1, 0)),
+            upload("../six/seven.txt", file(1, 0)),
+        ];
+        let failures = apply_structure(&nested, &remote).await;
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].0, "../six/seven.txt");
+        assert!(remote_root.join("one").join("two").is_dir());
+        assert!(remote_root.join("three").join("four").is_dir());
+        assert!(!directory.join("six").exists());
+        fs::remove_dir_all(&directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test]
+    async fn a_missing_server_folder_is_created_when_watching_starts() {
+        let directory = temporary_directory("target");
+        let missing = directory.join("remote").join("inner");
+        let remote = SyncEndpoint::new(Arc::new(LocalFileSystem), missing.to_string_lossy());
+        assert_eq!(prepare_target(&remote).await, Ok(()));
+        assert!(missing.is_dir());
+        assert_eq!(prepare_target(&remote).await, Ok(()));
+        let blocked = directory.join("file.txt");
+        fs::write(&blocked, "x").expect("writing failed");
+        let remote = SyncEndpoint::new(Arc::new(LocalFileSystem), blocked.to_string_lossy());
+        assert_eq!(
+            prepare_target(&remote).await.map_err(|error| error.kind()),
+            Err(ErrorKind::NotADirectory)
+        );
         fs::remove_dir_all(&directory).expect("cleaning up failed");
     }
 }
