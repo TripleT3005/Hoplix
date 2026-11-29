@@ -220,7 +220,7 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
             }
             "--verify" => options.verify = true,
             "--include-passwords" => options.include_passwords = true,
-            "--folder" => options.folder = Some(value("--folder")?),
+            "--group" | "--folder" => options.folder = Some(value(argument.as_str())?),
             "--depth" => {
                 let depth = number("--depth", &value("--depth")?, 1, u32::MAX)?;
                 options.depth = Some(usize::try_from(depth).unwrap_or(usize::MAX));
@@ -297,7 +297,7 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     }
     let exchanging = matches!(command, Command::ExportSites(_) | Command::ImportSites(_));
     if options.folder.is_some() && !exchanging {
-        return Err("--folder only works with sites export and sites import".to_string());
+        return Err("--group only works with sites export and sites import".to_string());
     }
     if options.include_passwords {
         if !matches!(command, Command::ExportSites(_)) {
@@ -662,7 +662,7 @@ When an SSH server asks for more, such as a one-time code, hoplix-cli asks on
 the terminal; without --key, --agent or --password-env all of the server's
 questions are asked there. --password-env answers the 'Password:' question
 once per attempt, also when the server starts over after a wrong code.
-Saved sites are targets too: site://<name>/path (encode / in folder/name as %2F).
+Saved sites are targets too: site://<name>/path (encode / in group/name as %2F).
 They use the saved password or passphrase unless you pass --password-env or --key.
 S3 buckets are targets like s3://bucket/folder/file (Amazon S3 or a compatible
 server, see S3 below). Folders are key prefixes ending in /.
@@ -740,9 +740,9 @@ Transfers:
                             sides offer, otherwise the size)
 
 Site lists:
-  --folder <name>           sites export: only export this folder;
-                            sites import: put the sites into this folder
-                            (default: Imported <date>)
+  --group <name>            sites export: only export this group of sites;
+                            sites import: put the sites into this group
+                            (default: Imported <date>; --folder also works)
   --include-passwords       sites export: also export the saved passwords; the file
                             is then encrypted with the password from --password-env
   --password-env <name>     sites export and import: the password of an encrypted
@@ -1019,7 +1019,9 @@ mod tests {
             invocation.options.password_env.as_deref(),
             Some("EXPORT_PASSWORD")
         );
-        let invocation = run(&["sites", "import", "list.hoplix-sites"]).expect("valid");
+        let invocation =
+            run(&["sites", "import", "list.hoplix-sites", "--group", "Old"]).expect("valid");
+        assert_eq!(invocation.options.folder.as_deref(), Some("Old"));
         assert_eq!(
             invocation.command,
             Command::ImportSites(PathBuf::from("list.hoplix-sites"))
@@ -1038,6 +1040,7 @@ mod tests {
             ],
             &["ls", "a", "--folder", "Work"],
             &["sites", "--folder", "Work"],
+            &["sites", "--group", "Work"],
         ] {
             assert!(run(arguments).is_err(), "{arguments:?}");
         }

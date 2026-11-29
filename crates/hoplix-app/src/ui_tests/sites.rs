@@ -55,7 +55,7 @@ fn stored(harness: &Harness) -> Vec<Site> {
 fn folders_and_sites_are_created_and_saved() {
     let mut harness = sites_page("create", Vec::new());
     assert!(harness.contains("No saved sites yet"));
-    harness.click("New folder");
+    harness.click("New group");
     assert!(matches!(
         harness.app.dialog,
         Some(Dialog::NewSiteFolder { .. })

@@ -22,6 +22,7 @@ use crate::connect_form::{ConnectForm, Field};
 use crate::edits::{EditMessage, Edits, Opener};
 use crate::file_drop::FileDrop;
 use crate::file_list::{BookmarksDialog, ListMessage, ListState};
+use crate::folder_chooser::{ChooserMessage, FolderChooser};
 use crate::i18n::{self, LanguageInfo, Strings};
 use crate::preview::{PreviewMessage, PreviewState};
 use crate::prompts::{PromptBroker, PromptDialog, PromptMessage, PromptQueue};
@@ -160,6 +161,7 @@ pub enum Dialog {
     Properties(Box<PropertiesDialog>),
     Bookmarks(Box<BookmarksDialog>),
     Prompt(Box<PromptDialog>),
+    FolderChooser(Box<FolderChooser>),
 }
 
 #[derive(Debug, Clone)]
@@ -193,6 +195,7 @@ pub enum Message {
         connect: bool,
     },
     SiteEditCancelled,
+    SiteChooseLocalPath,
     SiteConnect(String),
     SecretsLoaded(String, Result<Vec<(String, Option<String>)>, Error>),
     SecretStored(String, Result<(), Error>),
@@ -246,6 +249,7 @@ pub enum Message {
     Properties(PropertiesMessage),
     Preview(PreviewMessage),
     Prompt(PromptMessage),
+    FolderChooser(ChooserMessage),
     SettingsNavigation(NavigationMessage),
 }
 
@@ -384,6 +388,19 @@ impl Pane {
 }
 
 impl Tab {
+    pub(crate) fn is_local(&self) -> bool {
+        self.title.is_none() && self.file_system.label().is_none()
+    }
+
+    pub(crate) fn shows_folder(&self, path: &str) -> bool {
+        let shown = if self.path.is_empty() {
+            self.start_path.as_deref().unwrap_or_default()
+        } else {
+            &self.path
+        };
+        same_folder(shown, path)
+    }
+
     pub fn selected_entry(&self) -> Option<&Entry> {
         match self.selection.as_slice() {
             [index] => self.entries.get(*index),
@@ -445,6 +462,7 @@ impl Dialog {
             Self::ImportSites(dialog) => dialog.can_confirm(),
             Self::Search(dialog) => dialog.can_start(),
             Self::Properties(dialog) => dialog.can_confirm(),
+            Self::FolderChooser(dialog) => dialog.can_confirm(),
             Self::Bookmarks(_) | Self::Prompt(_) => true,
             Self::Delete { .. }
             | Self::Conflict { .. }
@@ -773,6 +791,7 @@ impl Hoplix {
             Message::Properties(message) => return self.update_properties(message),
             Message::Preview(message) => return self.update_preview(message),
             Message::Prompt(message) => return self.update_prompt(message),
+            Message::FolderChooser(message) => return self.update_folder_chooser(message),
             Message::SettingsNavigation(message) => {
                 return self.update_settings_navigation(message);
             }
@@ -1160,6 +1179,7 @@ impl Hoplix {
                 return self.start_search(&search);
             }
             Dialog::Properties(_) => return self.confirm_properties(),
+            Dialog::FolderChooser(chooser) => return self.confirm_folder_chooser(&chooser),
             Dialog::Bookmarks(bookmarks) => {
                 self.dialog = None;
                 self.confirm_bookmarks(&bookmarks);
@@ -1484,6 +1504,24 @@ impl Operation {
 }
 
 // Helpers
+
+pub(crate) fn same_folder(a: &str, b: &str) -> bool {
+    let trim = |path: &str| {
+        let trimmed = path.trim().trim_end_matches(['/', '\\']);
+        if trimmed.is_empty() || trimmed.ends_with(':') {
+            path.trim().to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    let (a, b) = (trim(a), trim(b));
+    !a.is_empty()
+        && if cfg!(windows) {
+            a.eq_ignore_ascii_case(&b)
+        } else {
+            a == b
+        }
+}
 
 fn is_absolute(path: &str) -> bool {
     path.starts_with('/') || std::path::Path::new(path).is_absolute()

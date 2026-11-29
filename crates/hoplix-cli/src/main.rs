@@ -1184,7 +1184,7 @@ fn find_site<'a>(sites: &'a SiteList, target: &SiteTarget) -> Result<&'a Site, S
         } else {
             let names: Vec<String> = matches.iter().map(|site| site.display_path()).collect();
             format!(
-                "several sites are called {}: {}. Use folder/name (with %2F) instead",
+                "several sites are called {}: {}. Use group/name (with %2F) instead",
                 target.reference,
                 names.join(", ")
             )
@@ -1297,7 +1297,7 @@ async fn export_sites(file: &Path, options: &Options) -> Result<(), String> {
         Some(folder) => {
             let folder = hoplix_core::normalize_folder(folder);
             if !sites.all_folders().contains(&folder) {
-                return Err(format!("there is no site folder called {folder}"));
+                return Err(format!("there is no site group called {folder}"));
             }
             ExportScope::Folder(folder)
         }

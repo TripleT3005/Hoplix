@@ -16,6 +16,7 @@ mod routes;
 mod search_transfers;
 mod secrets;
 mod settings;
+mod site_editor;
 mod site_manager;
 mod sites;
 mod updates;
