@@ -16,6 +16,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch [-r] [--interval <s>] [--delete] [--exclude <pattern>] <local> <remote>` does the same on the command line until Ctrl+C and prints one line per upload.
 - Generate SSH keys (Ed25519, optionally with a passphrase) in the site editor and on the connect page, and put the public key on an SFTP or SCP server with one click; `hoplix-cli keygen` and `hoplix-cli copy-id` do the same on the command line.
 - Choose an accent colour under *Settings → General → Accent colour*: eight swatches with matching shades for light and dark mode, or your own colour as `#RRGGBB` or with hue, saturation and lightness sliders. Hoplix derives the shades for buttons, selected rows, tabs and menus and always keeps text on the accent colour readable. The colour changes at once without a restart.
+- **Settings → Keyboard shortcuts** lets you change, remove, add (up to two per action) and reset keyboard shortcuts, with a search field, a warning when a combination is already taken and *Replace* to move it. Actions without a default shortcut, such as *Settings*, switching the layout or *Keep server folder up to date…*, can get one too. Menus, the command palette and tooltips show the current keys with German modifier names (Strg, Umschalt) in German.
 
 #### Changed
 
@@ -32,6 +33,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch [-r] [--interval <s>] [--delete] [--exclude <Muster>] <lokal> <Server>` macht dasselbe auf der Kommandozeile bis Strg+C und gibt pro Upload eine Zeile aus.
 - SSH-Schlüssel (Ed25519, optional mit Passphrase) im Servereditor und auf der Verbindungsseite erzeugen und den öffentlichen Schlüssel mit einem Klick auf einen SFTP- oder SCP-Server übertragen; `hoplix-cli keygen` und `hoplix-cli copy-id` tun dasselbe auf der Kommandozeile.
 - Akzentfarbe unter *Einstellungen → Allgemein → Akzentfarbe* wählen: acht Farbfelder mit passenden Tönen für den hellen und dunklen Modus oder eine eigene Farbe als `#RRGGBB` oder mit Reglern für Farbton, Sättigung und Helligkeit. Hoplix leitet die Töne für Schaltflächen, ausgewählte Zeilen, Tabs und Menüs ab und hält Text auf der Akzentfarbe immer lesbar. Die Farbe wechselt sofort, ohne Neustart.
+- Unter **Einstellungen → Tastenkürzel** änderst, entfernst, ergänzt (bis zu zwei pro Aktion) und setzt du Tastenkürzel zurück, mit Suchfeld, einem Hinweis, wenn eine Kombination schon vergeben ist, und *Ersetzen*, um sie zu übernehmen. Auch Aktionen ohne Vorgabe-Kürzel, etwa *Einstellungen*, der Wechsel der Ansicht oder *Server-Ordner aktuell halten …*, können eins bekommen. Menüs, Befehlspalette und Tooltips zeigen die aktuellen Tasten, auf Deutsch mit Strg und Umschalt.
 
 #### Geändert
 

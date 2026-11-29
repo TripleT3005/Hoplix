@@ -14,6 +14,7 @@ mod palette;
 mod preview;
 mod quick_connect;
 mod settings_page;
+mod shortcut_settings;
 mod sites_page;
 mod transfers;
 mod watch;

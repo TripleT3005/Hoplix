@@ -29,6 +29,8 @@ mod search;
 mod session;
 mod settings;
 mod settings_navigation;
+mod shortcut_editor;
+mod shortcuts;
 mod site_actions;
 mod site_exchange;
 mod site_form;

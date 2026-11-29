@@ -7,6 +7,7 @@ use hoplix_core::update::{self, Version};
 
 use crate::accent::Accent;
 use crate::preview::DEFAULT_LIMIT_MIB;
+use crate::shortcuts::{self, Keymap};
 use hoplix_core::{
     ChecksumMode, DEFAULT_HISTORY_LIMIT, DEFAULT_PARALLELISM, DEFAULT_RETRIES, DEFAULT_RETRY_DELAY,
     MAX_HISTORY_LIMIT, RetryPolicy, SpeedLimits, key_value,
@@ -85,6 +86,7 @@ pub struct Settings {
     pub show_permissions: bool,
     pub show_owner: bool,
     pub portable_keyring: bool,
+    pub shortcuts: Keymap,
 }
 
 impl Default for Settings {
@@ -118,6 +120,7 @@ impl Default for Settings {
             show_permissions: false,
             show_owner: false,
             portable_keyring: false,
+            shortcuts: Keymap::default(),
         }
     }
 }
@@ -356,14 +359,21 @@ impl Settings {
                         settings.portable_keyring = enabled;
                     }
                 }
-                _ => {}
+                key => {
+                    if let Some(id) = key.strip_prefix(shortcuts::SETTING_PREFIX)
+                        && let Err(error) = settings.shortcuts.load_entry(id, &value)
+                    {
+                        eprintln!("hoplix: ignoring {key} in {FILE_NAME}: {error}");
+                    }
+                }
             }
         }
+        settings.shortcuts = settings.shortcuts.without_duplicates();
         settings
     }
 
     pub fn to_text(&self) -> String {
-        key_value::write(&[
+        let mut text = key_value::write(&[
             ("theme", self.theme.key().to_string()),
             ("accent", self.accent.key()),
             ("language", self.language.clone().unwrap_or_default()),
@@ -432,7 +442,14 @@ impl Settings {
             ("column_permissions", self.show_permissions.to_string()),
             ("column_owner", self.show_owner.to_string()),
             ("portable_keyring", self.portable_keyring.to_string()),
-        ])
+        ]);
+        let shortcuts = self.shortcuts.entries();
+        let pairs: Vec<(&str, String)> = shortcuts
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.clone()))
+            .collect();
+        text.push_str(&key_value::write(&pairs));
+        text
     }
 
     // Storage
@@ -495,6 +512,7 @@ mod tests {
             show_permissions: true,
             show_owner: true,
             portable_keyring: true,
+            shortcuts: Keymap::default(),
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
         assert!(settings.to_text().contains("update_check = off"));
@@ -574,6 +592,29 @@ mod tests {
                 delay: Duration::from_secs(4),
             }
         );
+    }
+
+    #[test]
+    fn changed_shortcuts_are_stored_and_broken_ones_ignored() {
+        let mut settings = Settings::default();
+        let copy_path = crate::shortcuts::bindable_by_id("file.copy_path").expect("unknown id");
+        let shortcut = crate::shortcuts::Shortcut::parse("Ctrl+Alt+C").expect("no shortcut");
+        settings.shortcuts.assign(copy_path, vec![shortcut]);
+        let text = settings.to_text();
+        assert!(text.contains("shortcut.file.copy_path = Ctrl+Alt+C\n"));
+        assert_eq!(text.matches("shortcut.").count(), 1);
+        assert_eq!(Settings::parse(&text), settings);
+        assert!(!Settings::default().to_text().contains("shortcut."));
+
+        let parsed = Settings::parse(
+            "shortcut.file.rename = Ctrl+Nonsense\nshortcut.nothing = F9\n\
+             shortcut.file.delete = F6, F7, F8\nshortcut.folder.compare =\n",
+        );
+        let compare = crate::shortcuts::bindable_by_id("folder.compare").expect("unknown id");
+        assert!(parsed.shortcuts.bindings(compare).is_empty());
+        let rename = crate::shortcuts::bindable_by_id("file.rename").expect("unknown id");
+        assert_eq!(parsed.shortcuts.bindings(rename), rename.defaults);
+        assert_eq!(parsed.shortcuts.entries().len(), 1);
     }
 
     #[test]

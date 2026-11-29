@@ -4,6 +4,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length};
 
 use crate::app::{Hoplix, Message};
+use crate::commands::Action;
 use crate::folder_chooser::{ChooserMessage, ChooserState, FolderChooser};
 use crate::{theme, ui};
 
@@ -21,7 +22,10 @@ pub fn body<'a>(app: &'a Hoplix, chooser: &'a FolderChooser) -> Element<'a, Mess
     let up = button(text(ui::file_list::UP_LABEL).center())
         .style(theme::secondary_button)
         .on_press_maybe((!chooser.path.is_empty()).then_some(wrap(ChooserMessage::Up)));
-    let up = ui::menu::tip(up, strings.get("browser.up.tooltip"));
+    let up = ui::menu::tip(
+        up,
+        app.with_shortcut(strings.get("browser.up.tooltip"), &Action::Up),
+    );
     let path = text_input(strings.get("browser.path"), &chooser.path_input)
         .id(PATH_INPUT_ID)
         .on_input(move |value| wrap(ChooserMessage::PathEdited(value)))

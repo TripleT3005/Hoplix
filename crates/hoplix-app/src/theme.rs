@@ -192,6 +192,10 @@ pub fn warning(theme: &Theme) -> container::Style {
     tinted(theme, theme.extended_palette().warning.base.color)
 }
 
+pub fn highlight(theme: &Theme) -> container::Style {
+    tinted(theme, theme.extended_palette().primary.base.color)
+}
+
 fn tinted(theme: &Theme, color: Color) -> container::Style {
     let palette = theme.extended_palette();
     container::Style {

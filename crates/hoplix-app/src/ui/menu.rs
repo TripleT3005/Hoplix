@@ -106,7 +106,7 @@ pub fn detail_item<'a>(
 
 pub fn shortcut_item<'a>(
     label: impl text::IntoFragment<'a>,
-    shortcut: Option<&'a str>,
+    shortcut: Option<String>,
     message: Option<Message>,
     highlighted: bool,
 ) -> Element<'a, Message> {

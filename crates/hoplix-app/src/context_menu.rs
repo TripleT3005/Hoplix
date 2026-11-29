@@ -8,7 +8,7 @@ use iced::keyboard::key::Named;
 use iced::{Point, Rectangle, Task, Vector};
 
 use crate::app::{Hoplix, LoadState, MenuId, Message, Page, Tab, TabId, TabMessage};
-use crate::commands::{Action, shortcut};
+use crate::commands::Action;
 use crate::preview::PreviewMessage;
 use crate::search::SearchMessage;
 use crate::settings::Layout;
@@ -48,21 +48,13 @@ pub struct ContextState {
 pub enum ContextItem {
     Entry {
         label: String,
-        shortcut: Option<&'static str>,
+        shortcut: Option<String>,
         message: Option<Box<Message>>,
     },
     Separator,
 }
 
 impl ContextItem {
-    fn entry(label: impl Into<String>, action: Option<Action>, message: Option<Message>) -> Self {
-        Self::Entry {
-            label: label.into(),
-            shortcut: action.as_ref().and_then(shortcut),
-            message: message.map(Box::new),
-        }
-    }
-
     pub fn message(&self) -> Option<&Message> {
         match self {
             Self::Entry { message, .. } => message.as_deref(),
@@ -78,6 +70,21 @@ impl Hoplix {
         match self.menu {
             Some(MenuId::Context(target)) => Some(target),
             _ => None,
+        }
+    }
+
+    fn item(
+        &self,
+        label: impl Into<String>,
+        action: Option<Action>,
+        message: Option<Message>,
+    ) -> ContextItem {
+        ContextItem::Entry {
+            label: label.into(),
+            shortcut: action
+                .as_ref()
+                .and_then(|action| self.shortcut_text(action)),
+            message: message.map(Box::new),
         }
     }
 
@@ -105,7 +112,7 @@ impl Hoplix {
             } else {
                 "context.open"
             };
-            items.push(ContextItem::entry(
+            items.push(self.item(
                 strings.get(label),
                 Some(Action::Open),
                 Some(Message::Tab(id, TabMessage::Open(index))),
@@ -113,7 +120,7 @@ impl Hoplix {
         }
         if entries.iter().any(|entry| !entry.is_directory()) {
             let file = single.filter(|entry| !entry.is_directory());
-            items.push(ContextItem::entry(
+            items.push(self.item(
                 strings.get("operation.edit"),
                 Some(Action::Edit),
                 file.map(|_| Message::Tab(id, TabMessage::Edit)),
@@ -123,23 +130,23 @@ impl Hoplix {
         items.push(ContextItem::Separator);
         items.extend(self.transfer_entries(tab));
         items.push(ContextItem::Separator);
-        items.push(ContextItem::entry(
+        items.push(self.item(
             strings.get("operation.rename"),
             Some(Action::Rename),
             single.map(|_| Message::Tab(id, TabMessage::Rename)),
         ));
-        items.push(ContextItem::entry(
+        items.push(self.item(
             strings.get("operation.delete"),
             Some(Action::Delete),
             Some(Message::Tab(id, TabMessage::Delete)),
         ));
         items.push(ContextItem::Separator);
-        items.push(ContextItem::entry(
+        items.push(self.item(
             strings.get("command.copy_path"),
             Some(Action::CopyPath),
             Some(Message::RunAction(Action::CopyPath)),
         ));
-        items.push(ContextItem::entry(
+        items.push(self.item(
             strings.get("command.properties"),
             Some(Action::Properties),
             single.map(|_| Message::RunAction(Action::Properties)),
@@ -155,23 +162,23 @@ impl Hoplix {
         let ready = is_ready(tab);
         let connected = !tab.path.is_empty() && tab.state != LoadState::Disconnected;
         vec![
-            ContextItem::entry(
+            self.item(
                 strings.get("operation.new_folder"),
                 Some(Action::NewFolder),
                 ready.then_some(Message::Tab(id, TabMessage::NewFolder)),
             ),
-            ContextItem::entry(
+            self.item(
                 strings.get("browser.refresh"),
                 Some(Action::Refresh),
                 connected.then_some(Message::Tab(id, TabMessage::Refresh)),
             ),
             ContextItem::Separator,
-            ContextItem::entry(
+            self.item(
                 strings.get("command.copy_path"),
                 Some(Action::CopyPath),
                 connected.then_some(Message::RunAction(Action::CopyPath)),
             ),
-            ContextItem::entry(
+            self.item(
                 strings.get("command.properties"),
                 Some(Action::Properties),
                 ready.then_some(Message::RunAction(Action::Properties)),
@@ -187,7 +194,7 @@ impl Hoplix {
             return Vec::new();
         };
         let mut items = vec![
-            ContextItem::entry(
+            self.item(
                 self.strings.get("context.show_in_folder"),
                 None,
                 Some(Message::Search(SearchMessage::Reveal(id, index))),
@@ -205,13 +212,11 @@ impl Hoplix {
         let strings = &self.strings;
         let mut items: Vec<ContextItem> = job_actions(self, job, &snapshot.status)
             .into_iter()
-            .map(|(key, action)| {
-                ContextItem::entry(strings.get(key), None, Some(Message::Transfer(action)))
-            })
+            .map(|(key, action)| self.item(strings.get(key), None, Some(Message::Transfer(action))))
             .collect();
         if self.target_tab(job).is_some() || self.target_is_local(job) {
             items.push(ContextItem::Separator);
-            items.push(ContextItem::entry(
+            items.push(self.item(
                 strings.get("context.open_target"),
                 None,
                 Some(Message::ContextMenu(ContextMessage::OpenTarget(job))),
@@ -227,7 +232,7 @@ impl Hoplix {
         } else {
             label.to_string()
         };
-        ContextItem::entry(
+        self.item(
             label,
             Some(Action::TogglePreview),
             Some(Message::Preview(PreviewMessage::Toggle)),
@@ -248,9 +253,9 @@ impl Hoplix {
                 Direction::Upload => "context.upload_other",
                 Direction::Copy => "transfer.copy_to_other",
             };
-            items.push(ContextItem::entry(
+            items.push(self.item(
                 strings.get(key),
-                None,
+                Some(Action::CopyToOtherSide),
                 can_transfer.then_some(Message::Tab(id, TabMessage::CopyToOtherPane)),
             ));
         }
@@ -266,7 +271,7 @@ impl Hoplix {
                 Direction::Upload => "context.upload_to",
                 Direction::Copy => "context.copy_to",
             };
-            items.push(ContextItem::entry(
+            items.push(self.item(
                 strings.format(key, &[("name", &name)]),
                 None,
                 can_transfer.then_some(Message::TransferTo { from: id, to }),
