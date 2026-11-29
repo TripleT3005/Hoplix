@@ -290,6 +290,7 @@ pub fn update_source(updates: Arc<Updates>) -> UpdateSource {
 
 pub const AGENT_USER: &str = "agent-user";
 pub const SHARED_KEY_DOMAIN: &str = ".shared-key.test";
+pub const PRIVATE_HOST: &str = "private.";
 
 pub struct Logged {
     pub remote: PathBuf,
@@ -407,6 +408,9 @@ fn connect(
     };
     if let Some((file, unknown, changed)) = known {
         check_host_key(file, &params.host, params.port, trusted, unknown, changed)?;
+    }
+    if params.is_anonymous() && params.host.starts_with(PRIVATE_HOST) {
+        return Err(Error::new(ErrorKind::AuthenticationFailed, params.label()));
     }
     sign_in(&params.authentication, &params.username, &params.label())?;
     Ok(Folder::remote(remote, params.label()))

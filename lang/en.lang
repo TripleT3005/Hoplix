@@ -60,6 +60,7 @@ error.already_exists = This name is already taken: {detail}
 error.directory_not_empty = The folder is not empty: {detail}
 error.connection_failed = The connection failed: {detail}
 error.authentication_failed = Sign-in failed for {detail}. Check the user name, password or key.
+error.anonymous_refused = The server {target} refused the anonymous sign-in; it probably does not allow it. Sign in with a user name and password.
 error.invalid_key = The key file could not be read: {detail}
 error.unknown_host_key = The server key is unknown: {detail}
 error.untrusted_certificate = The server certificate is not trusted: {detail}

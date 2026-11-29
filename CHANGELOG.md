@@ -35,6 +35,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - In a narrow window, the top bar cut off “Commands”.
 - The bookmarks menu cut off its entries because it was only as wide as the button.
 - On the Sites page, the site editor was squeezed in a narrow window; the site list now gets narrower and its buttons wrap.
+- When a server refuses the anonymous sign-in, the *Connect* page and `hoplix-cli` now say that the server probably does not allow anonymous access and suggest signing in with a user name and password, instead of asking to check the user name, password or key.
 
 ### Deutsch
 
@@ -65,6 +66,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - In einem schmalen Fenster schnitt die obere Leiste „Befehle“ ab.
 - Das Lesezeichen-Menü schnitt seine Einträge ab, weil es nur so breit wie die Schaltfläche war.
 - Auf der Seite „Server“ wurde der Server-Editor in einem schmalen Fenster gequetscht; die Serverliste wird jetzt schmaler und ihre Schaltflächen brechen um.
+- Lehnt ein Server die anonyme Anmeldung ab, sagen die Seite *Verbinden* und `hoplix-cli` jetzt, dass er anonymen Zugriff vermutlich nicht erlaubt, und schlagen die Anmeldung mit Benutzername und Passwort vor, statt zum Prüfen von Benutzername, Passwort oder Schlüssel aufzufordern.
 
 ## [0.6.1] – 2026-11-28
 
