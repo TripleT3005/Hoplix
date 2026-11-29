@@ -5,6 +5,7 @@ use iced::widget::scrollable::Viewport;
 use iced::{Task, widget};
 
 use crate::app::{Hoplix, LoadState, MenuId, Message, Page, SiteSelection, Tab, TabMessage};
+use crate::batch_rename::BatchRenameMessage;
 use crate::compare::CompareMessage;
 use crate::file_list::{BookmarkChoice, ListMessage};
 use crate::preview::PreviewMessage;
@@ -39,6 +40,7 @@ pub enum Action {
     Edit,
     NewFolder,
     Rename,
+    BatchRename,
     Delete,
     SelectAll,
     ToggleTheme,
@@ -232,6 +234,7 @@ impl Hoplix {
             (Action::Up, "command.up"),
             (Action::NewFolder, "command.new_folder"),
             (Action::Rename, "command.rename"),
+            (Action::BatchRename, "command.batch_rename"),
             (Action::Edit, "command.edit"),
             (Action::Delete, "command.delete"),
             (Action::SelectAll, "command.select_all"),
@@ -448,6 +451,9 @@ impl Hoplix {
             Action::Up => return self.update(on_tab(TabMessage::Up)),
             Action::NewFolder => return self.update(on_tab(TabMessage::NewFolder)),
             Action::Rename => return self.update(on_tab(TabMessage::Rename)),
+            Action::BatchRename => {
+                return self.update(Message::BatchRename(BatchRenameMessage::Open(None)));
+            }
             Action::Edit => return self.update(on_tab(TabMessage::Edit)),
             Action::Delete => return self.update(on_tab(TabMessage::Delete)),
             Action::Open => {

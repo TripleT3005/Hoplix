@@ -23,6 +23,7 @@ Hoplix is a file transfer client for Windows and Linux, written in Rust with [ic
 - Transfer queue with resume, parallel and speed limits, a history and optional checksum checks
 - Compare and synchronise folders, locally and on servers
 - Keep a server folder up to date: watch a local folder and upload changes automatically
+- Rename many files at once with patterns, counters, find and replace, and a live preview
 - Edit files from servers in an external editor and upload the saved changes
 - Preview of text files next to the file list
 - Modern layout with tabs or classic layout with two panes
@@ -209,6 +210,7 @@ Hoplix ist ein Client zur Dateiübertragung für Windows und Linux, geschrieben 
 - Übertragungswarteschlange mit Fortsetzen, Parallel- und Tempolimits, Verlauf und optionaler Prüfsummenprüfung
 - Ordner vergleichen und synchronisieren, lokal und auf Servern
 - Server-Ordner aktuell halten: einen lokalen Ordner beobachten und Änderungen automatisch hochladen
+- Viele Dateien auf einmal umbenennen, mit Mustern, Zähler, Suchen und Ersetzen und Live-Vorschau
 - Dateien von Servern in einem externen Editor bearbeiten und die gespeicherten Änderungen hochladen
 - Vorschau von Textdateien neben der Dateiliste
 - Moderne Ansicht mit Tabs oder klassische Ansicht mit zwei Bereichen

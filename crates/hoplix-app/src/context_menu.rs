@@ -8,6 +8,7 @@ use iced::keyboard::key::Named;
 use iced::{Point, Rectangle, Task, Vector};
 
 use crate::app::{Hoplix, LoadState, MenuId, Message, Page, Tab, TabId, TabMessage};
+use crate::batch_rename::{self, BatchRenameMessage};
 use crate::commands::{Action, shortcut};
 use crate::preview::PreviewMessage;
 use crate::search::SearchMessage;
@@ -123,11 +124,20 @@ impl Hoplix {
         items.push(ContextItem::Separator);
         items.extend(self.transfer_entries(tab));
         items.push(ContextItem::Separator);
-        items.push(ContextItem::entry(
-            strings.get("operation.rename"),
-            Some(Action::Rename),
-            single.map(|_| Message::Tab(id, TabMessage::Rename)),
-        ));
+        if entries.len() >= 2 {
+            items.push(ContextItem::entry(
+                strings.get("command.batch_rename"),
+                Some(Action::BatchRename),
+                batch_rename::can_open(tab)
+                    .then_some(Message::BatchRename(BatchRenameMessage::Open(Some(id)))),
+            ));
+        } else {
+            items.push(ContextItem::entry(
+                strings.get("operation.rename"),
+                Some(Action::Rename),
+                single.map(|_| Message::Tab(id, TabMessage::Rename)),
+            ));
+        }
         items.push(ContextItem::entry(
             strings.get("operation.delete"),
             Some(Action::Delete),

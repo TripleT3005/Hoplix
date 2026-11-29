@@ -6,6 +6,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length};
 
 use crate::app::{Hoplix, LoadState, MenuId, Message, Pane, Tab, TabId, TabMessage};
+use crate::batch_rename::{self, BatchRenameMessage};
 use crate::compare::{Comparison, Mark};
 use crate::context_menu::{ContextMessage, ContextTarget};
 use crate::i18n::Strings;
@@ -335,7 +336,12 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         .map(|(value, label)| Choice { value, label })
         .collect();
     let watching = app.watch.as_ref().is_some_and(|watch| watch.involves(id));
-    let extra = vec![if watching {
+    let mut extra = vec![PaneAction::new(
+        strings.get("command.batch_rename"),
+        batch_rename::can_open(tab)
+            .then_some(Message::BatchRename(BatchRenameMessage::Open(Some(id)))),
+    )];
+    extra.push(if watching {
         PaneAction::new(
             strings.get("command.stop_watch"),
             Some(Message::Watch(WatchMessage::Stop)),
@@ -345,7 +351,7 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
             strings.get("command.watch"),
             ready.then_some(Message::Watch(WatchMessage::Open(Some(id)))),
         )
-    }];
+    });
     let actions = responsive(move |size| {
         action_row(
             app,

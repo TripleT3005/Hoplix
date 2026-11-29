@@ -16,6 +16,7 @@ use iced::theme::Mode;
 use iced::widget::scrollable::Viewport;
 use iced::{Element, Point, Subscription, Task, Theme, window};
 
+use crate::batch_rename::{BatchRenameDialog, BatchRenameMessage};
 use crate::commands::{Action, Palette};
 use crate::compare::{CompareMessage, CompareState, SyncDialog};
 use crate::connect_form::{ConnectForm, Field};
@@ -168,6 +169,7 @@ pub enum Dialog {
     KeyGen(Box<KeyGenDialog>),
     CopyId(Box<CopyIdDialog>),
     Watch(Box<WatchDialog>),
+    BatchRename(Box<BatchRenameDialog>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,6 +280,7 @@ pub enum Message {
     SettingsNavigation(NavigationMessage),
     Key(KeyMessage),
     Watch(WatchMessage),
+    BatchRename(BatchRenameMessage),
 }
 
 #[derive(Debug, Clone)]
@@ -499,6 +502,7 @@ impl Dialog {
             Self::KeyGen(dialog) => dialog.can_confirm(),
             Self::CopyId(dialog) => dialog.can_confirm(),
             Self::Watch(dialog) => dialog.can_start(),
+            Self::BatchRename(dialog) => dialog.can_confirm(),
             Self::Bookmarks(_) | Self::Prompt(_) => true,
             Self::Delete { .. }
             | Self::Conflict { .. }
@@ -744,6 +748,7 @@ impl Hoplix {
             }
             Message::Compare(message) => return self.update_compare(message),
             Message::Watch(message) => return self.update_watch(message),
+            Message::BatchRename(message) => return self.update_batch_rename(message),
             Message::ConnectField(field) => self.connect_form.edit(field),
             Message::ConnectSubmitted => return self.connect(None),
             Message::Connected(result) => return self.finish_connect(result),
@@ -787,6 +792,9 @@ impl Hoplix {
                 }
                 if matches!(self.dialog, Some(Dialog::Properties(_))) {
                     self.stop_properties_task();
+                }
+                if self.stop_batch_rename() {
+                    return Task::none();
                 }
                 self.dialog = None;
                 if self.parked_dialog.is_some() {
@@ -1226,6 +1234,7 @@ impl Hoplix {
             Dialog::Conflict { .. } => return self.answer_conflict(ConflictDecision::Overwrite),
             Dialog::Sync(_) => return self.start_sync(),
             Dialog::Watch(_) => return self.start_watch(),
+            Dialog::BatchRename(_) => return self.confirm_batch_rename(),
             Dialog::Update { url, .. } => {
                 self.dialog = None;
                 self.open_release_page(&url);

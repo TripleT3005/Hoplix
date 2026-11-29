@@ -63,6 +63,10 @@ pub enum Command {
         target: Target,
         pattern: String,
     },
+    Rename {
+        target: Target,
+        pattern: Option<String>,
+    },
     KeyGen(PathBuf),
     CopyId {
         key: PathBuf,
@@ -113,6 +117,8 @@ pub struct Options {
     pub mirror: bool,
     pub delete: bool,
     pub dry_run: bool,
+    pub find: Option<String>,
+    pub replace: Option<String>,
     pub interval: Option<u32>,
     pub retries: Option<u32>,
     pub retry_delay: Option<u32>,
@@ -215,6 +221,8 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
             "--mirror" => options.mirror = true,
             "--delete" => options.delete = true,
             "--dry-run" => options.dry_run = true,
+            "--find" => options.find = Some(value("--find")?),
+            "--replace" => options.replace = Some(value("--replace")?),
             "--interval" => {
                 options.interval = Some(number(
                     "--interval",
@@ -304,8 +312,23 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     if !comparing && !watching && !options.exclude.is_empty() {
         return Err("--exclude only works with compare, sync and watch".to_string());
     }
-    if !matches!(command, Command::Sync { .. }) && (options.mirror || options.dry_run) {
-        return Err("--mirror and --dry-run only work with sync".to_string());
+    let renaming = matches!(command, Command::Rename { .. });
+    if !matches!(command, Command::Sync { .. }) && options.mirror {
+        return Err("--mirror only works with sync".to_string());
+    }
+    if !matches!(command, Command::Sync { .. }) && !renaming && options.dry_run {
+        return Err("--dry-run only works with sync and rename".to_string());
+    }
+    if !renaming && (options.find.is_some() || options.replace.is_some()) {
+        return Err("--find and --replace only work with rename".to_string());
+    }
+    if let Command::Rename { pattern, .. } = &command {
+        if options.replace.is_some() && options.find.is_none() {
+            return Err("rename: --replace needs --find".to_string());
+        }
+        if options.find.as_deref().is_none_or(str::is_empty) && pattern.is_none() {
+            return Err("rename needs --find <text> or a pattern such as [N]_[C][E]".to_string());
+        }
     }
     if !matches!(command, Command::Sync { .. }) && !watching && options.delete {
         return Err("--delete only works with sync and watch".to_string());
@@ -481,6 +504,7 @@ impl Command {
             | Self::Remove { target, .. }
             | Self::Chmod { target, .. }
             | Self::Find { target, .. }
+            | Self::Rename { target, .. }
             | Self::CopyId { target, .. } => vec![target],
             Self::Copy { from, to, .. } | Self::Move { from, to } | Self::Sync { from, to, .. } => {
                 vec![from, to]
@@ -691,6 +715,13 @@ fn command_from(positional: &[String], recursive: bool) -> Result<Command, Strin
                 pattern: rest[1].clone(),
             })
         }),
+        "rename" => match rest.len() {
+            1 | 2 => Ok(Command::Rename {
+                target: target(0)?,
+                pattern: rest.get(1).cloned(),
+            }),
+            count => Err(format!("rename: expected 1 or 2 argument(s), got {count}")),
+        },
         "keygen" => expect(1).map(|()| Command::KeyGen(PathBuf::from(&rest[0]))),
         "copy-id" => expect(1).and_then(|()| {
             Ok(Command::CopyId {
@@ -738,6 +769,13 @@ Commands:
                           Search the folder and its subfolders for names that
                           contain the pattern, or match it with * and ? (quote
                           it); --depth 1 searches only the folder itself
+  rename [--find <text> [--replace <text>]] [--dry-run] <folder> [<pattern>]
+                          Rename the entries of a folder: replace text in the
+                          names (* and ? as wildcards, ignoring case) and/or
+                          build them from a pattern with [N] name, [E] extension
+                          with dot, [C] counter, [D] date and [T] time (UTC),
+                          [P] folder name, [N1-5] characters 1 to 5 (quote it);
+                          shows old -> new, --dry-run renames nothing
   compare [-r] <a> <b>    Show the differences between two folders
   sync [-r] <from> <to>   Copy new and newer files so that <to> matches <from>
   watch [-r] [--interval <s>] [--delete] [--exclude <pattern>] <local> <remote>
@@ -872,7 +910,7 @@ Compare and sync:
                             folders); can be given several times
   --mirror                  Also replace files that are newer in <to>
   --delete                  Like --mirror, and delete what is missing in <from>
-  --dry-run                 Only show what sync would do
+  --dry-run                 Only show what sync or rename would do
 
 compare prints one line per difference: only-first, only-second, newer-first,
 newer-second, size (same time, different size), type (file and folder) or
@@ -1380,6 +1418,36 @@ mod tests {
         assert!(run(&["find", "-r", "/tmp", "x"]).is_err());
         assert!(USAGE.contains("chmod [-r] <mode> <target>"));
         assert!(USAGE.contains("find <target> <pattern>"));
+
+        let renamed = run(&[
+            "rename",
+            "--find",
+            "IMG_",
+            "--replace",
+            "photo-",
+            "--dry-run",
+            "sftp://demo@host/www",
+            "[N]_[C][E]",
+        ])
+        .expect("rename");
+        assert_eq!(
+            renamed.command,
+            Command::Rename {
+                target: remote("sftp://demo@host/www"),
+                pattern: Some("[N]_[C][E]".to_string()),
+            }
+        );
+        assert_eq!(renamed.options.find.as_deref(), Some("IMG_"));
+        assert_eq!(renamed.options.replace.as_deref(), Some("photo-"));
+        assert!(renamed.options.dry_run);
+        assert!(run(&["rename", "/tmp", "[N]"]).is_ok());
+        assert!(run(&["rename", "/tmp"]).is_err());
+        assert!(run(&["rename", "--replace", "x", "/tmp", "[N]"]).is_err());
+        assert!(run(&["rename", "--find", "a", "/tmp", "[N]", "extra"]).is_err());
+        assert!(run(&["rename", "-r", "--find", "a", "/tmp"]).is_err());
+        assert!(run(&["ls", "--find", "a", "/tmp"]).is_err());
+        assert!(run(&["ls", "--dry-run", "/tmp"]).is_err());
+        assert!(USAGE.contains("rename [--find <text> [--replace <text>]]"));
     }
 
     #[test]

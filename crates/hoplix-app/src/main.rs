@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod batch_rename;
 mod commands;
 mod compare;
 mod connect_form;
