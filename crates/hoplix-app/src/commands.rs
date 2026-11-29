@@ -13,6 +13,7 @@ use crate::search::SearchMessage;
 use crate::settings::{Layout, ThemePreference};
 use crate::transfers::TransferAction;
 use crate::ui;
+use crate::watch::WatchMessage;
 
 // Constants
 
@@ -45,6 +46,8 @@ pub enum Action {
     ToggleTransfers,
     Compare,
     Synchronise,
+    WatchFolder,
+    StopWatching,
     Filter,
     SearchSubfolders,
     Back,
@@ -230,6 +233,7 @@ impl Hoplix {
             (Action::ToggleTransfers, "command.toggle_transfers"),
             (Action::Compare, "command.compare"),
             (Action::Synchronise, "command.synchronise"),
+            (Action::WatchFolder, "command.watch"),
             (Action::Filter, "command.filter"),
             (Action::SearchSubfolders, "command.search"),
             (Action::Back, "command.back"),
@@ -243,6 +247,12 @@ impl Hoplix {
         .into_iter()
         .map(|(action, key)| (action, strings.get(key).to_string()))
         .collect();
+        if self.watch.is_some() {
+            actions.push((
+                Action::StopWatching,
+                strings.get("command.stop_watch").to_string(),
+            ));
+        }
         if let Some(bookmarks) = self.focused_tab().and_then(|tab| self.tab_bookmarks(tab)) {
             actions.extend(bookmarks.items.iter().map(|bookmark| {
                 (
@@ -458,6 +468,8 @@ impl Hoplix {
             }
             Action::Compare => return self.update(Message::Compare(CompareMessage::Toggle)),
             Action::Synchronise => return self.update(Message::Compare(CompareMessage::OpenSync)),
+            Action::WatchFolder => return self.update(Message::Watch(WatchMessage::Open(None))),
+            Action::StopWatching => return self.update(Message::Watch(WatchMessage::Stop)),
             Action::Filter => return self.focus_filter(),
             Action::SearchSubfolders => return self.update(Message::Search(SearchMessage::Open)),
             Action::Back => {

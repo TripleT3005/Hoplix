@@ -32,6 +32,7 @@ pub enum CompareStatus {
 pub struct Pattern {
     text: String,
     folded: Vec<char>,
+    folder: Option<Vec<char>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,8 +182,19 @@ impl ComparedEntry {
 impl Pattern {
     pub fn new(text: &str) -> Self {
         let text = text.trim().to_string();
-        let folded = text.chars().flat_map(char::to_lowercase).collect();
-        Self { text, folded }
+        let folded: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+        let folder = text.ends_with('/').then(|| {
+            let mut folder = folded.clone();
+            while folder.last() == Some(&'/') {
+                folder.pop();
+            }
+            folder
+        });
+        Self {
+            text,
+            folded,
+            folder,
+        }
     }
 
     pub fn parse_list(text: &str) -> Vec<Self> {
@@ -200,6 +212,16 @@ impl Pattern {
     pub fn matches(&self, candidate: &str) -> bool {
         let candidate: Vec<char> = candidate.chars().flat_map(char::to_lowercase).collect();
         glob(&self.folded, &candidate)
+    }
+
+    pub fn excludes(&self, name: &str, path: &str) -> bool {
+        let fold =
+            |text: &str| -> Vec<char> { text.chars().flat_map(char::to_lowercase).collect() };
+        let (pattern, scoped) = match &self.folder {
+            Some(folder) => (folder.as_slice(), folder.contains(&'/')),
+            None => (self.folded.as_slice(), self.text.contains('/')),
+        };
+        glob(pattern, &fold(name)) || (scoped && glob(pattern, &fold(path)))
     }
 }
 
@@ -277,9 +299,10 @@ impl CompareOptions {
         if self.skip_hidden && name.starts_with('.') {
             return false;
         }
-        !self.exclude.iter().any(|pattern| {
-            pattern.matches(name) || (pattern.as_str().contains('/') && pattern.matches(path))
-        })
+        !self
+            .exclude
+            .iter()
+            .any(|pattern| pattern.excludes(name, path))
     }
 
     fn status(&self, left: Option<&Entry>, right: Option<&Entry>) -> CompareStatus {
@@ -749,30 +772,9 @@ pub async fn execute_plan_with(
                 side,
                 path,
                 is_directory,
-            } => {
-                let target = endpoint(*side);
-                let full = target.resolve(path)?;
-                let result = if *is_directory {
-                    target.file_system.remove_directory(&full).await
-                } else {
-                    target.file_system.remove_file(&full).await
-                };
-                match result {
-                    Err(error)
-                        if !matches!(
-                            error.kind(),
-                            ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound
-                        ) =>
-                    {
-                        return Err(error);
-                    }
-                    _ => {}
-                }
-            }
+            } => delete_entry(endpoint(*side), path, *is_directory).await?,
             SyncAction::CreateDirectory { side, path } => {
-                let target = endpoint(*side);
-                let full = target.resolve(path)?;
-                ensure_directory(target.file_system.as_ref(), &full).await?;
+                create_directory(endpoint(*side), path).await?;
             }
             SyncAction::Copy {
                 from,
@@ -780,19 +782,7 @@ pub async fn execute_plan_with(
                 modified,
                 ..
             } => {
-                let source = endpoint(*from);
-                let target = endpoint(from.other());
-                let (directory, name) = match path.rsplit_once('/') {
-                    Some((parent, name)) => (target.resolve(parent)?, name),
-                    None => (target.path.clone(), path.as_str()),
-                };
-                let request = TransferRequest {
-                    source: Arc::clone(&source.file_system),
-                    source_path: source.resolve(path)?,
-                    target: Arc::clone(&target.file_system),
-                    target_directory: directory,
-                    target_name: Some(name.to_string()),
-                };
+                let request = copy_request(endpoint(*from), endpoint(from.other()), path)?;
                 jobs.push(queue.add_with(
                     request,
                     JobOptions {
@@ -806,6 +796,54 @@ pub async fn execute_plan_with(
         }
     }
     Ok(jobs)
+}
+
+pub(crate) async fn delete_entry(
+    target: &SyncEndpoint,
+    path: &str,
+    is_directory: bool,
+) -> Result<()> {
+    let full = target.resolve(path)?;
+    let result = if is_directory {
+        target.file_system.remove_directory(&full).await
+    } else {
+        target.file_system.remove_file(&full).await
+    };
+    match result {
+        Err(error)
+            if !matches!(
+                error.kind(),
+                ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound
+            ) =>
+        {
+            Err(error)
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) async fn create_directory(target: &SyncEndpoint, path: &str) -> Result<()> {
+    let full = target.resolve(path)?;
+    ensure_directory(target.file_system.as_ref(), &full).await
+}
+
+pub(crate) fn copy_request(
+    source: &SyncEndpoint,
+    target: &SyncEndpoint,
+    path: &str,
+) -> Result<TransferRequest> {
+    let (directory, name) = match path.rsplit_once('/') {
+        Some((parent, name)) => (target.resolve(parent)?, name),
+        None => (target.path.clone(), path),
+    };
+    target.file_system.check_name(name)?;
+    Ok(TransferRequest {
+        source: Arc::clone(&source.file_system),
+        source_path: source.resolve(path)?,
+        target: Arc::clone(&target.file_system),
+        target_directory: directory,
+        target_name: Some(name.to_string()),
+    })
 }
 
 #[cfg(test)]
@@ -1032,6 +1070,22 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["*.tmp", "node_modules", ".git"]
         );
+    }
+
+    #[test]
+    fn patterns_ending_in_a_slash_exclude_folders_by_name_or_path() {
+        let options = CompareOptions {
+            exclude: Pattern::parse_list(".git/; build/output/; *.tmp; docs/*.md"),
+            ..CompareOptions::default()
+        };
+        assert!(!options.includes(".git", ".git"));
+        assert!(!options.includes(".GIT", "src/.GIT"));
+        assert!(!options.includes("output", "build/output"));
+        assert!(options.includes("output", "other/output"));
+        assert!(!options.includes("cache.tmp", "a/cache.tmp"));
+        assert!(!options.includes("readme.md", "docs/readme.md"));
+        assert!(options.includes("readme.md", "readme.md"));
+        assert!(options.includes(".github", ".github"));
     }
 
     // Comparing

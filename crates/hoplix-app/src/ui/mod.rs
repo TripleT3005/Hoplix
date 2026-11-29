@@ -13,6 +13,7 @@ mod quick_connect;
 mod settings_page;
 mod sites_page;
 mod transfers;
+mod watch;
 
 use std::fmt;
 
@@ -243,6 +244,9 @@ fn status_bar(app: &Hoplix) -> Element<'_, Message> {
     let mut content = row![text(status).size(13).width(Length::Fill)]
         .spacing(12)
         .align_y(Alignment::Center);
+    if let Some(indicator) = watch::indicator(app) {
+        content = content.push(indicator);
+    }
     if let Some(update) = app.available_update() {
         content = content.push(
             button(text(strings.format("update.hint", &[("version", &update.version)])).size(13))

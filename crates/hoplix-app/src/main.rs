@@ -34,6 +34,7 @@ mod transfer_settings;
 mod transfers;
 mod ui;
 mod updates;
+mod watch;
 
 #[cfg(test)]
 mod ui_tests;
