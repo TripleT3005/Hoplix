@@ -4,6 +4,20 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Added
+
+- Generate SSH keys (Ed25519, optionally with a passphrase) in the site editor and on the connect page, and put the public key on an SFTP or SCP server with one click; `hoplix-cli keygen` and `hoplix-cli copy-id` do the same on the command line.
+
+### Deutsch
+
+#### Neu
+
+- SSH-Schlüssel (Ed25519, optional mit Passphrase) im Servereditor und auf der Verbindungsseite erzeugen und den öffentlichen Schlüssel mit einem Klick auf einen SFTP- oder SCP-Server übertragen; `hoplix-cli keygen` und `hoplix-cli copy-id` tun dasselbe auf der Kommandozeile.
+
 ## [0.6.2] – 2026-11-29
 
 ### English

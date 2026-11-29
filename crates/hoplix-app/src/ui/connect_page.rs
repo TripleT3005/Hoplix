@@ -8,6 +8,7 @@ use iced::{Alignment, Element, Length};
 use crate::app::{Hoplix, Message};
 use crate::connect_form::{AuthMethod, ConnectForm, Field};
 use crate::i18n::Strings;
+use crate::key_tools::{KeyMessage, KeyTarget};
 use crate::route_form::{JumpField, ProxyField};
 use crate::s3_form::S3Field;
 use crate::theme;
@@ -38,6 +39,7 @@ pub fn view(app: &Hoplix) -> Element<'_, Message> {
         enabled,
         submit.clone(),
         false,
+        KeyTarget::Connect,
     ) {
         content = content.push(element);
     }
@@ -214,6 +216,7 @@ pub fn connection_fields<'a>(
     enabled: bool,
     submit: Option<Message>,
     keep_saved_secret: bool,
+    key_target: KeyTarget,
 ) -> Vec<Element<'a, Message>> {
     let protocols: Vec<Choice<Protocol>> = Protocol::ALL
         .into_iter()
@@ -378,27 +381,59 @@ pub fn connection_fields<'a>(
         ));
     }
 
+    let ssh = form.protocol.uses_ssh();
+    let key_button = |key: &'a str, message: KeyMessage| {
+        button(text(strings.get(key)))
+            .style(theme::secondary_button)
+            .padding([8, 12])
+            .on_press_maybe(enabled.then_some(Message::Key(message)))
+    };
     match form.effective_method() {
-        AuthMethod::Password => fields.push(setting(
-            strings.get(password_label),
-            input(
-                secret_placeholder(password_label),
-                &form.password,
-                Field::Password,
-            )
-            .secure(true)
-            .into(),
-        )),
+        AuthMethod::Password => {
+            fields.push(setting(
+                strings.get(password_label),
+                input(
+                    secret_placeholder(password_label),
+                    &form.password,
+                    Field::Password,
+                )
+                .secure(true)
+                .into(),
+            ));
+            if ssh {
+                fields.push(indented(
+                    row![
+                        key_button("keys.generate", KeyMessage::OpenGenerate(key_target)),
+                        key_button("keys.copy", KeyMessage::OpenCopy(key_target)),
+                    ]
+                    .spacing(8)
+                    .wrap()
+                    .vertical_spacing(8)
+                    .into(),
+                ));
+            }
+        }
         AuthMethod::KeyFile => {
             fields.push(setting(
                 strings.get("connect.key_path"),
-                input(
-                    strings.get("connect.key_path"),
-                    &form.key_path,
-                    Field::KeyPath,
-                )
+                row![
+                    input(
+                        strings.get("connect.key_path"),
+                        &form.key_path,
+                        Field::KeyPath,
+                    )
+                    .width(Length::Fill),
+                    key_button("keys.generate", KeyMessage::OpenGenerate(key_target)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center)
                 .into(),
             ));
+            if ssh {
+                fields.push(indented(
+                    key_button("keys.copy", KeyMessage::OpenCopy(key_target)).into(),
+                ));
+            }
             fields.push(setting(
                 strings.get("connect.passphrase"),
                 input(
@@ -690,6 +725,12 @@ fn proxy_fields<'a>(
 }
 
 // Layout helpers
+
+fn indented(content: Element<'_, Message>) -> Element<'_, Message> {
+    row![Space::new().width(LABEL_WIDTH), content]
+        .spacing(12)
+        .into()
+}
 
 fn indented_checkbox<'a>(
     label: &'a str,

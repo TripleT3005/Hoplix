@@ -56,6 +56,11 @@ pub enum Command {
         target: Target,
         pattern: String,
     },
+    KeyGen(PathBuf),
+    CopyId {
+        key: PathBuf,
+        target: Target,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +120,8 @@ pub struct Options {
     pub access_key: Option<String>,
     pub secret_env: Option<String>,
     pub session_token_env: Option<String>,
+    pub comment: Option<String>,
+    pub overwrite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,6 +240,8 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
             "--session-token-env" => {
                 options.session_token_env = Some(value("--session-token-env")?);
             }
+            "--comment" => options.comment = Some(value("--comment")?),
+            "--overwrite" => options.overwrite = true,
             "-r" | "--recursive" => recursive = true,
             "-h" | "--help" => positional.insert(0, "help".to_string()),
             "-V" | "--version" => positional.insert(0, "version".to_string()),
@@ -249,7 +258,8 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
             _ => positional.push(argument),
         }
     }
-    let command = command_from(&positional, recursive)?;
+    let mut command = command_from(&positional, recursive)?;
+    check_keys(&mut command, &mut options)?;
     check_route(&options)?;
     check_s3(&command, &options)?;
     if recursive
@@ -319,6 +329,46 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
         return Err("use only one of --resume, --skip-existing and --keep-both".to_string());
     }
     Ok(Invocation { command, options })
+}
+
+fn check_keys(command: &mut Command, options: &mut Options) -> Result<(), String> {
+    match command {
+        Command::KeyGen(_) => {
+            if options.key.is_some()
+                || options.agent
+                || options.password_env.is_some()
+                || options.jump.is_some()
+                || options.proxy.is_some()
+            {
+                return Err(
+                    "keygen only takes --comment, --passphrase-env and --overwrite".to_string(),
+                );
+            }
+        }
+        Command::CopyId { key, target } => {
+            *key = options
+                .key
+                .take()
+                .ok_or("copy-id needs --key <file.pub> with the public key")?;
+            if options.passphrase_env.is_some() {
+                return Err(
+                    "copy-id signs in with --password-env or --agent, not with a key passphrase"
+                        .to_string(),
+                );
+            }
+            match target {
+                Target::Remote(remote) if remote.protocol.uses_ssh() => {}
+                Target::Site(_) => {}
+                _ => return Err("copy-id needs an sftp://, scp:// or site:// target".to_string()),
+            }
+        }
+        _ => {}
+    }
+    let keygen = matches!(command, Command::KeyGen(_));
+    if !keygen && (options.comment.is_some() || options.overwrite) {
+        return Err("--comment and --overwrite only work with keygen".to_string());
+    }
+    Ok(())
 }
 
 fn check_route(options: &Options) -> Result<(), String> {
@@ -402,7 +452,8 @@ impl Command {
             | Self::MakeDirectory(target)
             | Self::Remove { target, .. }
             | Self::Chmod { target, .. }
-            | Self::Find { target, .. } => vec![target],
+            | Self::Find { target, .. }
+            | Self::CopyId { target, .. } => vec![target],
             Self::Copy { from, to, .. } | Self::Move { from, to } | Self::Sync { from, to, .. } => {
                 vec![from, to]
             }
@@ -411,7 +462,8 @@ impl Command {
             | Self::Version
             | Self::Sites
             | Self::ExportSites(_)
-            | Self::ImportSites(_) => Vec::new(),
+            | Self::ImportSites(_)
+            | Self::KeyGen(_) => Vec::new(),
         }
     }
 }
@@ -602,6 +654,13 @@ fn command_from(positional: &[String], recursive: bool) -> Result<Command, Strin
                 pattern: rest[1].clone(),
             })
         }),
+        "keygen" => expect(1).map(|()| Command::KeyGen(PathBuf::from(&rest[0]))),
+        "copy-id" => expect(1).and_then(|()| {
+            Ok(Command::CopyId {
+                key: PathBuf::new(),
+                target: target(0)?,
+            })
+        }),
         "mv" => expect(2).and_then(|()| {
             Ok(Command::Move {
                 from: target(0)?,
@@ -648,6 +707,16 @@ Commands:
   sites export <file>     Save the site list to a file (without passwords unless
                           --include-passwords is given)
   sites import <file>     Add the sites from an exported file to the site list
+  keygen [--comment <text>] [--passphrase-env <name>] [--overwrite] <file>
+                          Create an Ed25519 SSH key: <file> (private key, OpenSSH
+                          format, encrypted with the passphrase if given) and
+                          <file>.pub; existing files are only replaced with
+                          --overwrite
+  copy-id --key <file.pub> <target>
+                          Sign in to an sftp://, scp:// or site:// target once
+                          (--password-env, --agent or the saved password) and add
+                          the public key to ~/.ssh/authorized_keys; other lines
+                          stay, a key that is already there is not added again
   help, version
 
 Targets are local paths or URLs like sftp://user@host:port/path
@@ -668,7 +737,8 @@ S3 buckets are targets like s3://bucket/folder/file (Amazon S3 or a compatible
 server, see S3 below). Folders are key prefixes ending in /.
 
 Options:
-  --key <file>              Sign in with this private key file
+  --key <file>              Sign in with this private key file (copy-id: the
+                            public key file to add)
   --agent                   Sign in with the keys of the running SSH agent (SSH;
                             Windows: OpenSSH agent or Pageant, else SSH_AUTH_SOCK)
   --passphrase-env <name>   Read the key passphrase from this environment variable
@@ -1456,5 +1526,77 @@ mod tests {
         ])
         .expect_err("accepted");
         assert!(error.contains("only work with s3://"), "{error}");
+    }
+
+    #[test]
+    fn key_commands_parse() {
+        let invocation = run(&[
+            "keygen",
+            "--comment",
+            "demo@files",
+            "--passphrase-env",
+            "DEMO_PASS",
+            "keys/hoplix_demo_ed25519",
+        ])
+        .expect("valid");
+        assert_eq!(
+            invocation.command,
+            Command::KeyGen(PathBuf::from("keys/hoplix_demo_ed25519"))
+        );
+        assert_eq!(invocation.options.comment.as_deref(), Some("demo@files"));
+        assert_eq!(
+            invocation.options.passphrase_env.as_deref(),
+            Some("DEMO_PASS")
+        );
+        assert!(!invocation.options.overwrite);
+        assert!(
+            run(&["keygen", "--overwrite", "demo_key"])
+                .expect("valid")
+                .options
+                .overwrite
+        );
+        assert!(run(&["keygen"]).is_err());
+        assert!(run(&["keygen", "--password-env", "DEMO_PASS", "demo_key"]).is_err());
+
+        let invocation = run(&[
+            "copy-id",
+            "--key",
+            "demo_key.pub",
+            "--password-env",
+            "DEMO_PASS",
+            "sftp://demo@files.example.test:2222",
+        ])
+        .expect("valid");
+        assert_eq!(
+            invocation.command,
+            Command::CopyId {
+                key: PathBuf::from("demo_key.pub"),
+                target: remote("sftp://demo@files.example.test:2222"),
+            }
+        );
+        assert_eq!(invocation.options.key, None);
+        assert_eq!(
+            invocation.options.password_env.as_deref(),
+            Some("DEMO_PASS")
+        );
+        assert!(
+            run(&[
+                "copy-id",
+                "--key",
+                "demo_key.pub",
+                "--agent",
+                "scp://demo@files"
+            ])
+            .is_ok()
+        );
+        assert!(run(&["copy-id", "--key", "demo_key.pub", "site://Web"]).is_ok());
+
+        let error = run(&["copy-id", "sftp://demo@files"]).expect_err("accepted");
+        assert!(error.contains("--key"), "{error}");
+        let error =
+            run(&["copy-id", "--key", "demo_key.pub", "ftp://demo@files"]).expect_err("accepted");
+        assert!(error.contains("sftp://"), "{error}");
+        let error = run(&["ls", "--comment", "demo", "sftp://demo@files"]).expect_err("accepted");
+        assert!(error.contains("only work with keygen"), "{error}");
     }
 }

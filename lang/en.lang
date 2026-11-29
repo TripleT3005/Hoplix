@@ -630,6 +630,46 @@ chooser.hint = Click a folder to open it, or type a path and press Enter.
 chooser.drives = Choose a drive.
 chooser.empty = This folder has no subfolders.
 
+# SSH keys
+keys.generate = Generate…
+keys.copy = Put public key on server…
+keys.close = Close
+keys.fingerprint = Fingerprint
+keys.private_file = Private key
+keys.public_file = Public key file
+keys.folder = Folder
+keys.folder.choose = Choose the folder for the key
+keys.name = File name
+keys.comment = Comment
+keys.passphrase = Passphrase
+keys.passphrase.placeholder = Passphrase (optional)
+keys.passphrase.confirm = Repeat passphrase
+keys.passphrase.mismatch = The passphrases do not match.
+keys.passphrase.hint = With a passphrase the private key file is encrypted. Hoplix does not save it unless you save it later like any key passphrase.
+keys.generate.title = Generate SSH key
+keys.generate.confirm = Generate key
+keys.generate.working = Generating the key …
+keys.generate.exists = These files exist already: {files}
+keys.generate.overwrite = Replace the existing files
+keys.generate.done = The Ed25519 key was created.
+keys.generate.next = Next, put the public key on the server so that you can sign in with this key.
+keys.generate.next_other = Put the public key file on the SSH server you want to sign in to.
+keys.copy.title = Put public key on server
+keys.copy.open = Put public key on server…
+keys.copy.text = Hoplix signs in to {target} once and adds the public key to ~/.ssh/authorized_keys. Other keys stay as they are.
+keys.copy.no_key = Enter the path of a public key file (.pub).
+keys.copy.password = Password for this sign-in
+keys.copy.with_agent = Hoplix signs in with the SSH agent.
+keys.copy.with_key = Hoplix signs in with the key file {file}.
+keys.copy.hint = The password is only used for this sign-in and not saved.
+keys.copy.working = Connecting and adding the key …
+keys.copy.confirm = Put key on server
+keys.copy.unknown_host = Hoplix does not know the key of this server yet. Connect once and confirm the server key, then try again.
+keys.copy.added = The public key was added on {target}.
+keys.copy.present = The public key is already on {target}. Nothing was changed.
+keys.copy.switch = Sign in with this key
+keys.copy.switch.hint = You can now sign in with the key file instead of the password.
+
 # Bookmarks
 bookmarks.tooltip = Bookmarks (Ctrl+B)
 bookmarks.add = Bookmark this folder

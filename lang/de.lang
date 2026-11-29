@@ -631,6 +631,46 @@ chooser.hint = Klicke auf einen Ordner, um ihn zu öffnen, oder tippe einen Pfad
 chooser.drives = Wähle ein Laufwerk.
 chooser.empty = Dieser Ordner hat keine Unterordner.
 
+# SSH keys
+keys.generate = Erzeugen …
+keys.copy = Öffentlichen Schlüssel auf den Server übertragen …
+keys.close = Schließen
+keys.fingerprint = Fingerabdruck
+keys.private_file = Privater Schlüssel
+keys.public_file = Öffentlicher Schlüssel
+keys.folder = Ordner
+keys.folder.choose = Ordner für den Schlüssel wählen
+keys.name = Dateiname
+keys.comment = Kommentar
+keys.passphrase = Passphrase
+keys.passphrase.placeholder = Passphrase (optional)
+keys.passphrase.confirm = Passphrase wiederholen
+keys.passphrase.mismatch = Die Passphrasen stimmen nicht überein.
+keys.passphrase.hint = Mit einer Passphrase wird die Datei des privaten Schlüssels verschlüsselt. Hoplix speichert sie nicht, außer du speicherst sie später wie jede Passphrase eines Schlüssels.
+keys.generate.title = SSH-Schlüssel erzeugen
+keys.generate.confirm = Schlüssel erzeugen
+keys.generate.working = Der Schlüssel wird erzeugt …
+keys.generate.exists = Diese Dateien gibt es schon: {files}
+keys.generate.overwrite = Vorhandene Dateien ersetzen
+keys.generate.done = Der Ed25519-Schlüssel wurde erstellt.
+keys.generate.next = Übertrage jetzt den öffentlichen Schlüssel auf den Server, damit du dich mit diesem Schlüssel anmelden kannst.
+keys.generate.next_other = Lege die Datei des öffentlichen Schlüssels auf dem SSH-Server ab, bei dem du dich anmelden willst.
+keys.copy.title = Öffentlichen Schlüssel auf den Server übertragen
+keys.copy.open = Auf den Server übertragen …
+keys.copy.text = Hoplix meldet sich einmal bei {target} an und trägt den öffentlichen Schlüssel in ~/.ssh/authorized_keys ein. Andere Schlüssel bleiben unverändert.
+keys.copy.no_key = Gib den Pfad einer Datei mit öffentlichem Schlüssel (.pub) ein.
+keys.copy.password = Passwort für diese Anmeldung
+keys.copy.with_agent = Hoplix meldet sich mit dem SSH-Agent an.
+keys.copy.with_key = Hoplix meldet sich mit der Schlüsseldatei {file} an.
+keys.copy.hint = Das Passwort wird nur für diese Anmeldung verwendet und nicht gespeichert.
+keys.copy.working = Verbinde und trage den Schlüssel ein …
+keys.copy.confirm = Schlüssel übertragen
+keys.copy.unknown_host = Hoplix kennt den Schlüssel dieses Servers noch nicht. Verbinde dich einmal und bestätige den Serverschlüssel, dann versuche es erneut.
+keys.copy.added = Der öffentliche Schlüssel wurde auf {target} eingetragen.
+keys.copy.present = Der öffentliche Schlüssel ist auf {target} schon eingetragen. Es wurde nichts geändert.
+keys.copy.switch = Mit diesem Schlüssel anmelden
+keys.copy.switch.hint = Du kannst dich jetzt mit der Schlüsseldatei statt mit dem Passwort anmelden.
+
 # Bookmarks
 bookmarks.tooltip = Lesezeichen (Strg+B)
 bookmarks.add = Lesezeichen für diesen Ordner

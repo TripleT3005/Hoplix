@@ -12,6 +12,7 @@ mod folder_chooser;
 mod format;
 mod i18n;
 mod icon;
+mod key_tools;
 mod local_time;
 mod opener;
 mod preview;

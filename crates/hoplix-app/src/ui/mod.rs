@@ -6,6 +6,7 @@ mod edits;
 mod exchange;
 mod file_list;
 mod folder_chooser;
+mod keys;
 pub mod menu;
 mod palette;
 mod preview;

@@ -33,6 +33,7 @@ mod site_route;
 mod sites;
 mod ssh;
 mod ssh_agent;
+mod ssh_keys;
 mod sync;
 mod transfer;
 pub mod update;
@@ -107,6 +108,11 @@ pub use sites::{
 };
 pub use ssh::{auto_reconnect, fingerprint, set_auto_reconnect};
 pub use ssh_agent::{AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED};
+pub use ssh_keys::{
+    AUTHORIZED_KEYS, AuthorizedKey, GeneratedKey, KeyInstall, SSH_FOLDER, addition, contains_key,
+    existing_key_files, generate_key, install_public_key, key_file_name, parse_public_key,
+    private_key_path, public_key_fingerprint, public_key_path, read_public_key,
+};
 pub use sync::{
     CompareOptions, CompareStatus, ComparedEntry, DEFAULT_TIME_TOLERANCE, Pattern, Side,
     SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan, SyncSummary,

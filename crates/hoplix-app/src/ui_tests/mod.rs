@@ -7,6 +7,7 @@ mod edit;
 mod fakes;
 mod file_list;
 mod history;
+mod keys;
 mod layout;
 mod palette;
 mod portable;
@@ -682,6 +683,35 @@ impl Harness {
 
     fn center(&mut self, text: &str) -> Point {
         self.bounds(text).center()
+    }
+
+    pub fn screenshot(&mut self) -> (u32, u32, Vec<u8>) {
+        use iced::theme::Base;
+
+        self.redraw();
+        std::thread::sleep(Duration::from_millis(600));
+        self.redraw();
+        let theme = self.app.theme();
+        let base = theme.base();
+        let cache = self.cache.take().unwrap_or_default();
+        let mut interface =
+            UserInterface::build(self.app.view(), self.viewport, cache, &mut self.renderer);
+        interface.draw(
+            &mut self.renderer,
+            &theme,
+            &iced_test::core::renderer::Style {
+                text_color: base.text_color,
+            },
+            mouse::Cursor::Available(self.cursor),
+        );
+        self.cache = Some(interface.into_cache());
+        let size = iced::Size::new(self.viewport.width as u32, self.viewport.height as u32);
+        let rgba = self.renderer.screenshot(size, 1.0, base.background_color);
+        (size.width, size.height, rgba)
+    }
+
+    pub fn wait_for<T>(&self, future: impl std::future::Future<Output = T>) -> T {
+        self.runtime.block_on(future)
     }
 
     pub fn keyring_secret(&self, site: &str) -> Option<String> {

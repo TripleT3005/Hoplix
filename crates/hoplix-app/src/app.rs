@@ -24,6 +24,7 @@ use crate::file_drop::FileDrop;
 use crate::file_list::{BookmarksDialog, ListMessage, ListState};
 use crate::folder_chooser::{ChooserMessage, FolderChooser};
 use crate::i18n::{self, LanguageInfo, Strings};
+use crate::key_tools::{CopyIdDialog, KeyGenDialog, KeyMessage};
 use crate::preview::{PreviewMessage, PreviewState};
 use crate::prompts::{PromptBroker, PromptDialog, PromptMessage, PromptQueue};
 use crate::properties::{PropertiesDialog, PropertiesMessage};
@@ -162,6 +163,8 @@ pub enum Dialog {
     Bookmarks(Box<BookmarksDialog>),
     Prompt(Box<PromptDialog>),
     FolderChooser(Box<FolderChooser>),
+    KeyGen(Box<KeyGenDialog>),
+    CopyId(Box<CopyIdDialog>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,6 +271,7 @@ pub enum Message {
     Prompt(PromptMessage),
     FolderChooser(ChooserMessage),
     SettingsNavigation(NavigationMessage),
+    Key(KeyMessage),
 }
 
 #[derive(Debug, Clone)]
@@ -300,6 +304,7 @@ pub struct Hoplix {
     pub connect_form: ConnectForm,
     pub recent: RecentList,
     pub dialog: Option<Dialog>,
+    pub(crate) parked_dialog: Option<Dialog>,
     pub sites: SiteList,
     pub site_selection: Option<SiteSelection>,
     pub site_form: Option<SiteForm>,
@@ -481,6 +486,8 @@ impl Dialog {
             Self::Search(dialog) => dialog.can_start(),
             Self::Properties(dialog) => dialog.can_confirm(),
             Self::FolderChooser(dialog) => dialog.can_confirm(),
+            Self::KeyGen(dialog) => dialog.can_confirm(),
+            Self::CopyId(dialog) => dialog.can_confirm(),
             Self::Bookmarks(_) | Self::Prompt(_) => true,
             Self::Delete { .. }
             | Self::Conflict { .. }
@@ -560,6 +567,7 @@ impl Hoplix {
             connect_form: ConnectForm::default(),
             recent: RecentList::default(),
             dialog: None,
+            parked_dialog: None,
             sites: SiteList::default(),
             site_selection: None,
             site_form: None,
@@ -764,6 +772,9 @@ impl Hoplix {
                     self.stop_properties_task();
                 }
                 self.dialog = None;
+                if self.parked_dialog.is_some() {
+                    self.return_from_key_folder(None);
+                }
             }
             Message::OperationFinished(id, result) => match result {
                 Ok(()) => return self.refresh(id),
@@ -822,6 +833,7 @@ impl Hoplix {
             Message::Preview(message) => return self.update_preview(message),
             Message::Prompt(message) => return self.update_prompt(message),
             Message::FolderChooser(message) => return self.update_folder_chooser(message),
+            Message::Key(message) => return self.update_keys(message),
             Message::SettingsNavigation(message) => {
                 return self.update_settings_navigation(message);
             }
@@ -1210,6 +1222,7 @@ impl Hoplix {
             }
             Dialog::Properties(_) => return self.confirm_properties(),
             Dialog::FolderChooser(chooser) => return self.confirm_folder_chooser(&chooser),
+            Dialog::KeyGen(_) | Dialog::CopyId(_) => return self.confirm_key_dialog(),
             Dialog::Bookmarks(bookmarks) => {
                 self.dialog = None;
                 self.confirm_bookmarks(&bookmarks);
