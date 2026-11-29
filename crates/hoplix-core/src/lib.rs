@@ -37,6 +37,7 @@ mod ssh_keys;
 mod sync;
 mod transfer;
 pub mod update;
+mod watch;
 mod webdav;
 
 #[cfg(test)]
@@ -123,5 +124,10 @@ pub use transfer::{
     DEFAULT_RETRY_DELAY, JobId, JobOptions, JobSnapshot, JobState, JobStatus, Parallelism,
     ResumePoint, RetryPolicy, SiteLimit, SpeedLimits, TransferDirection, TransferEvent,
     TransferQueue, TransferRequest,
+};
+pub use watch::{
+    DEFAULT_SETTLE, DEFAULT_WATCH_EXCLUDE, DEFAULT_WATCH_INTERVAL, MAX_WATCH_INTERVAL,
+    MIN_WATCH_INTERVAL, Snapshot, Stamp, WatchChange, WatchOptions, Watcher, apply_structure,
+    can_read, local_path, scan, upload_request, watch_interval,
 };
 pub use webdav::WebDavFileSystem;

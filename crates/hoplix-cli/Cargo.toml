@@ -13,10 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 hoplix-core.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
-
-[target.'cfg(unix)'.dependencies]
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }

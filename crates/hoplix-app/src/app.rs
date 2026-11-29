@@ -19,6 +19,7 @@ use iced::{Element, Point, Subscription, Task, Theme, window};
 use crate::commands::{Action, Palette};
 use crate::compare::{CompareMessage, CompareState, SyncDialog};
 use crate::connect_form::{ConnectForm, Field};
+use crate::context_menu::{ContextMessage, ContextState, ContextTarget};
 use crate::edits::{EditMessage, Edits, Opener};
 use crate::file_drop::FileDrop;
 use crate::file_list::{BookmarksDialog, ListMessage, ListState};
@@ -39,9 +40,10 @@ use crate::site_form::{SiteField, SiteForm};
 use crate::transfer_settings::TransferSetting;
 use crate::transfers::{Drag, DropTarget, TransferAction, TransferTarget};
 use crate::updates::{CheckState, UpdateMessage, UpdateSource};
+use crate::watch::{FolderWatch, WatchDialog, WatchMessage};
 use crate::{
     edits, file_list, opener, preview, prompts, queue_store, theme, title_bar, transfers, ui,
-    updates,
+    updates, watch,
 };
 
 // Types
@@ -165,11 +167,13 @@ pub enum Dialog {
     FolderChooser(Box<FolderChooser>),
     KeyGen(Box<KeyGenDialog>),
     CopyId(Box<CopyIdDialog>),
+    Watch(Box<WatchDialog>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuId {
     Bookmarks(TabId),
+    Context(ContextTarget),
     PaneActions(TabId),
     Sites,
     TopBar,
@@ -186,6 +190,7 @@ pub enum MenuMessage {
 #[derive(Debug, Clone)]
 pub enum Message {
     Menu(MenuMessage),
+    ContextMenu(ContextMessage),
     SystemThemeChanged(Mode),
     ShowPage(Page),
     ThemeSelected(ThemePreference),
@@ -272,6 +277,7 @@ pub enum Message {
     FolderChooser(ChooserMessage),
     SettingsNavigation(NavigationMessage),
     Key(KeyMessage),
+    Watch(WatchMessage),
 }
 
 #[derive(Debug, Clone)]
@@ -324,7 +330,9 @@ pub struct Hoplix {
     pub drop_target: Option<DropTarget>,
     pub palette: Option<Palette>,
     pub menu: Option<MenuId>,
+    pub context: ContextState,
     pub compare: CompareState,
+    pub watch: Option<FolderWatch>,
     pub(crate) window: WindowState,
     window_id: Option<window::Id>,
     pub(crate) reconnect: Option<(TabId, String)>,
@@ -366,6 +374,7 @@ pub(crate) struct Services {
     pub update_source: UpdateSource,
     pub update_delay: Duration,
     pub preview_delay: Duration,
+    pub watch_settle: Duration,
     pub prompts: PromptBroker,
     pub portable: bool,
 }
@@ -396,6 +405,7 @@ impl Default for Services {
             update_source: updates::github_source(),
             update_delay: updates::STARTUP_DELAY,
             preview_delay: preview::DEBOUNCE,
+            watch_settle: hoplix_core::DEFAULT_SETTLE,
             prompts,
             portable: false,
         }
@@ -488,6 +498,7 @@ impl Dialog {
             Self::FolderChooser(dialog) => dialog.can_confirm(),
             Self::KeyGen(dialog) => dialog.can_confirm(),
             Self::CopyId(dialog) => dialog.can_confirm(),
+            Self::Watch(dialog) => dialog.can_start(),
             Self::Bookmarks(_) | Self::Prompt(_) => true,
             Self::Delete { .. }
             | Self::Conflict { .. }
@@ -587,7 +598,9 @@ impl Hoplix {
             drop_target: None,
             palette: None,
             menu: None,
+            context: ContextState::default(),
             compare: CompareState::default(),
+            watch: None,
             window: WindowState::default(),
             window_id: None,
             reconnect: None,
@@ -642,6 +655,7 @@ impl Hoplix {
             file_list::subscription(),
             preview::subscription(self),
             prompts::subscription(self),
+            watch::subscription(self),
         ])
     }
 
@@ -654,6 +668,7 @@ impl Hoplix {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let active = self.active_tabs();
         let task = self.handle(message);
+        self.check_watch();
         let task = match self.follow_active_tabs(&active) {
             Some(follow) => Task::batch([task, follow]),
             None => task,
@@ -679,6 +694,7 @@ impl Hoplix {
                 self.menu = (self.menu != Some(menu)).then_some(menu);
             }
             Message::Menu(MenuMessage::Close) => self.menu = None,
+            Message::ContextMenu(message) => return self.update_context(message),
             Message::Menu(MenuMessage::Choose(message)) => {
                 self.menu = None;
                 return self.update(*message);
@@ -727,6 +743,7 @@ impl Hoplix {
                 };
             }
             Message::Compare(message) => return self.update_compare(message),
+            Message::Watch(message) => return self.update_watch(message),
             Message::ConnectField(field) => self.connect_form.edit(field),
             Message::ConnectSubmitted => return self.connect(None),
             Message::Connected(result) => return self.finish_connect(result),
@@ -1208,6 +1225,7 @@ impl Hoplix {
             Dialog::Prompt(_) => return self.answer_prompt(true),
             Dialog::Conflict { .. } => return self.answer_conflict(ConflictDecision::Overwrite),
             Dialog::Sync(_) => return self.start_sync(),
+            Dialog::Watch(_) => return self.start_watch(),
             Dialog::Update { url, .. } => {
                 self.dialog = None;
                 self.open_release_page(&url);

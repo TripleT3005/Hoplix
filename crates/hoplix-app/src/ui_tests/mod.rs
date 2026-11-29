@@ -3,6 +3,7 @@ mod browser;
 mod columns;
 mod compare;
 mod connect;
+mod context_menu;
 mod edit;
 mod fakes;
 mod file_list;
@@ -23,6 +24,7 @@ mod site_editor;
 mod site_manager;
 mod sites;
 mod updates;
+mod watch;
 
 use std::collections::hash_map::RandomState;
 use std::fs;
@@ -211,6 +213,7 @@ impl Harness {
             update_source: fakes::update_source(Arc::clone(&updates)),
             update_delay: Duration::ZERO,
             preview_delay: Duration::ZERO,
+            watch_settle: Duration::ZERO,
             prompts: crate::prompts::PromptBroker::default(),
             portable,
         };
@@ -409,6 +412,25 @@ impl Harness {
         self.move_to(position);
         self.press();
         self.release();
+    }
+
+    pub fn right_click_at(&mut self, position: Point) {
+        self.move_to(position);
+        self.event(Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Right,
+        )));
+        self.event(Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Right,
+        )));
+    }
+
+    pub fn right_click(&mut self, text: &str) {
+        let position = self.center(text);
+        self.right_click_at(position);
+    }
+
+    pub fn viewport(&self) -> Size {
+        self.viewport
     }
 
     pub fn click(&mut self, text: &str) {

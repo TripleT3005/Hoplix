@@ -9,6 +9,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length};
 
 use crate::app::{Hoplix, MenuId, Message};
+use crate::context_menu::{ContextMessage, ContextTarget};
 use crate::i18n::Strings;
 use crate::queue_store::{HistoryMessage, PanelTab, checksum_text, result_text, time_text};
 use crate::settings::Layout;
@@ -567,69 +568,10 @@ fn job_row<'a>(app: &'a Hoplix, job: &'a JobSnapshot, width: f32) -> Element<'a,
             .style(button::text)
             .on_press(Message::Transfer(action))
     };
-    let waiting = app.is_waiting(id);
-    match &job.status {
-        JobStatus::Paused if waiting => {
-            buttons = buttons
-                .push(small(
-                    strings.get("transfer.waiting.connect"),
-                    TransferAction::Connect(id),
-                ))
-                .push(small(
-                    strings.get("transfer.cancel"),
-                    TransferAction::Cancel(id),
-                ));
-        }
-        JobStatus::Paused => {
-            buttons = buttons
-                .push(small(
-                    strings.get("transfer.resume"),
-                    TransferAction::Resume(id),
-                ))
-                .push(small(
-                    strings.get("transfer.cancel"),
-                    TransferAction::Cancel(id),
-                ));
-        }
-        JobStatus::Failed(_) | JobStatus::Cancelled => {
-            buttons = buttons
-                .push(small(
-                    strings.get("transfer.retry"),
-                    TransferAction::Retry(id),
-                ))
-                .push(small(
-                    strings.get("transfer.remove"),
-                    TransferAction::Remove(id),
-                ));
-        }
-        JobStatus::Completed => {
-            buttons = buttons.push(small(
-                strings.get("transfer.remove"),
-                TransferAction::Remove(id),
-            ));
-        }
-        JobStatus::WaitingForDecision => {
-            buttons = buttons.push(small(
-                strings.get("transfer.cancel"),
-                TransferAction::Cancel(id),
-            ));
-        }
-        JobStatus::Queued
-        | JobStatus::Scanning
-        | JobStatus::Running
-        | JobStatus::Retrying(_)
-        | JobStatus::Verifying => {
-            buttons = buttons
-                .push(small(
-                    strings.get("transfer.pause"),
-                    TransferAction::Pause(id),
-                ))
-                .push(small(
-                    strings.get("transfer.cancel"),
-                    TransferAction::Cancel(id),
-                ));
-        }
+    for (key, action) in crate::context_menu::job_actions(app, id, &job.status) {
+        buttons = buttons.push(small(strings.get(key), action));
     }
+    let waiting = app.is_waiting(id);
     let status = match app.held_by_site_limit(job.id) {
         Some(max) if job.status == JobStatus::Queued => {
             strings.format("transfer.status.site_limit", &[("count", &max.to_string())])
@@ -641,7 +583,7 @@ fn job_row<'a>(app: &'a Hoplix, job: &'a JobSnapshot, width: f32) -> Element<'a,
         ),
         _ => details(strings, job, app.transfers.retry_policy().attempts),
     };
-    row![
+    let content = row![
         title,
         single_line(
             format::shorten_end(&status, chars_within(DETAILS_WIDTH, DETAIL_SIZE)),
@@ -654,8 +596,13 @@ fn job_row<'a>(app: &'a Hoplix, job: &'a JobSnapshot, width: f32) -> Element<'a,
             .align_x(Alignment::End),
     ]
     .spacing(ROW_SPACING)
-    .align_y(Alignment::Center)
-    .into()
+    .align_y(Alignment::Center);
+    let target = ContextTarget::Transfer(id);
+    menu::context_area(
+        content,
+        move |position, _| Some(Message::ContextMenu(ContextMessage::Open(target, position))),
+        ui::context_menu::menu_for(app, |shown| shown == target),
+    )
 }
 
 fn amount(strings: &Strings, job: &JobSnapshot) -> String {

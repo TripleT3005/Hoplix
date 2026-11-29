@@ -8,6 +8,8 @@ use crate::target::{Target, split_host_port};
 
 pub const MAX_RETRIES: u32 = 10;
 pub const MAX_RETRY_DELAY: u32 = 60;
+pub const MIN_INTERVAL: u32 = 1;
+pub const MAX_INTERVAL: u32 = 60;
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
 const MAX_RATE: u64 = 1_000_000 * MIB;
@@ -45,6 +47,11 @@ pub enum Command {
     Sync {
         from: Target,
         to: Target,
+        recursive: bool,
+    },
+    Watch {
+        local: String,
+        remote: Target,
         recursive: bool,
     },
     Chmod {
@@ -106,6 +113,7 @@ pub struct Options {
     pub mirror: bool,
     pub delete: bool,
     pub dry_run: bool,
+    pub interval: Option<u32>,
     pub retries: Option<u32>,
     pub retry_delay: Option<u32>,
     pub limit_download: Option<u64>,
@@ -207,6 +215,14 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
             "--mirror" => options.mirror = true,
             "--delete" => options.delete = true,
             "--dry-run" => options.dry_run = true,
+            "--interval" => {
+                options.interval = Some(number(
+                    "--interval",
+                    &value("--interval")?,
+                    MIN_INTERVAL,
+                    MAX_INTERVAL,
+                )?);
+            }
             "--retries" => {
                 options.retries = Some(number("--retries", &value("--retries")?, 0, MAX_RETRIES)?);
             }
@@ -269,41 +285,53 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
                 | Command::Copy { .. }
                 | Command::Compare { .. }
                 | Command::Sync { .. }
+                | Command::Watch { .. }
                 | Command::Chmod { .. }
         )
     {
-        return Err("-r only works with get, put, cp, rm, chmod, compare and sync".to_string());
+        return Err(
+            "-r only works with get, put, cp, rm, chmod, compare, sync and watch".to_string(),
+        );
     }
     if options.depth.is_some() && !matches!(command, Command::Find { .. }) {
         return Err("--depth only works with find".to_string());
     }
     let comparing = matches!(command, Command::Compare { .. } | Command::Sync { .. });
-    if !comparing && (options.size_only || options.skip_hidden || !options.exclude.is_empty()) {
-        return Err(
-            "--size-only, --skip-hidden and --exclude only work with compare and sync".to_string(),
-        );
+    let watching = matches!(command, Command::Watch { .. });
+    if !comparing && (options.size_only || options.skip_hidden) {
+        return Err("--size-only and --skip-hidden only work with compare and sync".to_string());
     }
-    if !matches!(command, Command::Sync { .. })
-        && (options.mirror || options.delete || options.dry_run)
-    {
-        return Err("--mirror, --delete and --dry-run only work with sync".to_string());
+    if !comparing && !watching && !options.exclude.is_empty() {
+        return Err("--exclude only works with compare, sync and watch".to_string());
+    }
+    if !matches!(command, Command::Sync { .. }) && (options.mirror || options.dry_run) {
+        return Err("--mirror and --dry-run only work with sync".to_string());
+    }
+    if !matches!(command, Command::Sync { .. }) && !watching && options.delete {
+        return Err("--delete only works with sync and watch".to_string());
+    }
+    if options.interval.is_some() && !watching {
+        return Err("--interval only works with watch".to_string());
     }
     if options.to_password_env.is_some() && !comparing && !matches!(command, Command::Copy { .. }) {
         return Err("--to-password-env only works with get, put, cp, compare and sync".to_string());
     }
-    let transferring = matches!(command, Command::Copy { .. } | Command::Sync { .. });
+    let transferring = matches!(
+        command,
+        Command::Copy { .. } | Command::Sync { .. } | Command::Watch { .. }
+    );
     let tuned = options.retries.is_some()
         || options.retry_delay.is_some()
         || options.limit_download.is_some()
         || options.limit_upload.is_some();
     if tuned && !transferring {
         return Err(
-            "--retries, --retry-delay, --limit-download and --limit-upload only work with get, put, cp and sync"
+            "--retries, --retry-delay, --limit-download and --limit-upload only work with get, put, cp, sync and watch"
                 .to_string(),
         );
     }
     if options.verify && !transferring {
-        return Err("--verify only works with get, put, cp and sync".to_string());
+        return Err("--verify only works with get, put, cp, sync and watch".to_string());
     }
     let exchanging = matches!(command, Command::ExportSites(_) | Command::ImportSites(_));
     if options.folder.is_some() && !exchanging {
@@ -458,6 +486,7 @@ impl Command {
                 vec![from, to]
             }
             Self::Compare { left, right, .. } => vec![left, right],
+            Self::Watch { remote, .. } => vec![remote],
             Self::Help
             | Self::Version
             | Self::Sites
@@ -636,6 +665,14 @@ fn command_from(positional: &[String], recursive: bool) -> Result<Command, Strin
                 recursive,
             })
         }),
+        "watch" => expect(2).and_then(|()| match target(0)? {
+            Target::Local(local) => Ok(Command::Watch {
+                local,
+                remote: target(1)?,
+                recursive,
+            }),
+            _ => Err("watch: the first argument must be a local folder".to_string()),
+        }),
         "chmod" => expect(2).and_then(|()| {
             Ok(Command::Chmod {
                 mode: parse_mode(&rest[0]).ok_or_else(|| {
@@ -703,6 +740,13 @@ Commands:
                           it); --depth 1 searches only the folder itself
   compare [-r] <a> <b>    Show the differences between two folders
   sync [-r] <from> <to>   Copy new and newer files so that <to> matches <from>
+  watch [-r] [--interval <s>] [--delete] [--exclude <pattern>] <local> <remote>
+                          Keep <remote> up to date: check the local folder every
+                          2 seconds (--interval 1 to 60) and upload new and
+                          changed files once they stop changing, until Ctrl+C;
+                          -r includes subfolders, --delete also deletes on the
+                          server what was deleted locally. Ignored by default:
+                          *.tmp, ~$* and .git/ (--exclude replaces these)
   sites                   List the sites saved in Hoplix
   sites export <file>     Save the site list to a file (without passwords unless
                           --include-passwords is given)
@@ -824,7 +868,8 @@ Compare and sync:
                             (times within 2 seconds count as equal)
   --skip-hidden             Leave out files and folders whose name starts with a dot
   --exclude <pattern>       Leave out names or paths matching the pattern (* and ?,
-                            ignoring case); can be given several times
+                            ignoring case; a trailing / such as .git/ matches
+                            folders); can be given several times
   --mirror                  Also replace files that are newer in <to>
   --delete                  Like --mirror, and delete what is missing in <from>
   --dry-run                 Only show what sync would do
@@ -984,6 +1029,47 @@ mod tests {
         assert!(run(&["get", "a", "b", "--exclude", "*.tmp"]).is_err());
         assert!(run(&["sync", "a", "b", "--exclude"]).is_err());
         assert!(run(&["sync", "a", "b", "--mirror"]).is_ok());
+    }
+
+    #[test]
+    fn watch_parses_its_options() {
+        let invocation = run(&[
+            "watch",
+            "-r",
+            "--interval",
+            "5",
+            "--delete",
+            "--exclude",
+            "*.log",
+            "site",
+            "sftp://demo@host/srv/site",
+        ])
+        .expect("valid");
+        assert_eq!(
+            invocation.command,
+            Command::Watch {
+                local: "site".to_string(),
+                remote: remote("sftp://demo@host/srv/site"),
+                recursive: true,
+            }
+        );
+        let options = invocation.options;
+        assert_eq!(options.interval, Some(5));
+        assert!(options.delete);
+        assert_eq!(options.exclude, ["*.log"]);
+        assert!(run(&["watch", "a", "b", "--limit-upload", "1M", "--verify"]).is_ok());
+    }
+
+    #[test]
+    fn watch_mistakes_are_reported() {
+        assert!(run(&["watch", "a"]).is_err());
+        assert!(run(&["watch", "sftp://demo@host/a", "b"]).is_err());
+        assert!(run(&["watch", "a", "b", "--interval", "0"]).is_err());
+        assert!(run(&["watch", "a", "b", "--interval", "61"]).is_err());
+        assert!(run(&["watch", "a", "b", "--mirror"]).is_err());
+        assert!(run(&["watch", "a", "b", "--size-only"]).is_err());
+        assert!(run(&["sync", "a", "b", "--interval", "2"]).is_err());
+        assert!(run(&["compare", "a", "b", "--delete"]).is_err());
     }
 
     #[test]

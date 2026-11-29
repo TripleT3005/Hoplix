@@ -7,11 +7,13 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::{Hoplix, LoadState, MenuId, Message, Pane, Tab, TabId, TabMessage};
 use crate::compare::{Comparison, Mark};
+use crate::context_menu::{ContextMessage, ContextTarget};
 use crate::i18n::Strings;
 use crate::preview::PreviewMessage;
 use crate::settings::Layout;
 use crate::transfers::DropTarget;
 use crate::ui::Choice;
+use crate::watch::WatchMessage;
 use crate::{format, local_time, theme, ui};
 
 // Constants
@@ -332,8 +334,28 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         .into_iter()
         .map(|(value, label)| Choice { value, label })
         .collect();
+    let watching = app.watch.as_ref().is_some_and(|watch| watch.involves(id));
+    let extra = vec![if watching {
+        PaneAction::new(
+            strings.get("command.stop_watch"),
+            Some(Message::Watch(WatchMessage::Stop)),
+        )
+    } else {
+        PaneAction::new(
+            strings.get("command.watch"),
+            ready.then_some(Message::Watch(WatchMessage::Open(Some(id)))),
+        )
+    }];
     let actions = responsive(move |size| {
-        action_row(app, id, &actions, &destinations, can_transfer, size.width)
+        action_row(
+            app,
+            id,
+            &actions,
+            &extra,
+            &destinations,
+            can_transfer,
+            size.width,
+        )
     })
     .height(Length::Shrink);
 
@@ -395,6 +417,7 @@ fn action_row<'a>(
     app: &'a Hoplix,
     id: TabId,
     actions: &[PaneAction],
+    extra: &[PaneAction],
     destinations: &[Choice<TabId>],
     can_transfer: bool,
     width: f32,
@@ -405,7 +428,7 @@ fn action_row<'a>(
         widths.push(DESTINATION_WIDTH);
     }
     let needed = |shown: usize| {
-        let overflow = if shown < widths.len() {
+        let overflow = if shown < widths.len() || !extra.is_empty() {
             OVERFLOW_WIDTH + ACTION_SPACING
         } else {
             0.0
@@ -481,6 +504,14 @@ fn action_row<'a>(
             }
         }
     }
+    if !extra.is_empty() {
+        if !hidden.is_empty() {
+            hidden.push(ui::menu::separator());
+        }
+        for action in extra {
+            hidden.push(ui::menu::item(action.label.clone(), action.message.clone()));
+        }
+    }
     if !hidden.is_empty() {
         let menu = MenuId::PaneActions(id);
         let open = (app.menu == Some(menu)).then(|| ui::menu::list(hidden));
@@ -520,7 +551,10 @@ fn list_view<'a>(app: &'a Hoplix, tab: &'a Tab, width: f32) -> Element<'a, Messa
     match &tab.search {
         Some(results) => {
             let columns = Columns::fit(width, false, false);
-            ui::file_list::results_view(strings, tab, results, columns.modified)
+            let id = tab.id;
+            let menu =
+                ui::context_menu::menu_for(app, |target| target == ContextTarget::Result(id));
+            ui::file_list::results_view(strings, tab, results, columns.modified, menu)
         }
         None => {
             let comparison = app
@@ -538,12 +572,26 @@ fn list_view<'a>(app: &'a Hoplix, tab: &'a Tab, width: f32) -> Element<'a, Messa
                 app.settings.show_permissions,
                 app.settings.show_owner,
             );
-            column![
-                header(strings, tab, comparison.is_some(), columns),
-                entry_list(strings, tab, comparison, columns)
-            ]
-            .spacing(6)
-            .into()
+            let id = tab.id;
+            let menu = ui::context_menu::menu_for(
+                app,
+                |target| matches!(target, ContextTarget::Entries(tab) | ContextTarget::Folder(tab) if tab == id),
+            );
+            let list = ui::menu::context_area(
+                entry_list(strings, tab, comparison, columns),
+                move |position, on_entry| {
+                    let target = if on_entry {
+                        ContextTarget::Entries(id)
+                    } else {
+                        ContextTarget::Folder(id)
+                    };
+                    Some(Message::ContextMenu(ContextMessage::Open(target, position)))
+                },
+                menu,
+            );
+            column![header(strings, tab, comparison.is_some(), columns), list]
+                .spacing(6)
+                .into()
         }
     }
 }
@@ -802,6 +850,7 @@ fn entry_row<'a>(
             }),
     )
     .on_press(Message::Tab(id, TabMessage::Select(index)))
+    .on_right_press(Message::ContextMenu(ContextMessage::Row(id, index)))
     .on_double_click(Message::Tab(id, TabMessage::Open(index)))
     .into()
 }

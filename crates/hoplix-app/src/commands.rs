@@ -4,7 +4,7 @@ use iced::widget::operation;
 use iced::widget::scrollable::Viewport;
 use iced::{Task, widget};
 
-use crate::app::{Hoplix, LoadState, Message, Page, Tab, TabMessage};
+use crate::app::{Hoplix, LoadState, MenuId, Message, Page, SiteSelection, Tab, TabMessage};
 use crate::compare::CompareMessage;
 use crate::file_list::{BookmarkChoice, ListMessage};
 use crate::preview::PreviewMessage;
@@ -13,6 +13,7 @@ use crate::search::SearchMessage;
 use crate::settings::{Layout, ThemePreference};
 use crate::transfers::TransferAction;
 use crate::ui;
+use crate::watch::WatchMessage;
 
 // Constants
 
@@ -45,6 +46,8 @@ pub enum Action {
     ToggleTransfers,
     Compare,
     Synchronise,
+    WatchFolder,
+    StopWatching,
     Filter,
     SearchSubfolders,
     Back,
@@ -55,7 +58,9 @@ pub enum Action {
     Properties,
     TogglePreview,
     CopyPath,
+    ContextMenu,
     ConnectSite(String),
+    EditSite(String),
     ConnectRecent(usize),
     MoveSelection { delta: isize, extend: bool },
     SelectEdge { last: bool, extend: bool },
@@ -102,6 +107,10 @@ pub fn action_for_key(key: &Key, modifiers: Modifiers) -> Option<Action> {
         Key::Named(Named::ArrowLeft) if modifiers.alt() => Some(Action::Back),
         Key::Named(Named::ArrowRight) if modifiers.alt() => Some(Action::Forward),
         Key::Named(Named::Enter) if modifiers.alt() => Some(Action::Properties),
+        Key::Named(Named::F10) if shift && !command && !modifiers.alt() => {
+            Some(Action::ContextMenu)
+        }
+        Key::Named(Named::ContextMenu) if !command && !modifiers.alt() => Some(Action::ContextMenu),
         Key::Named(named) if !command && !modifiers.alt() => match named {
             Named::Enter => Some(Action::Open),
             Named::Backspace => Some(Action::Up),
@@ -164,6 +173,7 @@ pub fn shortcut(action: &Action) -> Option<&'static str> {
         Action::Properties => Some("Alt+Enter"),
         Action::TogglePreview => Some("F3"),
         Action::CopyPath => Some("Ctrl+Shift+C"),
+        Action::ContextMenu => Some("Shift+F10"),
         _ => None,
     }
 }
@@ -230,6 +240,7 @@ impl Hoplix {
             (Action::ToggleTransfers, "command.toggle_transfers"),
             (Action::Compare, "command.compare"),
             (Action::Synchronise, "command.synchronise"),
+            (Action::WatchFolder, "command.watch"),
             (Action::Filter, "command.filter"),
             (Action::SearchSubfolders, "command.search"),
             (Action::Back, "command.back"),
@@ -243,6 +254,12 @@ impl Hoplix {
         .into_iter()
         .map(|(action, key)| (action, strings.get(key).to_string()))
         .collect();
+        if self.watch.is_some() {
+            actions.push((
+                Action::StopWatching,
+                strings.get("command.stop_watch").to_string(),
+            ));
+        }
         if let Some(bookmarks) = self.focused_tab().and_then(|tab| self.tab_bookmarks(tab)) {
             actions.extend(bookmarks.items.iter().map(|bookmark| {
                 (
@@ -255,6 +272,12 @@ impl Hoplix {
             (
                 Action::ConnectSite(site.id.clone()),
                 strings.format("command.connect_site", &[("name", &site.display_path())]),
+            )
+        }));
+        actions.extend(self.sites.sorted().into_iter().map(|site| {
+            (
+                Action::EditSite(site.id.clone()),
+                strings.format("command.edit_site", &[("name", &site.display_path())]),
             )
         }));
         actions.extend(
@@ -347,6 +370,11 @@ impl Hoplix {
                 Key::Named(Named::ArrowDown) => self.update_palette(Message::PaletteMove(1)),
                 _ => Task::none(),
             };
+        }
+        if let Some(MenuId::Context(target)) = self.menu
+            && let Some(task) = self.context_key(target, key)
+        {
+            return task;
         }
         if escape && self.menu.is_some() {
             self.menu = None;
@@ -458,6 +486,8 @@ impl Hoplix {
             }
             Action::Compare => return self.update(Message::Compare(CompareMessage::Toggle)),
             Action::Synchronise => return self.update(Message::Compare(CompareMessage::OpenSync)),
+            Action::WatchFolder => return self.update(Message::Watch(WatchMessage::Open(None))),
+            Action::StopWatching => return self.update(Message::Watch(WatchMessage::Stop)),
             Action::Filter => return self.focus_filter(),
             Action::SearchSubfolders => return self.update(Message::Search(SearchMessage::Open)),
             Action::Back => {
@@ -497,7 +527,13 @@ impl Hoplix {
             Action::Properties => return self.update(Message::Properties(PropertiesMessage::Open)),
             Action::TogglePreview => return self.update(Message::Preview(PreviewMessage::Toggle)),
             Action::CopyPath => return self.copy_paths(),
+            Action::ContextMenu => return self.open_context_for_selection(),
             Action::ConnectSite(id) => return self.update(Message::SiteConnect(id)),
+            Action::EditSite(id) => {
+                self.menu = None;
+                self.page = Page::Sites;
+                return self.update(Message::SiteSelected(SiteSelection::Site(id)));
+            }
             Action::ConnectRecent(index) => return self.use_recent(index, true),
             Action::MoveSelection { delta, extend } => return self.move_selection(delta, extend),
             Action::SelectEdge { last, extend } => {
