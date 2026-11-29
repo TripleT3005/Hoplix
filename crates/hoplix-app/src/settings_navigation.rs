@@ -24,17 +24,19 @@ pub enum Section {
     Passwords,
     Editor,
     Preview,
+    Shortcuts,
     Updates,
 }
 
 impl Section {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Transfers,
         Self::Connections,
         Self::Passwords,
         Self::Editor,
         Self::Preview,
+        Self::Shortcuts,
         Self::Updates,
     ];
 
@@ -46,6 +48,7 @@ impl Section {
             Self::Passwords => "settings.section.passwords",
             Self::Editor => "settings.section.editor",
             Self::Preview => "settings.section.preview",
+            Self::Shortcuts => "settings.section.shortcuts",
             Self::Updates => "settings.section.updates",
         }
     }
@@ -58,6 +61,7 @@ impl Section {
             Self::Passwords => "settings-section-passwords",
             Self::Editor => "settings-section-editor",
             Self::Preview => "settings-section-preview",
+            Self::Shortcuts => "settings-section-shortcuts",
             Self::Updates => "settings-section-updates",
         }
     }

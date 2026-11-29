@@ -2,6 +2,7 @@ use iced::keyboard::key::Named;
 
 use super::*;
 use crate::app::{Dialog, MenuId};
+use crate::commands::Action;
 
 // Constants
 
@@ -213,7 +214,12 @@ fn the_up_button_is_an_arrow_with_its_shortcut_in_the_tooltip() {
     let mut harness = start("up-arrow", Layout::Modern, "en");
     let root = text_of(&harness.root.data());
     assert!(!harness.has("Up"));
-    assert_eq!(harness.app.strings.get("browser.up.tooltip"), "Up (Alt+↑)");
+    let tooltip =
+        |app: &Hoplix, key: &str, action| app.with_shortcut(app.strings.get(key), &action);
+    assert_eq!(
+        tooltip(&harness.app, "browser.up.tooltip", Action::Up),
+        "Up (Alt+↑)"
+    );
     harness.double_click(&format!("docs{}", std::path::MAIN_SEPARATOR));
     assert_ne!(harness.tab().path, root);
     harness.click(crate::ui::UP_LABEL);
@@ -223,9 +229,15 @@ fn the_up_button_is_an_arrow_with_its_shortcut_in_the_tooltip() {
     harness.tap(Key::Named(Named::ArrowUp), Modifiers::ALT);
     assert_eq!(harness.tab().path, root);
 
-    let german = crate::i18n::load("de");
-    assert_eq!(german.get("browser.up.tooltip"), "Nach oben (Alt+↑)");
-    assert_eq!(german.get("bookmarks.tooltip"), "Lesezeichen (Strg+B)");
+    harness.app.strings = crate::i18n::load("de");
+    assert_eq!(
+        tooltip(&harness.app, "browser.up.tooltip", Action::Up),
+        "Nach oben (Alt+↑)"
+    );
+    assert_eq!(
+        tooltip(&harness.app, "bookmarks.tooltip", Action::AddBookmark),
+        "Lesezeichen (Strg+B)"
+    );
 }
 
 #[test]

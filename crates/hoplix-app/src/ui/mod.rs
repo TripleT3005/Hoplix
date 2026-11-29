@@ -1,3 +1,4 @@
+mod accent;
 mod batch_rename;
 mod browser;
 mod compare;
@@ -14,6 +15,7 @@ mod palette;
 mod preview;
 mod quick_connect;
 mod settings_page;
+mod shortcut_settings;
 mod sites_page;
 mod transfers;
 mod watch;
@@ -40,6 +42,8 @@ const BUTTON_PADDING: f32 = 20.0;
 const BUTTON_CHAR_WIDTH: f32 = 16.0 * 0.6;
 const SITES_KEY: &str = "sites.open";
 
+#[cfg(test)]
+pub use accent::{CUSTOM_SWATCH_ID, HEX_INPUT_ID as ACCENT_HEX_ID, swatch_id};
 pub use dialog::{dialog_input_id, focus_id, focus_input};
 #[cfg(test)]
 pub use file_list::UP_LABEL;

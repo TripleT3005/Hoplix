@@ -215,9 +215,17 @@ impl Hoplix {
             Some(id) => self.tab_by_id(id),
             None => self.focused_tab(),
         };
-        let Some(tab) = tab.filter(|tab| can_open(tab)) else {
+        let Some(tab) = tab else {
             return Task::none();
         };
+        if !can_open(tab) {
+            let id = tab.id;
+            return if tab.selected_entry().is_some() {
+                self.update(Message::Tab(id, crate::app::TabMessage::Rename))
+            } else {
+                Task::none()
+            };
+        }
         let mut indices = tab.selection.clone();
         indices.sort_unstable();
         indices.dedup();

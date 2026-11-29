@@ -8,6 +8,7 @@ use crate::batch_rename::{BatchRenameDialog, BatchRenameMessage, PATTERN_INPUT_I
 // Constants
 
 const SERVER: &str = "demo@files.example.test";
+const PANE_LABEL: &str = "Rename multiple… (Shift+F2)";
 const FILES: [&str; 4] = ["holiday 1.JPG", "holiday 2.JPG", "keep.txt", "notes.txt"];
 
 // Helpers
@@ -124,21 +125,66 @@ fn the_context_menu_offers_batch_rename_only_for_several_entries() {
 fn the_pane_menu_and_the_palette_open_the_dialog() {
     let mut harness = local("rename-entry-points");
     click_last(&mut harness, crate::ui::OVERFLOW_LABEL);
-    assert!(harness.has("Rename multiple…"));
-    click_last(&mut harness, "Rename multiple…");
+    assert!(harness.has(PANE_LABEL));
+    click_last(&mut harness, PANE_LABEL);
     assert!(harness.app.dialog.is_none());
 
     select_holidays(&mut harness);
     click_last(&mut harness, crate::ui::OVERFLOW_LABEL);
-    click_last(&mut harness, "Rename multiple…");
+    click_last(&mut harness, PANE_LABEL);
     assert!(matches!(harness.app.dialog, Some(Dialog::BatchRename(_))));
     harness.key(Named::Escape);
 
     harness.shortcut("k", Modifiers::CTRL);
     harness.type_text("rename multiple");
     assert!(harness.has("Rename multiple…"));
+    assert!(harness.has("Shift+F2"));
     harness.key(Named::Enter);
     assert!(matches!(harness.app.dialog, Some(Dialog::BatchRename(_))));
+}
+
+#[test]
+fn shift_f2_opens_batch_rename_and_falls_back_to_rename_for_one_entry() {
+    let mut harness = local("rename-shift-f2");
+    harness.tap(Key::Named(Named::F2), Modifiers::SHIFT);
+    assert!(harness.app.dialog.is_none());
+
+    harness.click("keep.txt");
+    harness.tap(Key::Named(Named::F2), Modifiers::SHIFT);
+    assert!(matches!(harness.app.dialog, Some(Dialog::Rename { .. })));
+    harness.key(Named::Escape);
+
+    select_holidays(&mut harness);
+    harness.right_click("holiday 2.JPG");
+    assert!(harness.has("Rename multiple…"));
+    assert!(harness.has("Shift+F2"));
+    harness.key(Named::Escape);
+    harness.tap(Key::Named(Named::F2), Modifiers::SHIFT);
+    assert!(matches!(harness.app.dialog, Some(Dialog::BatchRename(_))));
+}
+
+#[test]
+fn the_batch_rename_shortcut_can_be_rebound() {
+    let mut harness = local("rename-rebind");
+    harness.send(Message::ShowPage(crate::app::Page::Settings));
+    harness.click("Keyboard shortcuts");
+    let input = harness.input_bounds(crate::shortcut_editor::SEARCH_INPUT);
+    harness.fill_at(input.center(), "rename multiple");
+    harness.click("Change");
+    harness.shortcut("R", Modifiers::CTRL | Modifiers::SHIFT);
+    let action = crate::shortcuts::bindable_by_id("file.rename_multiple").expect("unknown action");
+    let expected = crate::shortcuts::Shortcut::parse("Ctrl+Shift+R").expect("invalid shortcut");
+    assert_eq!(harness.app.settings.shortcuts.bindings(action), [expected]);
+    harness.send(Message::ShowPage(crate::app::Page::Browser));
+    select_holidays(&mut harness);
+    harness.tap(Key::Named(Named::F2), Modifiers::SHIFT);
+    assert!(harness.app.dialog.is_none());
+    harness.shortcut("R", Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(matches!(harness.app.dialog, Some(Dialog::BatchRename(_))));
+    harness.key(Named::Escape);
+    harness.right_click("holiday 2.JPG");
+    assert!(harness.has("Ctrl+Shift+R"));
+    assert!(!harness.has("Shift+F2"));
 }
 
 // Preview and validation

@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accent;
 mod app;
+mod appearance;
 mod batch_rename;
 mod commands;
 mod compare;
@@ -28,6 +30,8 @@ mod search;
 mod session;
 mod settings;
 mod settings_navigation;
+mod shortcut_editor;
+mod shortcuts;
 mod site_actions;
 mod site_exchange;
 mod site_form;

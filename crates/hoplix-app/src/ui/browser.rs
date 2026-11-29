@@ -7,6 +7,7 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::{Hoplix, LoadState, MenuId, Message, Pane, Tab, TabId, TabMessage};
 use crate::batch_rename::{self, BatchRenameMessage};
+use crate::commands::Action;
 use crate::compare::{Comparison, Mark};
 use crate::context_menu::{ContextMessage, ContextTarget};
 use crate::i18n::Strings;
@@ -231,7 +232,7 @@ fn toolbar<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
     let needed = icons * (icon + TOOLBAR_SPACING) + refresh + TOOLBAR_SPACING + PATH_MIN_WIDTH;
     responsive(move |size| {
         let id = tab.id;
-        let [back, forward, up] = ui::file_list::history_buttons(strings, tab);
+        let [back, forward, up] = ui::file_list::history_buttons(app, tab);
         let buttons = row![
             back,
             forward,
@@ -321,7 +322,7 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         has_file.then_some(Message::Tab(id, TabMessage::Edit)),
     ));
     actions.push(PaneAction {
-        label: strings.get("preview.toggle").to_string(),
+        label: app.with_shortcut(strings.get("preview.toggle"), &Action::TogglePreview),
         message: Some(Message::Preview(PreviewMessage::Toggle)),
         style: if app.preview.open {
             ActionStyle::Strong
@@ -337,7 +338,7 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         .collect();
     let watching = app.watch.as_ref().is_some_and(|watch| watch.involves(id));
     let mut extra = vec![PaneAction::new(
-        strings.get("command.batch_rename"),
+        &app.with_shortcut(strings.get("command.batch_rename"), &Action::BatchRename),
         batch_rename::can_open(tab)
             .then_some(Message::BatchRename(BatchRenameMessage::Open(Some(id)))),
     )];
@@ -380,7 +381,7 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
     if let LoadState::Failed(error) = &tab.state {
         content = content.push(ui::notice(ui::error_text(strings, error)));
     }
-    content = content.push(ui::file_list::filter_row(strings, tab));
+    content = content.push(ui::file_list::filter_row(app, tab));
     content.push(content_area(app, tab)).into()
 }
 

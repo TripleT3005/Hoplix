@@ -1,3 +1,4 @@
+mod accent;
 mod anonymous;
 mod batch_rename;
 mod browser;
@@ -21,6 +22,7 @@ mod routes;
 mod search_transfers;
 mod secrets;
 mod settings;
+mod shortcuts;
 mod site_editor;
 mod site_manager;
 mod sites;

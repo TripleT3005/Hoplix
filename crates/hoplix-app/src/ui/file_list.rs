@@ -6,6 +6,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Point};
 
 use crate::app::{Hoplix, MenuId, MenuMessage, Message, Tab, TabId, TabMessage};
+use crate::commands::Action;
 use crate::context_menu::{ContextMessage, ContextTarget};
 use crate::file_list::{BookmarkChoice, BookmarksDialog, ListMessage};
 use crate::i18n::Strings;
@@ -32,7 +33,8 @@ const PERMISSION_BITS: [(&str, [u32; 3]); 3] = [
 
 // Toolbar
 
-pub fn history_buttons<'a>(strings: &'a Strings, tab: &'a Tab) -> [Element<'a, Message>; 3] {
+pub fn history_buttons<'a>(app: &'a Hoplix, tab: &'a Tab) -> [Element<'a, Message>; 3] {
+    let strings = &app.strings;
     let id = tab.id;
     let back = button(text("←").width(Length::Fixed(ARROW_WIDTH)).center())
         .style(theme::secondary_button)
@@ -52,9 +54,18 @@ pub fn history_buttons<'a>(strings: &'a Strings, tab: &'a Tab) -> [Element<'a, M
                 .map(|_| Message::Tab(id, TabMessage::Up)),
         );
     [
-        menu::tip(back, strings.get("browser.back.tooltip")),
-        menu::tip(forward, strings.get("browser.forward.tooltip")),
-        menu::tip(up, strings.get("browser.up.tooltip")),
+        menu::tip(
+            back,
+            app.with_shortcut(strings.get("browser.back.tooltip"), &Action::Back),
+        ),
+        menu::tip(
+            forward,
+            app.with_shortcut(strings.get("browser.forward.tooltip"), &Action::Forward),
+        ),
+        menu::tip(
+            up,
+            app.with_shortcut(strings.get("browser.up.tooltip"), &Action::Up),
+        ),
     ]
 }
 
@@ -72,7 +83,7 @@ pub fn bookmark_menu<'a>(app: &'a Hoplix, tab: &'a Tab) -> Option<Element<'a, Me
         button(text(marker).width(Length::Fixed(ARROW_WIDTH)).center())
             .style(theme::secondary_button)
             .on_press(Message::Menu(MenuMessage::Toggle(menu_id))),
-        strings.get("bookmarks.tooltip"),
+        app.with_shortcut(strings.get("bookmarks.tooltip"), &Action::AddBookmark),
     );
     let open = (app.menu == Some(menu_id)).then(|| {
         let choose = |choice| Some(Message::List(ListMessage::Bookmark(id, choice)));
@@ -104,10 +115,12 @@ pub fn bookmark_menu<'a>(app: &'a Hoplix, tab: &'a Tab) -> Option<Element<'a, Me
     Some(menu::drop_down(anchor, open))
 }
 
-pub fn filter_row<'a>(strings: &'a Strings, tab: &'a Tab) -> Element<'a, Message> {
+pub fn filter_row<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
+    let strings = &app.strings;
     let id = tab.id;
+    let placeholder = app.text_with_shortcut("filter.placeholder", &Action::Filter);
     let mut filter = row![
-        text_input(strings.get("filter.placeholder"), &tab.list.filter)
+        text_input(&placeholder, &tab.list.filter)
             .id(ui::filter_input_id(id))
             .on_input(move |value| Message::List(ListMessage::Filter(id, value)))
             .size(13)
@@ -374,7 +387,7 @@ pub fn search_body<'a>(app: &'a Hoplix, dialog: &'a SearchDialog) -> Element<'a,
 pub fn bookmarks_body<'a>(app: &'a Hoplix, dialog: &'a BookmarksDialog) -> Element<'a, Message> {
     let strings = &app.strings;
     if dialog.items.is_empty() {
-        return text(strings.get("bookmarks.none")).into();
+        return text(app.text_with_shortcut("bookmarks.none", &Action::AddBookmark)).into();
     }
     let items = dialog.items.iter().enumerate().map(|(index, bookmark)| {
         column![

@@ -11,7 +11,9 @@ use crate::file_list::{BookmarkChoice, ListMessage};
 use crate::preview::PreviewMessage;
 use crate::properties::PropertiesMessage;
 use crate::search::SearchMessage;
+use crate::session::TabOrigin;
 use crate::settings::{Layout, ThemePreference};
+use crate::shortcuts::{Keymap, Shortcut};
 use crate::transfers::TransferAction;
 use crate::ui;
 use crate::watch::WatchMessage;
@@ -63,6 +65,8 @@ pub enum Action {
     ContextMenu,
     ConnectSite(String),
     EditSite(String),
+    EditCurrentSite,
+    CopyToOtherSide,
     ConnectRecent(usize),
     MoveSelection { delta: isize, extend: bool },
     SelectEdge { last: bool, extend: bool },
@@ -78,104 +82,46 @@ pub struct Palette {
 pub struct PaletteItem {
     pub action: Action,
     pub label: String,
-    pub shortcut: Option<&'static str>,
+    pub shortcut: Option<String>,
 }
 
 // Keys
 
+#[cfg(test)]
 pub fn action_for_key(key: &Key, modifiers: Modifiers) -> Option<Action> {
-    let command = modifiers.command();
-    let shift = modifiers.shift();
-    match key.as_ref() {
-        Key::Character(character) if command => match character.to_lowercase().as_str() {
-            "k" => Some(Action::CommandPalette),
-            "a" => Some(Action::SelectAll),
-            "f" if shift => Some(Action::SearchSubfolders),
-            "f" => Some(Action::Filter),
-            "b" => Some(Action::AddBookmark),
-            "c" if shift => Some(Action::CopyPath),
-            "t" => Some(Action::NewTab),
-            "w" => Some(Action::CloseTab),
-            "d" if shift => Some(Action::Synchronise),
-            "d" => Some(Action::Compare),
-            _ => None,
-        },
-        Key::Named(Named::Tab) if command => Some(if shift {
-            Action::PreviousTab
-        } else {
-            Action::NextTab
-        }),
-        Key::Named(Named::ArrowUp) if modifiers.alt() => Some(Action::Up),
-        Key::Named(Named::ArrowLeft) if modifiers.alt() => Some(Action::Back),
-        Key::Named(Named::ArrowRight) if modifiers.alt() => Some(Action::Forward),
-        Key::Named(Named::Enter) if modifiers.alt() => Some(Action::Properties),
-        Key::Named(Named::F10) if shift && !command && !modifiers.alt() => {
-            Some(Action::ContextMenu)
-        }
-        Key::Named(Named::ContextMenu) if !command && !modifiers.alt() => Some(Action::ContextMenu),
-        Key::Named(named) if !command && !modifiers.alt() => match named {
-            Named::Enter => Some(Action::Open),
-            Named::Backspace => Some(Action::Up),
-            Named::F5 => Some(Action::Refresh),
-            Named::F2 => Some(Action::Rename),
-            Named::F3 => Some(Action::TogglePreview),
-            Named::F4 => Some(Action::Edit),
-            Named::Delete => Some(Action::Delete),
-            Named::ArrowUp => Some(Action::MoveSelection {
-                delta: -1,
-                extend: shift,
-            }),
-            Named::ArrowDown => Some(Action::MoveSelection {
-                delta: 1,
-                extend: shift,
-            }),
-            Named::PageUp => Some(Action::MoveSelection {
-                delta: -PAGE_STEP,
-                extend: shift,
-            }),
-            Named::PageDown => Some(Action::MoveSelection {
-                delta: PAGE_STEP,
-                extend: shift,
-            }),
-            Named::Home => Some(Action::SelectEdge {
-                last: false,
-                extend: shift,
-            }),
-            Named::End => Some(Action::SelectEdge {
-                last: true,
-                extend: shift,
-            }),
-            _ => None,
-        },
-        _ => None,
-    }
+    keymap_action(&Keymap::default(), key, modifiers)
 }
 
-pub fn shortcut(action: &Action) -> Option<&'static str> {
-    match action {
-        Action::CommandPalette => Some("Ctrl+K"),
-        Action::NewTab => Some("Ctrl+T"),
-        Action::CloseTab => Some("Ctrl+W"),
-        Action::NextTab => Some("Ctrl+Tab"),
-        Action::PreviousTab => Some("Ctrl+Shift+Tab"),
-        Action::Refresh => Some("F5"),
-        Action::Up => Some("Backspace"),
-        Action::Open => Some("Enter"),
-        Action::Rename => Some("F2"),
-        Action::Edit => Some("F4"),
-        Action::Delete => Some("Del"),
-        Action::SelectAll => Some("Ctrl+A"),
-        Action::Compare => Some("Ctrl+D"),
-        Action::Synchronise => Some("Ctrl+Shift+D"),
-        Action::Filter => Some("Ctrl+F"),
-        Action::SearchSubfolders => Some("Ctrl+Shift+F"),
-        Action::Back => Some("Alt+←"),
-        Action::Forward => Some("Alt+→"),
-        Action::AddBookmark => Some("Ctrl+B"),
-        Action::Properties => Some("Alt+Enter"),
-        Action::TogglePreview => Some("F3"),
-        Action::CopyPath => Some("Ctrl+Shift+C"),
-        Action::ContextMenu => Some("Shift+F10"),
+pub fn keymap_action(keymap: &Keymap, key: &Key, modifiers: Modifiers) -> Option<Action> {
+    Shortcut::from_key(key, modifiers)
+        .and_then(|shortcut| keymap.action_for(&shortcut))
+        .or_else(|| navigation_action(key, modifiers))
+}
+
+fn navigation_action(key: &Key, modifiers: Modifiers) -> Option<Action> {
+    if modifiers.command() || modifiers.alt() {
+        return None;
+    }
+    let extend = modifiers.shift();
+    let Key::Named(named) = key.as_ref() else {
+        return None;
+    };
+    match named {
+        Named::ArrowUp => Some(Action::MoveSelection { delta: -1, extend }),
+        Named::ArrowDown => Some(Action::MoveSelection { delta: 1, extend }),
+        Named::PageUp => Some(Action::MoveSelection {
+            delta: -PAGE_STEP,
+            extend,
+        }),
+        Named::PageDown => Some(Action::MoveSelection {
+            delta: PAGE_STEP,
+            extend,
+        }),
+        Named::Home => Some(Action::SelectEdge {
+            last: false,
+            extend,
+        }),
+        Named::End => Some(Action::SelectEdge { last: true, extend }),
         _ => None,
     }
 }
@@ -304,7 +250,7 @@ impl Hoplix {
                     score,
                     order,
                     PaletteItem {
-                        shortcut: shortcut(&action),
+                        shortcut: self.shortcut_text(&action),
                         action,
                         label,
                     },
@@ -362,6 +308,9 @@ impl Hoplix {
         modifiers: Modifiers,
         captured: bool,
     ) -> Task<Message> {
+        if let Some(task) = self.capture_key(key, modifiers) {
+            return task;
+        }
         let escape = matches!(key, Key::Named(Named::Escape));
         if self.palette.is_some() {
             return match key {
@@ -399,7 +348,7 @@ impl Hoplix {
             }
             return Task::none();
         }
-        let Some(action) = action_for_key(key, modifiers) else {
+        let Some(action) = keymap_action(&self.settings.shortcuts, key, modifiers) else {
             if escape && !captured && self.page != Page::Browser {
                 self.page = Page::Browser;
             } else if escape && self.page == Page::Browser {
@@ -540,6 +489,15 @@ impl Hoplix {
                 self.page = Page::Sites;
                 return self.update(Message::SiteSelected(SiteSelection::Site(id)));
             }
+            Action::EditCurrentSite => {
+                let origin = self.focused_tab().map(|tab| tab.origin.clone());
+                self.menu = None;
+                self.page = Page::Sites;
+                if let Some(TabOrigin::Site(id)) = origin {
+                    return self.update(Message::SiteSelected(SiteSelection::Site(id)));
+                }
+            }
+            Action::CopyToOtherSide => return self.update(on_tab(TabMessage::CopyToOtherPane)),
             Action::ConnectRecent(index) => return self.use_recent(index, true),
             Action::MoveSelection { delta, extend } => return self.move_selection(delta, extend),
             Action::SelectEdge { last, extend } => {
@@ -548,6 +506,38 @@ impl Hoplix {
             }
         }
         Task::none()
+    }
+
+    // Shortcut texts
+
+    pub fn shortcut_text(&self, action: &Action) -> Option<String> {
+        self.settings
+            .shortcuts
+            .bindings_for(action)
+            .first()
+            .map(|shortcut| shortcut.display(&self.strings))
+    }
+
+    pub fn with_shortcut(&self, label: &str, action: &Action) -> String {
+        match self.shortcut_text(action) {
+            Some(shortcut) => self.strings.format(
+                "shortcut.with_label",
+                &[("label", label), ("shortcut", &shortcut)],
+            ),
+            None => label.to_string(),
+        }
+    }
+
+    pub fn text_with_shortcut(&self, key: &str, action: &Action) -> String {
+        if let Some(shortcut) = self.shortcut_text(action) {
+            return self.strings.format(key, &[("shortcut", &shortcut)]);
+        }
+        let plain = format!("{key}.plain");
+        if self.strings.has(&plain) {
+            return self.strings.get(&plain).to_string();
+        }
+        let none = self.strings.get("shortcut.none").to_string();
+        self.strings.format(key, &[("shortcut", &none)])
     }
 
     fn cycle_tab(&mut self, step: isize) {
@@ -767,6 +757,82 @@ mod tests {
             Some(Action::CopyPath)
         );
         assert_eq!(action_for_key(&character("c"), Modifiers::CTRL), None);
+    }
+
+    #[test]
+    fn default_bindings_match_the_previous_keys() {
+        let none = Modifiers::default();
+        let named = |named: Named| Key::Named(named);
+        let cases = [
+            (character("a"), Modifiers::CTRL, Action::SelectAll),
+            (character("f"), Modifiers::CTRL, Action::Filter),
+            (
+                character("F"),
+                Modifiers::CTRL | Modifiers::SHIFT,
+                Action::SearchSubfolders,
+            ),
+            (character("b"), Modifiers::CTRL, Action::AddBookmark),
+            (character("w"), Modifiers::CTRL, Action::CloseTab),
+            (character("d"), Modifiers::CTRL, Action::Compare),
+            (
+                character("D"),
+                Modifiers::CTRL | Modifiers::SHIFT,
+                Action::Synchronise,
+            ),
+            (named(Named::Tab), Modifiers::CTRL, Action::NextTab),
+            (named(Named::ArrowLeft), Modifiers::ALT, Action::Back),
+            (named(Named::ArrowRight), Modifiers::ALT, Action::Forward),
+            (named(Named::Enter), Modifiers::ALT, Action::Properties),
+            (named(Named::F10), Modifiers::SHIFT, Action::ContextMenu),
+            (named(Named::ContextMenu), none, Action::ContextMenu),
+            (named(Named::Enter), none, Action::Open),
+            (named(Named::Backspace), none, Action::Up),
+            (named(Named::F2), none, Action::Rename),
+            (named(Named::F4), none, Action::Edit),
+            (
+                named(Named::PageDown),
+                none,
+                Action::MoveSelection {
+                    delta: PAGE_STEP,
+                    extend: false,
+                },
+            ),
+            (
+                named(Named::Home),
+                Modifiers::SHIFT,
+                Action::SelectEdge {
+                    last: false,
+                    extend: true,
+                },
+            ),
+        ];
+        for (key, modifiers, action) in cases {
+            assert_eq!(action_for_key(&key, modifiers), Some(action), "{key:?}");
+        }
+        assert_eq!(action_for_key(&named(Named::F10), none), None);
+        assert_eq!(
+            action_for_key(&named(Named::ArrowDown), Modifiers::CTRL),
+            None
+        );
+        for bindable in &crate::shortcuts::BINDABLES {
+            for shortcut in bindable.defaults {
+                let mut modifiers = Modifiers::default();
+                modifiers.set(Modifiers::CTRL, shortcut.ctrl);
+                modifiers.set(Modifiers::SHIFT, shortcut.shift);
+                modifiers.set(Modifiers::ALT, shortcut.alt);
+                let key = match shortcut.key {
+                    crate::shortcuts::KeyCode::Character(character) => {
+                        Key::Character(character.to_string().as_str().into())
+                    }
+                    crate::shortcuts::KeyCode::Named(named) => Key::Named(named),
+                };
+                assert_eq!(
+                    action_for_key(&key, modifiers).as_ref(),
+                    Some(&bindable.action),
+                    "{shortcut}"
+                );
+            }
+        }
     }
 
     #[test]

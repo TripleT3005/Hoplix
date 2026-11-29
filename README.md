@@ -27,7 +27,7 @@ Hoplix is a file transfer client for Windows and Linux, written in Rust with [ic
 - Edit files from servers in an external editor and upload the saved changes
 - Preview of text files next to the file list
 - Modern layout with tabs or classic layout with two panes
-- Light and dark mode, English and German
+- Light and dark mode with eight accent colours or your own, English and German
 - `hoplix-cli` for scripts, with the same core and the saved sites
 - No telemetry; the only network access apart from your servers is an optional update check (see [Privacy](#privacy))
 
@@ -99,6 +99,7 @@ Shortcuts work in the file list, not while you type in a text field.
 | Backspace, Alt+↑ | Parent folder |
 | F5 | Refresh |
 | F2 | Rename |
+| Shift+F2 | Rename multiple… (with one selected entry: Rename) |
 | Del | Delete (asks first) |
 | ↑, ↓, Page ↑, Page ↓, Home, End | Move the selection; with Shift, extend it |
 | Ctrl+A | Select all |
@@ -116,6 +117,8 @@ Shortcuts work in the file list, not while you type in a text field.
 | Esc | Close a dialog, the palette or a page; clear the filter |
 
 Ctrl+F and Ctrl+Shift+F also work while a text field has the focus. While the filter field has the focus, the arrow keys and Enter still move through and open the list.
+
+These are the defaults: **Settings → Keyboard shortcuts** changes, removes or adds shortcuts (up to two per action, also for actions without one, such as *Settings* or *Keep server folder up to date…*).
 
 #### Command line
 
@@ -204,7 +207,7 @@ Hoplix ist ein Client zur Dateiübertragung für Windows und Linux, geschrieben 
 - Dateien von Servern in einem externen Editor bearbeiten und die gespeicherten Änderungen hochladen
 - Vorschau von Textdateien neben der Dateiliste
 - Moderne Ansicht mit Tabs oder klassische Ansicht mit zwei Bereichen
-- Heller und dunkler Modus, Englisch und Deutsch
+- Heller und dunkler Modus mit acht Akzentfarben oder einer eigenen, Englisch und Deutsch
 - `hoplix-cli` für Skripte, mit demselben Kern und den gespeicherten Servern
 - Keine Telemetrie; einziger Netzwerkzugriff außer zu deinen Servern ist eine abschaltbare Update-Prüfung (siehe [Datenschutz](#datenschutz))
 
@@ -277,6 +280,7 @@ Die Kürzel wirken in der Dateiliste, nicht während du in ein Textfeld tippst.
 | Rücktaste, Alt+↑ | Übergeordneter Ordner |
 | F5 | Aktualisieren |
 | F2 | Umbenennen |
+| Umschalt+F2 | Mehrere umbenennen … (bei einem ausgewählten Eintrag: Umbenennen) |
 | Entf | Löschen (mit Rückfrage) |
 | ↑, ↓, Bild ↑, Bild ↓, Pos1, Ende | Auswahl bewegen; mit Umschalt erweitern |
 | Strg+A | Alles auswählen |
@@ -294,6 +298,8 @@ Die Kürzel wirken in der Dateiliste, nicht während du in ein Textfeld tippst.
 | Esc | Dialog, Palette oder Seite schließen; Filter leeren |
 
 Strg+F und Strg+Umschalt+F wirken auch, während ein Textfeld den Fokus hat. Hat das Filterfeld den Fokus, bewegen die Pfeiltasten und Eingabe trotzdem die Auswahl in der Liste bzw. öffnen den Eintrag.
+
+Das sind die Vorgaben: Unter **Einstellungen → Tastenkürzel** änderst, entfernst oder ergänzt du Kürzel (bis zu zwei pro Aktion, auch für Aktionen ohne Kürzel wie *Einstellungen* oder *Server-Ordner aktuell halten …*).
 
 #### Kommandozeile
 

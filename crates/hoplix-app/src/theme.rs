@@ -1,7 +1,9 @@
+use iced::theme::palette::Pair;
 use iced::theme::{self, Mode};
-use iced::widget::{button, container};
-use iced::{Background, Border, Color, Theme, color};
+use iced::widget::{button, container, slider};
+use iced::{Background, Border, Color, Gradient, Radians, Theme, color, gradient};
 
+use crate::accent::{self, Accent};
 use crate::compare::Mark;
 
 // Types
@@ -11,7 +13,6 @@ pub struct Palette {
     pub name: &'static str,
     pub background: Color,
     pub text: Color,
-    pub accent: Color,
     pub success: Color,
     pub warning: Color,
     pub danger: Color,
@@ -30,7 +31,6 @@ pub const LIGHT: Palette = Palette {
     name: "Hoplix Light",
     background: color!(0xF7F7F9),
     text: color!(0x1A1C22),
-    accent: color!(0x4355DB),
     success: color!(0x1F7A4A),
     warning: color!(0x9A5B00),
     danger: color!(0xC0262D),
@@ -41,7 +41,6 @@ pub const DARK: Palette = Palette {
     name: "Hoplix Dark",
     background: color!(0x16181D),
     text: color!(0xE6E8EE),
-    accent: color!(0x4355DB),
     success: color!(0x4CC38A),
     warning: color!(0xE6B450),
     danger: color!(0xF2726B),
@@ -57,17 +56,26 @@ pub fn palette(mode: Mode) -> &'static Palette {
     }
 }
 
-pub fn app_theme(mode: Mode) -> Theme {
+pub fn app_theme(mode: Mode, accent: Accent) -> Theme {
     let palette = palette(mode);
-    Theme::custom(
+    let primary = accent::primary(
+        accent.base(mode, palette.background),
+        palette.background,
+        palette.text,
+    );
+    Theme::custom_with_fn(
         palette.name,
         theme::Palette {
             background: palette.background,
             text: palette.text,
-            primary: palette.accent,
+            primary: primary.base.color,
             success: palette.success,
             warning: palette.warning,
             danger: palette.danger,
+        },
+        move |palette| theme::palette::Extended {
+            primary,
+            ..theme::palette::Extended::generate(palette)
         },
     )
 }
@@ -182,6 +190,10 @@ pub fn notice(theme: &Theme) -> container::Style {
 
 pub fn warning(theme: &Theme) -> container::Style {
     tinted(theme, theme.extended_palette().warning.base.color)
+}
+
+pub fn highlight(theme: &Theme) -> container::Style {
+    tinted(theme, theme.extended_palette().primary.base.color)
 }
 
 fn tinted(theme: &Theme, color: Color) -> container::Style {
@@ -341,9 +353,103 @@ pub fn navigation_entry(theme: &Theme, status: button::Status, active: bool) -> 
     }
 }
 
+// Accent
+
+pub fn accent_pair(mode: Mode, accent: Accent) -> Pair {
+    let palette = palette(mode);
+    accent::primary(
+        accent.base(mode, palette.background),
+        palette.background,
+        palette.text,
+    )
+    .base
+}
+
+pub fn swatch(theme: &Theme, status: button::Status, selected: bool) -> button::Style {
+    let palette = theme.extended_palette();
+    let color = match (selected, status) {
+        (true, _) => palette.background.base.text,
+        (false, button::Status::Hovered | button::Status::Pressed) => {
+            palette.background.strongest.color
+        }
+        (false, _) => Color::TRANSPARENT,
+    };
+    button::Style {
+        background: None,
+        border: Border {
+            color,
+            width: 2.0,
+            radius: f32::MAX.into(),
+        },
+        ..button::Style::default()
+    }
+}
+
+pub fn swatch_fill(theme: &Theme, color: Color) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(color)),
+        border: Border {
+            color: theme.extended_palette().background.strong.color,
+            width: 1.0,
+            radius: f32::MAX.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+pub fn chip(pair: Pair) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(pair.color)),
+        text_color: Some(pair.text),
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+pub fn color_track(theme: &Theme, stops: &[Color]) -> container::Style {
+    let last = stops.len().saturating_sub(1).max(1) as f32;
+    let track = stops.iter().enumerate().fold(
+        gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_2)),
+        |track, (index, color)| track.add_stop(index as f32 / last, *color),
+    );
+    container::Style {
+        background: Some(Background::Gradient(Gradient::Linear(track))),
+        border: Border {
+            color: theme.extended_palette().background.strong.color,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+pub fn color_slider(theme: &Theme, color: Color) -> slider::Style {
+    let palette = theme.extended_palette();
+    slider::Style {
+        rail: slider::Rail {
+            backgrounds: (
+                Background::Color(Color::TRANSPARENT),
+                Background::Color(Color::TRANSPARENT),
+            ),
+            width: 8.0,
+            border: Border::default(),
+        },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Circle { radius: 8.0 },
+            background: Background::Color(color),
+            border_width: 2.0,
+            border_color: palette.background.base.text,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accent::{Preset, Rgb};
 
     fn luminance(color: Color) -> f32 {
         let channel = |value: f32| {
@@ -376,13 +482,69 @@ mod tests {
     }
 
     #[test]
-    fn white_text_is_readable_on_the_accent() {
-        for palette in [&LIGHT, &DARK] {
+    fn the_default_accent_keeps_the_original_look() {
+        for mode in [Mode::Light, Mode::Dark] {
+            let palette = palette(mode);
+            let original = theme::palette::Extended::generate(theme::Palette {
+                background: palette.background,
+                text: palette.text,
+                primary: color!(0x4355DB),
+                success: palette.success,
+                warning: palette.warning,
+                danger: palette.danger,
+            });
+            let theme = app_theme(mode, Accent::default());
+            let primary = theme.extended_palette().primary;
+            assert_eq!(primary.base.color, original.primary.base.color);
+            assert_eq!(theme.palette().primary, original.primary.base.color);
+            let weak = Rgb::from_color(primary.weak.color);
+            let expected = Rgb::from_color(original.primary.weak.color);
+            let tolerance = if mode == Mode::Dark { 1 } else { 16 };
+            let differences = [
+                weak.red.abs_diff(expected.red),
+                weak.green.abs_diff(expected.green),
+                weak.blue.abs_diff(expected.blue),
+            ];
             assert!(
-                contrast(Color::WHITE, palette.accent) >= 4.5,
-                "{}",
-                palette.name
+                differences
+                    .into_iter()
+                    .all(|difference| difference <= tolerance),
+                "{mode:?} {differences:?}"
             );
+            assert_eq!(theme.extended_palette().background, original.background);
+        }
+    }
+
+    #[test]
+    fn every_accent_keeps_rows_and_menus_readable() {
+        let accents = Preset::ALL.map(Accent::Preset).into_iter().chain(
+            [0x3366CC, 0xFFEB3B, 0x000000, 0xFFFFFF]
+                .map(|value| Accent::Custom(Rgb::from_u32(value))),
+        );
+        for accent in accents {
+            for mode in [Mode::Light, Mode::Dark] {
+                let theme = app_theme(mode, accent);
+                let selected = row(&theme, true, false);
+                let background = fill(selected.background);
+                let text = selected.text_color.expect("selected rows set a text color");
+                assert!(contrast(text, background) >= 4.5, "{accent:?} {mode:?}");
+                let item = menu_item(&theme, button::Status::Hovered);
+                assert!(contrast(item.text_color, fill(item.background)) >= 4.5);
+                let entry = navigation_entry(&theme, button::Status::Active, true);
+                assert!(contrast(entry.text_color, fill(entry.background)) >= 4.5);
+                for status in [button::Status::Active, button::Status::Hovered] {
+                    let primary = button::primary(&theme, status);
+                    assert!(
+                        contrast(primary.text_color, fill(primary.background)) >= 4.5,
+                        "{accent:?} {mode:?} {status:?}"
+                    );
+                }
+                let base = theme.extended_palette().primary.base.color;
+                assert!(
+                    contrast(base, palette(mode).background) >= 3.0,
+                    "{accent:?} {mode:?}"
+                );
+            }
         }
     }
 
@@ -418,7 +580,7 @@ mod tests {
     #[test]
     fn buttons_are_readable_and_differ_from_disabled_ones() {
         for mode in [Mode::Light, Mode::Dark] {
-            let theme = app_theme(mode);
+            let theme = app_theme(mode, Accent::default());
             let base = palette(mode).background;
             for style in [secondary_button, danger_button] {
                 let active = style(&theme, button::Status::Active);
@@ -443,7 +605,7 @@ mod tests {
             Mark::ContentDiffers,
         ];
         for mode in [Mode::Light, Mode::Dark] {
-            let theme = app_theme(mode);
+            let theme = app_theme(mode, Accent::default());
             let text = palette(mode).text;
             for mark in marks {
                 for even in [true, false] {
@@ -463,7 +625,7 @@ mod tests {
     #[test]
     fn notices_are_readable() {
         for mode in [Mode::Light, Mode::Dark] {
-            let theme = app_theme(mode);
+            let theme = app_theme(mode, Accent::default());
             let base = palette(mode).background;
             for style in [notice(&theme), warning(&theme)] {
                 let background = over(fill(style.background), base);
@@ -480,7 +642,15 @@ mod tests {
         assert_eq!(palette(Mode::Dark).name, "Hoplix Dark");
         assert_eq!(palette(Mode::Light).name, "Hoplix Light");
         assert_eq!(palette(Mode::None).name, "Hoplix Light");
-        assert!(app_theme(Mode::Dark).extended_palette().is_dark);
-        assert!(!app_theme(Mode::Light).extended_palette().is_dark);
+        assert!(
+            app_theme(Mode::Dark, Accent::default())
+                .extended_palette()
+                .is_dark
+        );
+        assert!(
+            !app_theme(Mode::Light, Accent::default())
+                .extended_palette()
+                .is_dark
+        );
     }
 }

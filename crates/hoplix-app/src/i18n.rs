@@ -34,6 +34,10 @@ impl Strings {
             .map_or(key, String::as_str)
     }
 
+    pub fn has(&self, key: &str) -> bool {
+        self.tables.iter().any(|table| table.contains_key(key))
+    }
+
     pub fn format(&self, key: &str, arguments: &[(&str, &str)]) -> String {
         arguments
             .iter()
