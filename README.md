@@ -287,7 +287,11 @@ Dependabot updates of components built into Hoplix are not entered in the change
 
 ### License
 
-[MIT](LICENSE) © TripleT3005
+Copyright © TripleT3005. Hoplix is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. Hoplix is distributed in the hope that it will be useful, but without any warranty; see the license for details.
+
+Versions up to and including 0.6.2 were released under the MIT license and stay available under it.
+
+The name Hoplix and its logo are not part of the license: modified versions, and copies that are sold, must not use them.
 
 Release packages, the installer and the Linux packages include `THIRD-PARTY-LICENSES.txt` with the licenses of all third-party components built into Hoplix. The CI fails if a dependency uses a license that is not on the allow list in [`scripts/third_party_licenses.py`](scripts/third_party_licenses.py).
 
@@ -574,6 +578,10 @@ Dependabot-Updates von Komponenten, die in Hoplix eingebaut sind, kommen nicht e
 
 ### Lizenz
 
-[MIT](LICENSE) © TripleT3005
+Copyright © TripleT3005. Hoplix ist freie Software: Du kannst sie unter den Bedingungen der [GNU General Public License](LICENSE), wie von der Free Software Foundation veröffentlicht, weitergeben und/oder verändern, entweder gemäß Version 3 der Lizenz oder (nach deiner Wahl) jeder späteren Version. Hoplix wird in der Hoffnung verbreitet, dass es nützlich ist, aber ohne jede Gewährleistung; Einzelheiten stehen in der Lizenz.
+
+Versionen bis einschließlich 0.6.2 wurden unter der MIT-Lizenz veröffentlicht und bleiben unter ihr verfügbar.
+
+Der Name Hoplix und das Logo sind nicht Teil der Lizenz: Veränderte Versionen und verkaufte Kopien dürfen sie nicht verwenden.
 
 Release-Pakete, Installer und Linux-Pakete enthalten `THIRD-PARTY-LICENSES.txt` mit den Lizenzen aller Fremdkomponenten, die in Hoplix eingebaut sind. Die CI schlägt fehl, wenn eine Abhängigkeit eine Lizenz verwendet, die nicht auf der Liste erlaubter Lizenzen in [`scripts/third_party_licenses.py`](scripts/third_party_licenses.py) steht.
