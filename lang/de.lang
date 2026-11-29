@@ -731,3 +731,16 @@ drop.unreadable = Der Name einer abgelegten Datei konnte nicht gelesen werden.
 command.copy_path = Pfad kopieren
 copy_path.copied.one = Pfad in die Zwischenablage kopiert.
 copy_path.copied.other = {count} Pfade in die Zwischenablage kopiert.
+
+# Context menu
+context.open = Öffnen
+context.open_folder = Ordner öffnen
+context.preview = Vorschau
+context.download_to = Herunterladen nach {name}
+context.upload_to = Hochladen nach {name}
+context.copy_to = Kopieren nach {name}
+context.download_other = Zur anderen Seite herunterladen
+context.upload_other = Zur anderen Seite hochladen
+context.show_in_folder = Im Ordner zeigen
+context.open_target = Zielordner öffnen
+command.edit_site = Server bearbeiten: {name}

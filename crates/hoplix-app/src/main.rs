@@ -4,6 +4,7 @@ mod app;
 mod commands;
 mod compare;
 mod connect_form;
+mod context_menu;
 mod copy_path;
 mod edits;
 mod file_drop;

@@ -1,6 +1,7 @@
 mod browser;
 mod compare;
 mod connect_page;
+mod context_menu;
 mod dialog;
 mod edits;
 mod exchange;

@@ -730,3 +730,16 @@ drop.unreadable = The name of a dropped file could not be read.
 command.copy_path = Copy path
 copy_path.copied.one = Path copied to the clipboard.
 copy_path.copied.other = {count} paths copied to the clipboard.
+
+# Context menu
+context.open = Open
+context.open_folder = Open folder
+context.preview = Preview
+context.download_to = Download to {name}
+context.upload_to = Upload to {name}
+context.copy_to = Copy to {name}
+context.download_other = Download to other side
+context.upload_other = Upload to other side
+context.show_in_folder = Show in folder
+context.open_target = Open target folder
+command.edit_site = Edit site: {name}

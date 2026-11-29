@@ -19,6 +19,7 @@ use iced::{Element, Point, Subscription, Task, Theme, window};
 use crate::commands::{Action, Palette};
 use crate::compare::{CompareMessage, CompareState, SyncDialog};
 use crate::connect_form::{ConnectForm, Field};
+use crate::context_menu::{ContextMessage, ContextState, ContextTarget};
 use crate::edits::{EditMessage, Edits, Opener};
 use crate::file_drop::FileDrop;
 use crate::file_list::{BookmarksDialog, ListMessage, ListState};
@@ -169,6 +170,7 @@ pub enum Dialog {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuId {
     Bookmarks(TabId),
+    Context(ContextTarget),
     PaneActions(TabId),
     Sites,
     TopBar,
@@ -185,6 +187,7 @@ pub enum MenuMessage {
 #[derive(Debug, Clone)]
 pub enum Message {
     Menu(MenuMessage),
+    ContextMenu(ContextMessage),
     SystemThemeChanged(Mode),
     ShowPage(Page),
     ThemeSelected(ThemePreference),
@@ -322,6 +325,7 @@ pub struct Hoplix {
     pub drop_target: Option<DropTarget>,
     pub palette: Option<Palette>,
     pub menu: Option<MenuId>,
+    pub context: ContextState,
     pub compare: CompareState,
     pub watch: Option<FolderWatch>,
     pub(crate) window: WindowState,
@@ -586,6 +590,7 @@ impl Hoplix {
             drop_target: None,
             palette: None,
             menu: None,
+            context: ContextState::default(),
             compare: CompareState::default(),
             watch: None,
             window: WindowState::default(),
@@ -681,6 +686,7 @@ impl Hoplix {
                 self.menu = (self.menu != Some(menu)).then_some(menu);
             }
             Message::Menu(MenuMessage::Close) => self.menu = None,
+            Message::ContextMenu(message) => return self.update_context(message),
             Message::Menu(MenuMessage::Choose(message)) => {
                 self.menu = None;
                 return self.update(*message);
