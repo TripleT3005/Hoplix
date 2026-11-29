@@ -348,6 +348,10 @@ impl Hoplix {
                 _ => Task::none(),
             };
         }
+        if escape && self.menu.is_some() {
+            self.menu = None;
+            return Task::none();
+        }
         if matches!(key, Key::Named(Named::Tab)) && !modifiers.command() && !modifiers.alt() {
             return if modifiers.shift() {
                 operation::focus_previous()

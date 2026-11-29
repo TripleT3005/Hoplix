@@ -20,6 +20,19 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Short hints in the site editor explain the group, the folder on the server and the local folder.
 - In the modern layout, connecting to a site with a local folder no longer opens another local tab each time: a local tab that already shows the folder is kept, otherwise one opens next to the server tab, and the server tab stays in front.
 - The settings page has a list of its sections on the left: a click scrolls to the section, and the section you are looking at is highlighted while you scroll. In narrow windows a section picker at the top replaces the list.
+- The top bar no longer shows the app name (the window title does). In a narrow window, the buttons that do not fit move into a **…** menu.
+- The bookmarks button is now a compact star (☆/★) with the tooltip “Bookmarks (Ctrl+B)”, leaving more room for the path field. Its menu is as wide as its entries.
+- The **Up** button is now an arrow (↑) like Back and Forward; the arrows show their shortcuts as tooltips.
+- The transfers summary also counts finished transfers, e.g. “0 running, 0 waiting, 3 done”, with singular forms where the language needs them.
+- The file list keeps room for at least five rows: in a low window the transfer list shrinks first (down to two rows) and the transfers header becomes one line, with the “If a file exists” choice and the actions for all transfers in a **…** menu.
+- In a narrow pane, actions that do not fit in one row (for example Edit, Preview, Copy to other side, Copy to…) move into a **…** menu of the pane.
+
+#### Fixed
+
+- In a narrow window, the buttons and the “If a file exists” picker of the transfers panel and the history controls were cut off; they now wrap into further lines.
+- In a narrow window, the top bar cut off “Commands”.
+- The bookmarks menu cut off its entries because it was only as wide as the button.
+- On the Sites page, the site editor was squeezed in a narrow window; the site list now gets narrower and its buttons wrap.
 
 ### Deutsch
 
@@ -35,6 +48,19 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Kurze Hinweise im Servereditor erklären die Gruppe, den Ordner auf dem Server und den lokalen Ordner.
 - In der modernen Ansicht öffnet das Verbinden mit einem Server mit lokalem Ordner nicht mehr jedes Mal einen weiteren lokalen Tab: Ein lokaler Tab, der den Ordner schon zeigt, bleibt, sonst öffnet sich einer neben dem Server-Tab, und der Server-Tab bleibt vorn.
 - Die Einstellungsseite hat links eine Liste ihrer Abschnitte: Ein Klick scrollt zum Abschnitt, und beim Scrollen ist der Abschnitt hervorgehoben, den du gerade siehst. In schmalen Fenstern ersetzt eine Abschnittsauswahl oben die Liste.
+- Die obere Leiste zeigt den Programmnamen nicht mehr (er steht im Fenstertitel). In einem schmalen Fenster wandern die Schaltflächen, die nicht mehr passen, in ein **…**-Menü.
+- Die Lesezeichen-Schaltfläche ist jetzt ein kompakter Stern (☆/★) mit dem Tooltip „Lesezeichen (Strg+B)“, damit das Pfadfeld mehr Platz hat. Ihr Menü ist so breit wie seine Einträge.
+- **Nach oben** ist jetzt ein Pfeil (↑) wie Zurück und Vorwärts; die Pfeile zeigen ihre Tastenkürzel als Tooltip.
+- Die Zusammenfassung der Übertragungen zählt auch erledigte Übertragungen, z. B. „0 laufen, 0 warten, 3 erledigt“, mit Einzahlformen wie „1 läuft“.
+- Die Dateiliste behält Platz für mindestens fünf Zeilen: In einem niedrigen Fenster schrumpft zuerst die Übertragungsliste (bis auf zwei Zeilen), und die Kopfzeile der Übertragungen wird einzeilig, mit der Auswahl „Wenn die Datei existiert“ und den Aktionen für alle Übertragungen in einem **…**-Menü.
+- In einem schmalen Bereich wandern Aktionen, die nicht in eine Zeile passen (z. B. Bearbeiten, Vorschau, Zur anderen Seite kopieren, Kopieren nach …), in ein **…**-Menü des Bereichs.
+
+#### Behoben
+
+- In einem schmalen Fenster wurden die Schaltflächen und die Auswahl „Wenn die Datei existiert“ im Übertragungsbereich sowie die Steuerelemente des Verlaufs abgeschnitten; sie brechen jetzt in weitere Zeilen um.
+- In einem schmalen Fenster schnitt die obere Leiste „Befehle“ ab.
+- Das Lesezeichen-Menü schnitt seine Einträge ab, weil es nur so breit wie die Schaltfläche war.
+- Auf der Seite „Server“ wurde der Server-Editor in einem schmalen Fenster gequetscht; die Serverliste wird jetzt schmaler und ihre Schaltflächen brechen um.
 
 ## [0.6.1] – 2026-11-28
 

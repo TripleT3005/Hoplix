@@ -41,6 +41,11 @@ impl Strings {
                 text.replace(&format!("{{{name}}}"), value)
             })
     }
+
+    pub fn count(&self, key: &str, count: usize) -> String {
+        let form = if count == 1 { "one" } else { "other" };
+        self.format(&format!("{key}.{form}"), &[("count", &count.to_string())])
+    }
 }
 
 // Loading

@@ -1,21 +1,22 @@
 use hoplix_core::{SearchHit, permission_text};
 use iced::widget::{
-    Column, Row, Space, button, checkbox, column, container, mouse_area, pick_list, row,
-    scrollable, text, text_input,
+    Column, Row, Space, button, checkbox, column, container, mouse_area, row, rule, scrollable,
+    text, text_input,
 };
 use iced::{Alignment, Element, Length};
 
-use crate::app::{Hoplix, Message, Tab, TabId};
+use crate::app::{Hoplix, MenuId, MenuMessage, Message, Tab, TabId, TabMessage};
 use crate::file_list::{BookmarkChoice, BookmarksDialog, ListMessage};
 use crate::i18n::Strings;
 use crate::properties::{Loaded, PropertiesDialog, PropertiesMessage, SizeState};
 use crate::search::{SearchDialog, SearchMessage, SearchResults};
-use crate::ui::Choice;
+use crate::ui::menu;
 use crate::{format, local_time, theme, ui};
 
 // Constants
 
-pub(super) const BOOKMARKS_WIDTH: f32 = 150.0;
+pub const UP_LABEL: &str = "↑";
+pub(super) const ARROW_WIDTH: f32 = 14.0;
 const RESULT_SIZE_WIDTH: f32 = 90.0;
 const RESULT_MODIFIED_WIDTH: f32 = 130.0;
 const LABEL_WIDTH: f32 = 120.0;
@@ -30,57 +31,76 @@ const PERMISSION_BITS: [(&str, [u32; 3]); 3] = [
 
 // Toolbar
 
-pub fn history_buttons<'a>(tab: &'a Tab) -> [Element<'a, Message>; 2] {
+pub fn history_buttons<'a>(strings: &'a Strings, tab: &'a Tab) -> [Element<'a, Message>; 3] {
     let id = tab.id;
-    let back = button(text("←"))
+    let back = button(text("←").width(Length::Fixed(ARROW_WIDTH)).center())
         .style(theme::secondary_button)
         .on_press_maybe(
             (!tab.list.back.is_empty()).then_some(Message::List(ListMessage::Back(id))),
         );
-    let forward = button(text("→"))
+    let forward = button(text("→").width(Length::Fixed(ARROW_WIDTH)).center())
         .style(theme::secondary_button)
         .on_press_maybe(
             (!tab.list.forward.is_empty()).then_some(Message::List(ListMessage::Forward(id))),
         );
-    [back.into(), forward.into()]
+    let up = button(text(UP_LABEL).width(Length::Fixed(ARROW_WIDTH)).center())
+        .style(theme::secondary_button)
+        .on_press_maybe(
+            tab.file_system
+                .parent(&tab.path)
+                .map(|_| Message::Tab(id, TabMessage::Up)),
+        );
+    [
+        menu::tip(back, strings.get("browser.back.tooltip")),
+        menu::tip(forward, strings.get("browser.forward.tooltip")),
+        menu::tip(up, strings.get("browser.up.tooltip")),
+    ]
 }
 
-pub fn bookmark_picker<'a>(app: &'a Hoplix, tab: &'a Tab) -> Option<Element<'a, Message>> {
+pub fn bookmark_menu<'a>(app: &'a Hoplix, tab: &'a Tab) -> Option<Element<'a, Message>> {
     let strings = &app.strings;
     let bookmarks = app.tab_bookmarks(tab)?;
     let id = tab.id;
-    let mut choices: Vec<Choice<BookmarkChoice>> = bookmarks
-        .items
-        .iter()
-        .map(|bookmark| Choice {
-            value: BookmarkChoice::Open(bookmark.path.clone()),
-            label: bookmark.name.clone(),
-        })
-        .collect();
-    if !tab.path.is_empty() && !bookmarks.contains(&tab.path) {
-        choices.push(Choice {
-            value: BookmarkChoice::Add,
-            label: strings.get("bookmarks.add").to_string(),
-        });
-    }
-    choices.push(Choice {
-        value: BookmarkChoice::Edit,
-        label: strings.get("bookmarks.edit").to_string(),
-    });
+    let menu_id = MenuId::Bookmarks(id);
     let marker = if bookmarks.contains(&tab.path) {
         "★"
     } else {
         "☆"
     };
-    Some(
-        pick_list(choices, None::<Choice<BookmarkChoice>>, move |choice| {
-            Message::List(ListMessage::Bookmark(id, choice.value))
-        })
-        .placeholder(format!("{marker} {}", strings.get("bookmarks.title")))
-        .text_size(13)
-        .width(BOOKMARKS_WIDTH)
-        .into(),
-    )
+    let anchor = menu::tip(
+        button(text(marker).width(Length::Fixed(ARROW_WIDTH)).center())
+            .style(theme::secondary_button)
+            .on_press(Message::Menu(MenuMessage::Toggle(menu_id))),
+        strings.get("bookmarks.tooltip"),
+    );
+    let open = (app.menu == Some(menu_id)).then(|| {
+        let choose = |choice| Some(Message::List(ListMessage::Bookmark(id, choice)));
+        let mut items: Vec<Element<'a, Message>> = bookmarks
+            .items
+            .iter()
+            .map(|bookmark| {
+                menu::item(
+                    bookmark.name.as_str(),
+                    choose(BookmarkChoice::Open(bookmark.path.clone())),
+                )
+            })
+            .collect();
+        if !items.is_empty() {
+            items.push(rule::horizontal(1).into());
+        }
+        if !tab.path.is_empty() && !bookmarks.contains(&tab.path) {
+            items.push(menu::item(
+                strings.get("bookmarks.add"),
+                choose(BookmarkChoice::Add),
+            ));
+        }
+        items.push(menu::item(
+            strings.get("bookmarks.edit"),
+            choose(BookmarkChoice::Edit),
+        ));
+        menu::list(items)
+    });
+    Some(menu::drop_down(anchor, open))
 }
 
 pub fn filter_row<'a>(strings: &'a Strings, tab: &'a Tab) -> Element<'a, Message> {

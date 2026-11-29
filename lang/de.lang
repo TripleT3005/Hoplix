@@ -35,7 +35,9 @@ tabs.new = Neuer Tab
 tabs.empty = Es sind keine Tabs geöffnet.
 
 # Browser
-browser.up = Nach oben
+browser.back.tooltip = Zurück (Alt+←)
+browser.forward.tooltip = Vorwärts (Alt+→)
+browser.up.tooltip = Nach oben (Alt+↑)
 browser.refresh = Aktualisieren
 browser.path = Pfad
 browser.name = Name
@@ -394,7 +396,13 @@ transfer.copy_to = Kopieren nach …
 transfer.copy_to_other = Zur anderen Seite kopieren
 transfer.same_folder = Quelle und Ziel sind derselbe Ordner.
 transfer.drag_hint = Über einem Tab oder Bereich loslassen, um die Auswahl dorthin zu kopieren.
-transfer.summary = {active} laufen, {queued} warten
+transfer.summary = {running}, {waiting}, {done}
+transfer.summary.running.one = 1 läuft
+transfer.summary.running.other = {count} laufen
+transfer.summary.waiting.one = 1 wartet
+transfer.summary.waiting.other = {count} warten
+transfer.summary.done.one = 1 erledigt
+transfer.summary.done.other = {count} erledigt
 transfer.summary_failed = {count} fehlgeschlagen
 transfer.speed = {speed}/s
 transfer.amount = {done} von {total}
@@ -477,6 +485,7 @@ transfer.conflict.overwrite = Überschreiben
 
 # Commands
 command.open = Befehle
+menu.more = Weitere
 command.placeholder = Befehl oder Servername eingeben …
 command.no_match = Kein passender Befehl.
 command.connect = Mit einem Server verbinden
@@ -618,7 +627,7 @@ chooser.drives = Wähle ein Laufwerk.
 chooser.empty = Dieser Ordner hat keine Unterordner.
 
 # Bookmarks
-bookmarks.title = Lesezeichen
+bookmarks.tooltip = Lesezeichen (Strg+B)
 bookmarks.add = Lesezeichen für diesen Ordner
 bookmarks.edit = Lesezeichen bearbeiten …
 bookmarks.edit_title = Lesezeichen bearbeiten

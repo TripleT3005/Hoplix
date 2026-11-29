@@ -164,8 +164,24 @@ pub enum Dialog {
     FolderChooser(Box<FolderChooser>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuId {
+    Bookmarks(TabId),
+    PaneActions(TabId),
+    TopBar,
+    Transfers,
+}
+
+#[derive(Debug, Clone)]
+pub enum MenuMessage {
+    Toggle(MenuId),
+    Close,
+    Choose(Box<Message>),
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
+    Menu(MenuMessage),
     SystemThemeChanged(Mode),
     ShowPage(Page),
     ThemeSelected(ThemePreference),
@@ -301,6 +317,7 @@ pub struct Hoplix {
     pub drag: Option<Drag>,
     pub drop_target: Option<DropTarget>,
     pub palette: Option<Palette>,
+    pub menu: Option<MenuId>,
     pub compare: CompareState,
     pub(crate) window: WindowState,
     window_id: Option<window::Id>,
@@ -560,6 +577,7 @@ impl Hoplix {
             drag: None,
             drop_target: None,
             palette: None,
+            menu: None,
             compare: CompareState::default(),
             window: WindowState::default(),
             window_id: None,
@@ -648,7 +666,18 @@ impl Hoplix {
                 self.system_mode = mode;
                 return self.apply_title_bar();
             }
-            Message::ShowPage(page) => self.page = page,
+            Message::Menu(MenuMessage::Toggle(menu)) => {
+                self.menu = (self.menu != Some(menu)).then_some(menu);
+            }
+            Message::Menu(MenuMessage::Close) => self.menu = None,
+            Message::Menu(MenuMessage::Choose(message)) => {
+                self.menu = None;
+                return self.update(*message);
+            }
+            Message::ShowPage(page) => {
+                self.menu = None;
+                self.page = page;
+            }
             Message::ThemeSelected(theme) => {
                 self.settings.theme = theme;
                 self.save_settings();

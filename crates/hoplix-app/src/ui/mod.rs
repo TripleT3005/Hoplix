@@ -6,6 +6,7 @@ mod edits;
 mod exchange;
 mod file_list;
 mod folder_chooser;
+pub mod menu;
 mod palette;
 mod preview;
 mod settings_page;
@@ -18,15 +19,24 @@ use hoplix_core::{
     AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED, Error, ErrorKind, PROMPT_CANCELLED,
     PROMPT_UNAVAILABLE,
 };
-use iced::widget::{Space, button, column, container, row, stack, text};
+use iced::widget::{Space, button, column, container, responsive, row, stack, text};
 use iced::{Alignment, Element, Length};
 
-use crate::app::{Hoplix, LoadState, Message, Page, Tab, TabId};
+use crate::app::{Hoplix, LoadState, MenuId, MenuMessage, Message, Page, Tab, TabId};
 use crate::i18n::Strings;
 use crate::theme;
 use crate::updates::UpdateMessage;
 
+// Constants
+
+pub const OVERFLOW_LABEL: &str = "…";
+const BAR_SPACING: f32 = 8.0;
+const BUTTON_PADDING: f32 = 20.0;
+const BUTTON_CHAR_WIDTH: f32 = 16.0 * 0.6;
+
 pub use dialog::{dialog_input_id, focus_id, focus_input};
+#[cfg(test)]
+pub use file_list::UP_LABEL;
 #[cfg(test)]
 pub use folder_chooser::PATH_INPUT_ID as FOLDER_CHOOSER_PATH_ID;
 #[cfg(test)]
@@ -78,42 +88,109 @@ pub fn view(app: &Hoplix) -> Element<'_, Message> {
 fn top_bar(app: &Hoplix) -> Element<'_, Message> {
     let strings = &app.strings;
     let actions: Element<'_, Message> = if app.page == Page::Browser {
-        row![
-            compare::top_bar_control(app),
-            button(text(strings.get("connect.open")))
-                .style(button::primary)
-                .on_press(Message::ShowPage(Page::Connect)),
-            button(text(strings.get("sites.open")))
-                .style(theme::secondary_button)
-                .on_press(Message::ShowPage(Page::Sites)),
-            button(text(strings.get("settings.open")))
-                .style(button::text)
-                .on_press(Message::ShowPage(Page::Settings)),
-            button(text(strings.get("command.open")))
-                .style(button::text)
-                .on_press(Message::RunAction(crate::commands::Action::CommandPalette)),
-        ]
-        .spacing(8)
-        .into()
-    } else {
-        button(text(strings.get("settings.back")))
-            .style(button::text)
-            .on_press(Message::ShowPage(Page::Browser))
+        responsive(move |size| top_bar_actions(app, size.width))
+            .height(Length::Shrink)
             .into()
-    };
-    container(
+    } else {
         row![
-            text(strings.get("app.name")).size(18),
             Space::new().width(Length::Fill),
-            actions
+            button(text(strings.get("settings.back")))
+                .style(button::text)
+                .on_press(Message::ShowPage(Page::Browser)),
         ]
-        .align_y(Alignment::Center)
-        .spacing(8),
-    )
-    .padding([6, 12])
-    .width(Length::Fill)
-    .style(theme::bar)
-    .into()
+        .into()
+    };
+    container(actions)
+        .padding([6, 12])
+        .width(Length::Fill)
+        .style(theme::bar)
+        .into()
+}
+
+fn top_bar_actions(app: &Hoplix, width: f32) -> Element<'_, Message> {
+    let strings = &app.strings;
+    let items: [(&str, Message, ButtonStyle); 4] = [
+        (
+            "connect.open",
+            Message::ShowPage(Page::Connect),
+            button::primary,
+        ),
+        (
+            "sites.open",
+            Message::ShowPage(Page::Sites),
+            theme::secondary_button,
+        ),
+        (
+            "settings.open",
+            Message::ShowPage(Page::Settings),
+            button::text,
+        ),
+        (
+            "command.open",
+            Message::RunAction(crate::commands::Action::CommandPalette),
+            button::text,
+        ),
+    ];
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(key, _, _)| button_width(strings.get(key)))
+        .collect();
+    let fixed = compare::top_bar_width(app);
+    let needed = |shown: usize| {
+        let overflow = if shown < items.len() {
+            button_width(OVERFLOW_LABEL) + BAR_SPACING
+        } else {
+            0.0
+        };
+        fixed
+            + widths[..shown]
+                .iter()
+                .map(|width| width + BAR_SPACING)
+                .sum::<f32>()
+            + overflow
+    };
+    let shown = (1..=items.len())
+        .rev()
+        .find(|shown| needed(*shown) <= width)
+        .unwrap_or(1);
+    let mut bar = row![
+        Space::new().width(Length::Fill),
+        compare::top_bar_control(app)
+    ]
+    .spacing(BAR_SPACING)
+    .align_y(Alignment::Center);
+    let mut hidden = Vec::new();
+    for (index, (key, message, style)) in items.into_iter().enumerate() {
+        let label = strings.get(key);
+        if index < shown {
+            bar = bar.push(
+                button(text(label).wrapping(text::Wrapping::None))
+                    .style(style)
+                    .on_press(message),
+            );
+        } else {
+            hidden.push(menu::item(label, Some(message)));
+        }
+    }
+    if !hidden.is_empty() {
+        let open = (app.menu == Some(MenuId::TopBar)).then(|| menu::list(hidden));
+        bar = bar.push(menu::drop_down(
+            menu::tip(
+                button(text(OVERFLOW_LABEL))
+                    .style(button::text)
+                    .on_press(Message::Menu(MenuMessage::Toggle(MenuId::TopBar))),
+                strings.get("menu.more"),
+            ),
+            open,
+        ));
+    }
+    bar.into()
+}
+
+type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
+
+pub fn button_width(label: &str) -> f32 {
+    BUTTON_PADDING + label.chars().count() as f32 * BUTTON_CHAR_WIDTH
 }
 
 fn status_bar(app: &Hoplix) -> Element<'_, Message> {

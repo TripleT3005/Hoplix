@@ -199,7 +199,7 @@ fn the_folder_chooser_picks_a_local_folder() {
     assert!(harness.has("▸ site"));
     harness.click("▸ site");
     assert!(harness.has("This folder has no subfolders."));
-    harness.click("Up");
+    harness.click(crate::ui::UP_LABEL);
     assert!(harness.has("▸ site"));
     harness.click("Choose this folder");
     assert!(harness.app.dialog.is_none());

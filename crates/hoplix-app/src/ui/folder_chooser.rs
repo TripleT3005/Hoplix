@@ -18,9 +18,10 @@ pub const PATH_INPUT_ID: &str = "folder-chooser-path";
 pub fn body<'a>(app: &'a Hoplix, chooser: &'a FolderChooser) -> Element<'a, Message> {
     let strings = &app.strings;
     let wrap = |message| Message::FolderChooser(message);
-    let up = button(text(strings.get("browser.up")))
+    let up = button(text(ui::file_list::UP_LABEL).center())
         .style(theme::secondary_button)
         .on_press_maybe((!chooser.path.is_empty()).then_some(wrap(ChooserMessage::Up)));
+    let up = ui::menu::tip(up, strings.get("browser.up.tooltip"));
     let path = text_input(strings.get("browser.path"), &chooser.path_input)
         .id(PATH_INPUT_ID)
         .on_input(move |value| wrap(ChooserMessage::PathEdited(value)))

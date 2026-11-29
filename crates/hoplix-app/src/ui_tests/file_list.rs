@@ -9,7 +9,6 @@ use crate::session::TabOrigin;
 // Constants
 
 const SERVER: &str = "demo@files.example.test";
-const PICKER_CENTER_X: f32 = 1280.0 - 16.0 - 75.0;
 
 // Helpers
 
@@ -64,11 +63,6 @@ fn properties(harness: &Harness) -> &crate::properties::PropertiesDialog {
         Some(Dialog::Properties(dialog)) => dialog,
         other => panic!("no properties dialog: {other:?}"),
     }
-}
-
-fn bookmark_picker(harness: &mut Harness) -> Point {
-    let refresh = harness.bounds("Refresh");
-    Point::new(PICKER_CENTER_X, refresh.center_y())
 }
 
 fn is_bookmarked(harness: &Harness) -> bool {
@@ -182,8 +176,8 @@ fn back_and_forward_follow_the_visited_folders() {
     )));
     assert_eq!(harness.tab().path, path_of(&harness, &["docs", "old"]));
 
-    harness.click("Up");
-    harness.click("Up");
+    harness.click("↑");
+    harness.click("↑");
     assert_eq!(harness.tab().path, root);
     assert!(harness.tab().list.forward.is_empty());
     harness.click("←");
@@ -310,7 +304,7 @@ fn remote_tabs_are_searched_through_their_connection() {
         harness.tab().id,
     )));
     assert!(harness.tab().search.is_some());
-    harness.click("Up");
+    harness.click("↑");
     assert!(harness.tab().search.is_none());
     assert!(harness.app.search_handles.is_empty());
 }
@@ -328,16 +322,21 @@ fn bookmarks_are_added_opened_edited_and_kept() {
     assert_eq!(local_bookmarks(&harness).items[0].path, docs);
     assert_eq!(local_bookmarks(&harness).items[0].name, "docs");
 
-    harness.click("Up");
+    harness.click("↑");
     harness.double_click(&folder("music"));
-    let picker = bookmark_picker(&mut harness);
     assert!(!is_bookmarked(&harness));
-    harness.pick_at(picker, 1, 3, 13.0);
+    harness.click("☆");
+    assert!(harness.has("docs"));
+    assert!(harness.has("Edit bookmarks…"));
+    harness.click("Bookmark this folder");
+    assert!(harness.app.menu.is_none());
     assert!(is_bookmarked(&harness));
     assert_eq!(local_bookmarks(&harness).items.len(), 2);
 
-    let picker = bookmark_picker(&mut harness);
-    harness.pick_at(picker, 0, 3, 13.0);
+    harness.click("★");
+    assert!(!harness.has("Bookmark this folder"));
+    harness.click("docs");
+    assert!(harness.app.menu.is_none());
     assert_eq!(harness.tab().path, docs);
 
     harness.restart();

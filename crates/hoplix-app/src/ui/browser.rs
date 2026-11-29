@@ -5,7 +5,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length};
 
-use crate::app::{Hoplix, LoadState, Message, Pane, Tab, TabId, TabMessage};
+use crate::app::{Hoplix, LoadState, MenuId, Message, Pane, Tab, TabId, TabMessage};
 use crate::compare::{Comparison, Mark};
 use crate::i18n::Strings;
 use crate::preview::PreviewMessage;
@@ -33,6 +33,9 @@ const PATH_MIN_WIDTH: f32 = 220.0;
 const TOOLBAR_SPACING: f32 = 6.0;
 const BUTTON_PADDING: f32 = 20.0;
 const BUTTON_CHAR_WIDTH: f32 = 16.0 * 0.6;
+const ACTION_CHAR_WIDTH: f32 = 13.0 * 0.6;
+const ACTION_SPACING: f32 = 4.0;
+const OVERFLOW_WIDTH: f32 = 34.0;
 
 // Columns
 
@@ -124,6 +127,7 @@ pub fn view(app: &Hoplix) -> Element<'_, Message> {
                 .padding(4)
                 .width(Length::Fill)
                 .height(Length::Fill)
+                .clip(true)
                 .style(move |theme| theme::pane(theme, focused, dropping)),
         )
         .on_enter(Message::DragEntered(DropTarget::Pane(index)))
@@ -213,35 +217,22 @@ fn tab_bar<'a>(app: &'a Hoplix, index: usize, pane: &'a Pane) -> Element<'a, Mes
 
 fn toolbar<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
     let strings = &app.strings;
-    let labels = [
-        "←",
-        "→",
-        strings.get("browser.up"),
-        strings.get("browser.refresh"),
-    ];
-    let buttons: f32 = labels
-        .iter()
-        .map(|label| BUTTON_PADDING + label.chars().count() as f32 * BUTTON_CHAR_WIDTH)
-        .sum();
-    let picker = if app.tab_bookmarks(tab).is_some() {
-        ui::file_list::BOOKMARKS_WIDTH + TOOLBAR_SPACING
+    let icon = BUTTON_PADDING + ui::file_list::ARROW_WIDTH;
+    let refresh =
+        BUTTON_PADDING + strings.get("browser.refresh").chars().count() as f32 * BUTTON_CHAR_WIDTH;
+    let icons = if app.tab_bookmarks(tab).is_some() {
+        4.0
     } else {
-        0.0
+        3.0
     };
-    let needed = buttons + picker + PATH_MIN_WIDTH + labels.len() as f32 * TOOLBAR_SPACING;
+    let needed = icons * (icon + TOOLBAR_SPACING) + refresh + TOOLBAR_SPACING + PATH_MIN_WIDTH;
     responsive(move |size| {
         let id = tab.id;
-        let [back, forward] = ui::file_list::history_buttons(tab);
+        let [back, forward, up] = ui::file_list::history_buttons(strings, tab);
         let buttons = row![
             back,
             forward,
-            button(action_text(strings.get("browser.up")))
-                .style(theme::secondary_button)
-                .on_press_maybe(
-                    tab.file_system
-                        .parent(&tab.path)
-                        .map(|_| Message::Tab(id, TabMessage::Up))
-                ),
+            up,
             button(action_text(strings.get("browser.refresh")))
                 .style(theme::secondary_button)
                 .on_press_maybe(
@@ -255,7 +246,7 @@ fn toolbar<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
             .on_input(move |path| Message::Tab(id, TabMessage::PathEdited(path)))
             .on_submit(Message::Tab(id, TabMessage::PathSubmitted))
             .padding(6);
-        let picker = ui::file_list::bookmark_picker(app, tab);
+        let picker = ui::file_list::bookmark_menu(app, tab);
         if size.width >= needed {
             row![buttons, input]
                 .push(picker)
@@ -295,68 +286,56 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         && tab
             .selected_entry()
             .is_some_and(|entry| !entry.is_directory());
-    let mut actions = row![
-        button(action_label(strings.get("operation.new_folder")))
-            .style(button::text)
-            .on_press_maybe(ready.then_some(Message::Tab(id, TabMessage::NewFolder))),
-        button(action_label(strings.get("operation.rename")))
-            .style(button::text)
-            .on_press_maybe(has_single.then_some(Message::Tab(id, TabMessage::Rename))),
-        button(action_label(strings.get("operation.delete")))
-            .style(button::text)
-            .on_press_maybe(has_any.then_some(Message::Tab(id, TabMessage::Delete))),
-        button(action_label(strings.get("operation.edit")))
-            .style(button::text)
-            .on_press_maybe(has_file.then_some(Message::Tab(id, TabMessage::Edit))),
-        button(action_label(strings.get("preview.toggle")))
-            .style(if app.preview.open {
-                theme::secondary_button
-            } else {
-                button::text
-            })
-            .on_press(Message::Preview(PreviewMessage::Toggle)),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center);
+    let mut actions = vec![
+        PaneAction::new(
+            strings.get("operation.new_folder"),
+            ready.then_some(Message::Tab(id, TabMessage::NewFolder)),
+        ),
+        PaneAction::new(
+            strings.get("operation.rename"),
+            has_single.then_some(Message::Tab(id, TabMessage::Rename)),
+        ),
+        PaneAction::new(
+            strings.get("operation.delete"),
+            has_any.then_some(Message::Tab(id, TabMessage::Delete)),
+        ),
+    ];
     if app.settings.layout == Layout::Classic && app.panes.len() > 1 {
         let label = if pane == 0 {
             format!("{} →", strings.get("transfer.copy_to_other"))
         } else {
             format!("← {}", strings.get("transfer.copy_to_other"))
         };
-        actions = actions.push(
-            button(action_label(label))
-                .style(theme::secondary_button)
-                .on_press_maybe(
-                    can_transfer.then_some(Message::Tab(id, TabMessage::CopyToOtherPane)),
-                ),
-        );
+        actions.push(PaneAction {
+            label,
+            message: can_transfer.then_some(Message::Tab(id, TabMessage::CopyToOtherPane)),
+            style: ActionStyle::Strong,
+            checked: false,
+        });
     }
+    actions.push(PaneAction::new(
+        strings.get("operation.edit"),
+        has_file.then_some(Message::Tab(id, TabMessage::Edit)),
+    ));
+    actions.push(PaneAction {
+        label: strings.get("preview.toggle").to_string(),
+        message: Some(Message::Preview(PreviewMessage::Toggle)),
+        style: if app.preview.open {
+            ActionStyle::Strong
+        } else {
+            ActionStyle::Plain
+        },
+        checked: app.preview.open,
+    });
     let destinations: Vec<Choice<TabId>> = app
         .transfer_destinations(id)
         .into_iter()
         .map(|(value, label)| Choice { value, label })
         .collect();
-    if !destinations.is_empty() {
-        let picker = pick_list(destinations, None::<Choice<TabId>>, move |choice| {
-            Message::TransferTo {
-                from: id,
-                to: choice.value,
-            }
-        })
-        .placeholder(strings.get("transfer.copy_to"))
-        .text_size(13)
-        .width(DESTINATION_WIDTH);
-        actions = actions.push(if can_transfer {
-            Element::from(picker)
-        } else {
-            Element::from(
-                button(action_label(strings.get("transfer.copy_to")))
-                    .width(DESTINATION_WIDTH)
-                    .style(theme::secondary_button),
-            )
-        });
-    }
+    let actions = responsive(move |size| {
+        action_row(app, id, &actions, &destinations, can_transfer, size.width)
+    })
+    .height(Length::Shrink);
 
     if tab.state == LoadState::Disconnected {
         let message = column![
@@ -369,9 +348,7 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         .align_x(Alignment::Center);
         return container(message).center(Length::Fill).into();
     }
-    let mut content = column![toolbar(app, tab), actions.wrap().vertical_spacing(4)]
-        .spacing(6)
-        .padding(4);
+    let mut content = column![toolbar(app, tab), actions].spacing(6).padding(4);
     if let LoadState::Failed(error) = &tab.state {
         content = content.push(ui::notice(ui::error_text(strings, error)));
     }
@@ -381,6 +358,138 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
 
 fn action_label<'a>(label: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(label).size(13).wrapping(text::Wrapping::None)
+}
+
+// Action row
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionStyle {
+    Plain,
+    Strong,
+}
+
+#[derive(Debug, Clone)]
+struct PaneAction {
+    label: String,
+    message: Option<Message>,
+    style: ActionStyle,
+    checked: bool,
+}
+
+impl PaneAction {
+    fn new(label: &str, message: Option<Message>) -> Self {
+        Self {
+            label: label.to_string(),
+            message,
+            style: ActionStyle::Plain,
+            checked: false,
+        }
+    }
+
+    fn width(&self) -> f32 {
+        BUTTON_PADDING + self.label.chars().count() as f32 * ACTION_CHAR_WIDTH
+    }
+}
+
+fn action_row<'a>(
+    app: &'a Hoplix,
+    id: TabId,
+    actions: &[PaneAction],
+    destinations: &[Choice<TabId>],
+    can_transfer: bool,
+    width: f32,
+) -> Element<'a, Message> {
+    let strings = &app.strings;
+    let mut widths: Vec<f32> = actions.iter().map(PaneAction::width).collect();
+    if !destinations.is_empty() {
+        widths.push(DESTINATION_WIDTH);
+    }
+    let needed = |shown: usize| {
+        let overflow = if shown < widths.len() {
+            OVERFLOW_WIDTH + ACTION_SPACING
+        } else {
+            0.0
+        };
+        widths[..shown]
+            .iter()
+            .map(|width| width + ACTION_SPACING)
+            .sum::<f32>()
+            + overflow
+    };
+    let shown = (0..=widths.len())
+        .rev()
+        .find(|shown| needed(*shown) <= width)
+        .unwrap_or(0);
+    let mut row = Row::new()
+        .spacing(ACTION_SPACING)
+        .align_y(Alignment::Center);
+    let mut hidden: Vec<Element<'a, Message>> = Vec::new();
+    for (index, action) in actions.iter().enumerate() {
+        if index < shown {
+            row = row.push(
+                button(action_label(action.label.clone()))
+                    .style(match action.style {
+                        ActionStyle::Strong => theme::secondary_button,
+                        ActionStyle::Plain => button::text,
+                    })
+                    .on_press_maybe(action.message.clone()),
+            );
+        } else {
+            let label = if action.checked {
+                format!("✓ {}", action.label)
+            } else {
+                action.label.clone()
+            };
+            hidden.push(ui::menu::item(label, action.message.clone()));
+        }
+    }
+    if !destinations.is_empty() {
+        if actions.len() < shown {
+            let picker = pick_list(
+                destinations.to_vec(),
+                None::<Choice<TabId>>,
+                move |choice| Message::TransferTo {
+                    from: id,
+                    to: choice.value,
+                },
+            )
+            .placeholder(strings.get("transfer.copy_to"))
+            .text_size(13)
+            .width(DESTINATION_WIDTH);
+            row = row.push(if can_transfer {
+                Element::from(picker)
+            } else {
+                Element::from(
+                    button(action_label(strings.get("transfer.copy_to")))
+                        .width(DESTINATION_WIDTH)
+                        .style(theme::secondary_button),
+                )
+            });
+        } else {
+            if !hidden.is_empty() {
+                hidden.push(ui::menu::separator());
+            }
+            hidden.push(ui::menu::heading(strings.get("transfer.copy_to")));
+            for destination in destinations {
+                hidden.push(ui::menu::item(
+                    destination.label.clone(),
+                    can_transfer.then_some(Message::TransferTo {
+                        from: id,
+                        to: destination.value,
+                    }),
+                ));
+            }
+        }
+    }
+    if !hidden.is_empty() {
+        let menu = MenuId::PaneActions(id);
+        let open = (app.menu == Some(menu)).then(|| ui::menu::list(hidden));
+        row = row.push(ui::menu::drop_down(
+            ui::menu::more_button(menu, strings.get("menu.more"), 13),
+            open,
+        ));
+    }
+    row.into()
 }
 
 // Content area

@@ -7,6 +7,7 @@ mod edit;
 mod fakes;
 mod file_list;
 mod history;
+mod layout;
 mod palette;
 mod portable;
 mod preview;
