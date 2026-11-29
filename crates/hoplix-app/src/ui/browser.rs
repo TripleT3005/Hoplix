@@ -7,6 +7,7 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::{Hoplix, LoadState, MenuId, Message, Pane, Tab, TabId, TabMessage};
 use crate::compare::{Comparison, Mark};
+use crate::context_menu::{ContextMessage, ContextTarget};
 use crate::i18n::Strings;
 use crate::preview::PreviewMessage;
 use crate::settings::Layout;
@@ -520,7 +521,10 @@ fn list_view<'a>(app: &'a Hoplix, tab: &'a Tab, width: f32) -> Element<'a, Messa
     match &tab.search {
         Some(results) => {
             let columns = Columns::fit(width, false, false);
-            ui::file_list::results_view(strings, tab, results, columns.modified)
+            let id = tab.id;
+            let menu =
+                ui::context_menu::menu_for(app, |target| target == ContextTarget::Result(id));
+            ui::file_list::results_view(strings, tab, results, columns.modified, menu)
         }
         None => {
             let comparison = app
@@ -538,12 +542,26 @@ fn list_view<'a>(app: &'a Hoplix, tab: &'a Tab, width: f32) -> Element<'a, Messa
                 app.settings.show_permissions,
                 app.settings.show_owner,
             );
-            column![
-                header(strings, tab, comparison.is_some(), columns),
-                entry_list(strings, tab, comparison, columns)
-            ]
-            .spacing(6)
-            .into()
+            let id = tab.id;
+            let menu = ui::context_menu::menu_for(
+                app,
+                |target| matches!(target, ContextTarget::Entries(tab) | ContextTarget::Folder(tab) if tab == id),
+            );
+            let list = ui::menu::context_area(
+                entry_list(strings, tab, comparison, columns),
+                move |position, on_entry| {
+                    let target = if on_entry {
+                        ContextTarget::Entries(id)
+                    } else {
+                        ContextTarget::Folder(id)
+                    };
+                    Some(Message::ContextMenu(ContextMessage::Open(target, position)))
+                },
+                menu,
+            );
+            column![header(strings, tab, comparison.is_some(), columns), list]
+                .spacing(6)
+                .into()
         }
     }
 }
@@ -802,6 +820,7 @@ fn entry_row<'a>(
             }),
     )
     .on_press(Message::Tab(id, TabMessage::Select(index)))
+    .on_right_press(Message::ContextMenu(ContextMessage::Row(id, index)))
     .on_double_click(Message::Tab(id, TabMessage::Open(index)))
     .into()
 }
