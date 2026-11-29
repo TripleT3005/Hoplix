@@ -31,6 +31,7 @@ use crate::queue_store::{HistoryMessage, HistoryView, QueueStore};
 use crate::search::{SearchDialog, SearchMessage, SearchResults};
 use crate::session::{Offline, PreviewLayout, SavedTab, Session, TabOrigin, WindowState};
 use crate::settings::{Layout, Settings, ThemePreference};
+use crate::settings_navigation::{NavigationMessage, NavigationState};
 use crate::site_actions::PendingAction;
 use crate::site_exchange::{ExchangeMessage, ExportDialog, ImportDialog};
 use crate::site_form::{SiteField, SiteForm};
@@ -249,6 +250,7 @@ pub enum Message {
     Preview(PreviewMessage),
     Prompt(PromptMessage),
     FolderChooser(ChooserMessage),
+    SettingsNavigation(NavigationMessage),
 }
 
 #[derive(Debug, Clone)]
@@ -312,6 +314,7 @@ pub struct Hoplix {
     pub(crate) search_generation: u64,
     pub(crate) properties_task: Option<iced::task::Handle>,
     pub preview: PreviewState,
+    pub settings_navigation: NavigationState,
     pub pointer: Option<DropTarget>,
     pub file_drop: Option<FileDrop>,
     pub prompts: PromptQueue,
@@ -571,6 +574,7 @@ impl Hoplix {
             search_generation: 0,
             properties_task: None,
             preview: PreviewState::default(),
+            settings_navigation: NavigationState::default(),
             pointer: None,
             file_drop: None,
             prompts: PromptQueue::default(),
@@ -788,6 +792,9 @@ impl Hoplix {
             Message::Preview(message) => return self.update_preview(message),
             Message::Prompt(message) => return self.update_prompt(message),
             Message::FolderChooser(message) => return self.update_folder_chooser(message),
+            Message::SettingsNavigation(message) => {
+                return self.update_settings_navigation(message);
+            }
             Message::TransferSetting(setting) => self.update_transfer_setting(setting),
             message => return self.update_sites(message),
         }

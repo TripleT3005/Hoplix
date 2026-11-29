@@ -24,6 +24,7 @@ mod s3_form;
 mod search;
 mod session;
 mod settings;
+mod settings_navigation;
 mod site_actions;
 mod site_exchange;
 mod site_form;

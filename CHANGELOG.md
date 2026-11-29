@@ -20,6 +20,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Short hints in the site editor explain the group, the folder on the server and the local folder.
 - In the modern layout, connecting to a site with a local folder no longer opens another local tab each time: a local tab that already shows the folder is kept, otherwise one opens next to the server tab, and the server tab stays in front.
 
+#### Changed
+
+- The settings page has a list of its sections on the left: a click scrolls to the section, and the section you are looking at is highlighted while you scroll. In narrow windows a section picker at the top replaces the list.
+
 ### Deutsch
 
 #### Neu
@@ -33,6 +37,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Ordner der Serverliste heißen jetzt Gruppen (*Neue Gruppe*, *Gruppe*), damit man sie nicht mit Ordnern auf dem Server verwechselt. Das Feld *Gruppe* bietet die vorhandenen Gruppen an und nimmt einen neuen Namen, der beim Speichern angelegt wird; mit `/` entstehen Untergruppen. Vorhandene Serverlisten behalten ihre Ordner als Gruppen. `hoplix-cli` versteht `--group`; `--folder` funktioniert weiter.
 - Kurze Hinweise im Servereditor erklären die Gruppe, den Ordner auf dem Server und den lokalen Ordner.
 - In der modernen Ansicht öffnet das Verbinden mit einem Server mit lokalem Ordner nicht mehr jedes Mal einen weiteren lokalen Tab: Ein lokaler Tab, der den Ordner schon zeigt, bleibt, sonst öffnet sich einer neben dem Server-Tab, und der Server-Tab bleibt vorn.
+
+#### Geändert
+
+- Die Einstellungsseite hat links eine Liste ihrer Abschnitte: Ein Klick scrollt zum Abschnitt, und beim Scrollen ist der Abschnitt hervorgehoben, den du gerade siehst. In schmalen Fenstern ersetzt eine Abschnittsauswahl oben die Liste.
 
 ## [0.6.1] – 2026-11-28
 

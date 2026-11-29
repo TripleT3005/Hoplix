@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 hoplix-core.workspace = true
-iced = { version = "0.14", default-features = false, features = ["crisp", "linux-theme-detection", "tiny-skia", "tokio", "wayland", "wgpu", "x11"] }
+iced = { version = "0.14", default-features = false, features = ["advanced", "crisp", "linux-theme-detection", "tiny-skia", "tokio", "wayland", "wgpu", "x11"] }
 tokio = { workspace = true, features = ["time"] }
 
 [target.'cfg(windows)'.dependencies]
