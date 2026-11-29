@@ -370,4 +370,35 @@ fn the_dialog_fits_a_small_window() {
     }
     let apply = *harness.find_all("Rename").last().expect("no apply button");
     assert!(apply.x + apply.width <= 760.0 && apply.y + apply.height <= 560.0);
+    let preview = harness.bounds("Cancel").y - harness.bounds("New name").y;
+    assert!(preview >= 150.0, "the preview is only {preview} px high");
+}
+
+#[test]
+fn the_small_dialog_keeps_room_for_notices() {
+    let mut harness = local("rename-small-notices");
+    harness.resize(Size::new(760.0, 560.0));
+    select_holidays(&mut harness);
+    send(&mut harness, BatchRenameMessage::Open(None));
+    send(
+        &mut harness,
+        BatchRenameMessage::CounterStep("x".to_string()),
+    );
+    send(
+        &mut harness,
+        BatchRenameMessage::Pattern("same".to_string()),
+    );
+    let notice = harness
+        .app
+        .strings
+        .get("rename.counter_invalid")
+        .to_string();
+    assert!(harness.has(&notice));
+    for label in ["Rename 2 items", "Pattern", "Cancel"] {
+        let bounds = harness.bounds(label);
+        assert!(
+            bounds.y >= 0.0 && bounds.y + bounds.height <= 560.0,
+            "{label} is outside: {bounds:?}"
+        );
+    }
 }

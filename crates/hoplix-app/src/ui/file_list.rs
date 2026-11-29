@@ -132,14 +132,14 @@ pub fn filter_row<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
         filter = filter.push(
             button(text("×").size(13))
                 .padding([2, 8])
-                .style(button::text)
+                .style(theme::text_button)
                 .on_press(Message::List(ListMessage::ClearFilter(id))),
         );
     }
     filter
         .push(
             button(text(strings.get("search.open")).size(13))
-                .style(button::text)
+                .style(theme::text_button)
                 .on_press_maybe(
                     (!tab.path.is_empty()).then_some(Message::Search(SearchMessage::Open)),
                 ),

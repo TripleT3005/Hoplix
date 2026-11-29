@@ -48,7 +48,6 @@ settings.column.owner = Show the Owner column in file lists
 settings.save_failed = The settings could not be saved: {detail}
 
 # Tabs
-tabs.new = New tab
 tabs.empty = No tabs are open.
 
 # Browser
@@ -128,7 +127,6 @@ connect.s3.path_style = Path-style addresses (most local servers need this)
 connect.s3.http = Unencrypted HTTP
 connect.s3.http.warning = HTTP is not encrypted: all files are sent in plain text and can be read on the way. The secret access key itself is never sent, but only use HTTP for local test servers such as MinIO.
 connect.host = Server
-connect.port = Port
 connect.username = User name
 connect.method = Sign in with
 connect.method.password = Password
@@ -581,6 +579,7 @@ sync.delete_warning = {count} files and folders on {name} will be deleted. This 
 sync.confirm_delete = Yes, delete them
 sync.start = Start
 sync.running = Synchronising…
+sync.progress = Synchronising: {done} of {total} files done…
 sync.done = Synchronisation finished.
 sync.done_failed = Synchronisation finished with errors, see the transfers.
 sync.failed = The synchronisation failed: {detail}

@@ -56,7 +56,7 @@ fn header(app: &Hoplix) -> Element<'_, Message> {
             Space::new().width(Length::Fill),
             button(text("×").size(13))
                 .padding([0, 6])
-                .style(button::text)
+                .style(theme::text_button)
                 .on_press(Message::Preview(PreviewMessage::Toggle)),
         ]
         .align_y(Alignment::Center),

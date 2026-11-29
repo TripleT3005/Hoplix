@@ -293,7 +293,7 @@ fn standard_buttons<'a>(
             .style(if danger {
                 theme::danger_button
             } else {
-                button::primary
+                theme::primary_button
             })
             .on_press_maybe(dialog.can_confirm().then_some(Message::DialogConfirmed)),
     );
@@ -337,7 +337,7 @@ fn conflict_buttons<'a>(app: &'a Hoplix, conflict: &'a Conflict) -> Element<'a, 
     };
     let mut buttons = row![
         button(text(strings.get("transfer.conflict.cancel")))
-            .style(button::text)
+            .style(theme::text_button)
             .on_press(Message::DialogCancelled),
         Space::new().width(Length::Fill),
         choice("transfer.conflict.skip", ConflictDecision::Skip),
@@ -351,7 +351,7 @@ fn conflict_buttons<'a>(app: &'a Hoplix, conflict: &'a Conflict) -> Element<'a, 
     buttons
         .push(
             button(text(strings.get("transfer.conflict.overwrite")))
-                .style(button::primary)
+                .style(theme::primary_button)
                 .on_press(Message::ConflictAnswered(ConflictDecision::Overwrite)),
         )
         .into()

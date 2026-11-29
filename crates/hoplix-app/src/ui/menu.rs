@@ -162,7 +162,7 @@ pub fn separator<'a>() -> Element<'a, Message> {
 pub fn more_button<'a>(menu: MenuId, label: &'a str, size: u32) -> Element<'a, Message> {
     tip(
         button(text(crate::ui::OVERFLOW_LABEL).size(size))
-            .style(button::text)
+            .style(theme::text_button)
             .on_press(Message::Menu(MenuMessage::Toggle(menu))),
         label,
     )

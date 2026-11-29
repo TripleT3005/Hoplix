@@ -577,7 +577,7 @@ fn updates(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     if let Some(update) = available {
         check = check.push(
             button(text(strings.get("update.open")))
-                .style(button::text)
+                .style(theme::text_button)
                 .on_press(Message::Update(UpdateMessage::OpenReleasePage(update.url))),
         );
     }

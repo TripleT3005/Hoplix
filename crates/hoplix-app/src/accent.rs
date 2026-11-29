@@ -111,7 +111,7 @@ impl Preset {
             Self::Purple => (0x7B47C9, 0x8250D4),
             Self::Pink => (0xC2366F, 0xC93D76),
             Self::Orange => (0xB35409, 0xBA5A0C),
-            Self::Graphite => (0x4F5763, 0x8B95A5),
+            Self::Graphite => (0x2F3A4A, 0x8B95A5),
         };
         Rgb::from_u32(match mode {
             Mode::Dark => dark,

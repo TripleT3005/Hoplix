@@ -366,6 +366,34 @@ fn the_sync_dialog_builds_the_expected_plan() {
 }
 
 #[test]
+fn the_status_bar_follows_the_sync_and_the_page() {
+    let mut harness = classic("sync-status");
+    harness.click_nth("same.txt", 0);
+    harness.shortcut("d", Modifiers::CTRL | Modifiers::SHIFT);
+    harness.click("Start");
+    assert!(harness.contains("Synchronising"), "{:?}", harness.texts());
+    harness.drive_transfers_until(finished);
+    assert!(harness.has("Synchronisation finished."));
+    assert!(!harness.contains("Synchronising"));
+
+    harness.send(Message::ShowPage(Page::Settings));
+    assert!(!harness.has("Synchronisation finished."));
+    assert!(!harness.contains(" items"), "{:?}", harness.texts());
+    harness.send(Message::ShowPage(Page::Browser));
+    assert!(harness.contains(" items"));
+
+    harness.send(Message::Compare(crate::compare::CompareMessage::OpenSync));
+    harness.key(Named::Escape);
+    harness.send(Message::CloseTab(harness.app.panes[1].tabs[0].id));
+    harness.send(Message::Compare(crate::compare::CompareMessage::OpenSync));
+    let notice = harness.app.notice.clone().expect("no notice");
+    assert!(harness.has(&notice));
+    harness.send(Message::ShowPage(Page::Sites));
+    assert!(!harness.has(&notice));
+    assert!(harness.app.notice.is_none());
+}
+
+#[test]
 fn starting_a_mirror_sync_makes_the_target_match() {
     let mut harness = classic("sync-run");
     harness.click_nth("same.txt", 0);
