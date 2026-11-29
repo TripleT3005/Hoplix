@@ -19,6 +19,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Changed
 
 - Exclude patterns in compare, sync and watch that end in `/`, such as `.git/`, now leave out folders of that name.
+- Hoplix is now licensed under the GNU General Public License, version 3 or later, instead of the MIT license. You may still use, change and share it freely; whoever passes on Hoplix or a modified version has to include the source code under the same license. Versions up to 0.6.2 stay available under the MIT license.
 
 ### Deutsch
 
@@ -33,6 +34,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Geändert
 
 - Ausschlussmuster beim Vergleichen, Synchronisieren und Beobachten, die auf `/` enden, wie `.git/`, lassen jetzt Ordner dieses Namens aus.
+- Hoplix steht jetzt unter der GNU General Public License, Version 3 oder neuer, statt unter der MIT-Lizenz. Du darfst es weiterhin frei nutzen, verändern und weitergeben; wer Hoplix oder eine veränderte Fassung weitergibt, muss den Quellcode unter derselben Lizenz mitliefern. Versionen bis 0.6.2 bleiben unter der MIT-Lizenz verfügbar.
 
 ## [0.6.2] – 2026-11-29
 

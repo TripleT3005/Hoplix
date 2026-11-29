@@ -4,7 +4,7 @@ Name: hoplix
 Version: APP_VERSION
 Release: 1
 Summary: File transfer client for SFTP, SCP, FTP(S), WebDAV and S3
-License: MIT
+License: GPL-3.0-or-later
 URL: https://github.com/TripleT3005/Hoplix
 Requires: libxkbcommon.so.0()(64bit)
 Requires: libwayland-client.so.0()(64bit)
