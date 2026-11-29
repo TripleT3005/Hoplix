@@ -34,9 +34,9 @@ tabs.new = New tab
 tabs.empty = No tabs are open.
 
 # Browser
-browser.back.tooltip = Back (Alt+←)
-browser.forward.tooltip = Forward (Alt+→)
-browser.up.tooltip = Up (Alt+↑)
+browser.back.tooltip = Back
+browser.forward.tooltip = Forward
+browser.up.tooltip = Up
 browser.refresh = Refresh
 browser.path = Path
 browser.name = Name
@@ -205,7 +205,7 @@ edit.upload_failed = “{name}” could not be uploaded and stays marked as chan
 edit.folder_failed = No temporary folder for editing could be created: {detail}
 settings.editor = Editor
 settings.editor.placeholder = Empty: the default program of the system
-settings.editor.hint = Edit (F4) opens files with this program or command line, for example code --wait %1 or "C:\\Program Files\\Notepad++\\notepad++.exe" -multiInst %1. %1 stands for the file; without it, the file is added as the last argument. Put paths with spaces in quotes. Open (double-click or Enter) uses the default program. Files from a server are downloaded to a temporary folder and watched; Hoplix offers to upload them when they change and deletes the copies when it closes.
+settings.editor.hint = Edit ({shortcut}) opens files with this program or command line, for example code --wait %1 or "C:\\Program Files\\Notepad++\\notepad++.exe" -multiInst %1. %1 stands for the file; without it, the file is added as the last argument. Put paths with spaces in quotes. Open (double-click or Enter) uses the default program. Files from a server are downloaded to a temporary folder and watched; Hoplix offers to upload them when they change and deletes the copies when it closes.
 settings.upload_changes = Upload changes automatically
 command.edit = Edit in external program
 
@@ -622,7 +622,7 @@ update.open_failed = The release page could not be opened: {detail}
 # File list
 status.filtered = {shown} of {count} items
 error.unsupported = This is not supported here: {detail}
-filter.placeholder = Filter names (Ctrl+F), * and ? as wildcards
+filter.placeholder = Filter names ({shortcut}), * and ? as wildcards
 filter.nothing = No names match the filter.
 command.filter = Filter the list
 command.search = Search in subfolders
@@ -701,11 +701,11 @@ keys.copy.switch = Sign in with this key
 keys.copy.switch.hint = You can now sign in with the key file instead of the password.
 
 # Bookmarks
-bookmarks.tooltip = Bookmarks (Ctrl+B)
+bookmarks.tooltip = Bookmarks
 bookmarks.add = Bookmark this folder
 bookmarks.edit = Edit bookmarks…
 bookmarks.edit_title = Edit bookmarks
-bookmarks.none = There are no bookmarks yet. Use Ctrl+B to bookmark the current folder.
+bookmarks.none = There are no bookmarks yet. Use {shortcut} to bookmark the current folder.
 bookmarks.remove = Remove
 bookmarks.save = Save
 bookmarks.save_failed = The bookmarks could not be saved: {detail}
@@ -742,7 +742,7 @@ properties.apply = Apply
 properties.close = Close
 
 # Preview
-preview.toggle = Preview (F3)
+preview.toggle = Preview
 preview.title = Preview
 preview.nothing = Select a file to preview it.
 preview.several = {count} items selected.
@@ -759,7 +759,7 @@ settings.section.preview = Preview
 settings.preview.limit = Load from servers
 settings.preview.ask = Only on request
 settings.preview.mib = Files up to {count} MiB
-settings.preview.hint = The preview (F3) shows the beginning of text files, at most 256 KiB. Files on a server are only read while the preview is open and the selection rests for a moment, and only into memory; nothing is saved on disk. Larger files get a Load preview button.
+settings.preview.hint = The preview ({shortcut}) shows the beginning of text files, at most 256 KiB. Files on a server are only read while the preview is open and the selection rests for a moment, and only into memory; nothing is saved on disk. Larger files get a Load preview button.
 
 # Dropping files
 drop.hint = Release to copy the files into {folder}.
@@ -783,3 +783,46 @@ context.upload_other = Upload to other side
 context.show_in_folder = Show in folder
 context.open_target = Open target folder
 command.edit_site = Edit site: {name}
+
+filter.placeholder.plain = Filter names, * and ? as wildcards
+bookmarks.none.plain = There are no bookmarks yet. Use Bookmark this folder in this menu to add one.
+command.palette = Open the command palette
+command.edit_current_site = Edit the site of this tab
+command.open_selection = Open the selected item
+command.copy_to_other = Copy, upload or download to the other side
+command.context_menu = Open the context menu
+settings.section.shortcuts = Keyboard shortcuts
+shortcut.ctrl = Ctrl
+shortcut.shift = Shift
+shortcut.alt = Alt
+shortcut.key.enter = Enter
+shortcut.key.tab = Tab
+shortcut.key.space = Space
+shortcut.key.backspace = Backspace
+shortcut.key.del = Del
+shortcut.key.ins = Ins
+shortcut.key.esc = Esc
+shortcut.key.home = Home
+shortcut.key.end = End
+shortcut.key.pageup = PgUp
+shortcut.key.pagedown = PgDn
+shortcut.key.menu = Menu
+shortcut.with_label = {label} ({shortcut})
+shortcut.none = no shortcut
+shortcuts.search = Search actions or shortcuts
+shortcuts.reset_all = Reset all
+shortcuts.hint = Click Change and press the new key combination. Esc cancels, Backspace or Del removes the shortcut. Each action can have up to two shortcuts. Without Ctrl or Alt only F1 to F24, Del, Ins and the menu key work.
+shortcuts.context.global = Everywhere in the window
+shortcuts.context.file_list = In the file list
+shortcuts.press = Press the new shortcut…
+shortcuts.unassigned = none
+shortcuts.change = Change
+shortcuts.add = Add
+shortcuts.reset = Reset
+shortcuts.cancel = Cancel
+shortcuts.reserved = {shortcut} is needed for typing or for Windows and cannot be used here. Press another combination.
+shortcuts.needs_modifier = {shortcut} would get in the way of typing. Add Ctrl or Alt, or use F1 to F24, Del, Ins or the menu key.
+shortcuts.conflict = {shortcut} is already used for “{action}”. Replace it there?
+shortcuts.replace = Replace
+shortcuts.keep = Keep the old one
+shortcuts.no_match = No matching action.

@@ -116,6 +116,8 @@ Shortcuts work in the file list, not while you type in a text field.
 
 Ctrl+F and Ctrl+Shift+F also work while a text field has the focus. While the filter field has the focus, the arrow keys and Enter still move through and open the list.
 
+These are the defaults: **Settings → Keyboard shortcuts** changes, removes or adds shortcuts (up to two per action, also for actions without one, such as *Settings* or *Keep server folder up to date…*).
+
 #### Command line
 
 `hoplix-cli` offers the same operations without a window:
@@ -302,6 +304,8 @@ Die Kürzel wirken in der Dateiliste, nicht während du in ein Textfeld tippst.
 | Esc | Dialog, Palette oder Seite schließen; Filter leeren |
 
 Strg+F und Strg+Umschalt+F wirken auch, während ein Textfeld den Fokus hat. Hat das Filterfeld den Fokus, bewegen die Pfeiltasten und Eingabe trotzdem die Auswahl in der Liste bzw. öffnen den Eintrag.
+
+Das sind die Vorgaben: Unter **Einstellungen → Tastenkürzel** änderst, entfernst oder ergänzt du Kürzel (bis zu zwei pro Aktion, auch für Aktionen ohne Kürzel wie *Einstellungen* oder *Server-Ordner aktuell halten …*).
 
 #### Kommandozeile
 

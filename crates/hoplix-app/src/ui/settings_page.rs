@@ -9,6 +9,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length};
 
 use crate::app::{Hoplix, Message};
+use crate::commands::Action;
 use crate::edits::EditMessage;
 use crate::file_list::{ListMessage, OptionalColumn};
 use crate::i18n::Strings;
@@ -21,7 +22,7 @@ use crate::settings::{
 use crate::settings_navigation::{NavigationMessage, PAGE_PADDING, Section};
 use crate::theme;
 use crate::transfer_settings::TransferSetting;
-use crate::ui::Choice;
+use crate::ui::{self, Choice};
 use crate::updates::{CheckState, UpdateMessage};
 
 // Constants
@@ -71,6 +72,7 @@ fn page(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
         passwords(app, stacked),
         editor(app, stacked),
         preview(app, stacked),
+        ui::shortcut_settings::view(app, stacked),
         updates(app, stacked),
     ]
     .spacing(32)
@@ -498,7 +500,7 @@ fn editor(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
                     })
                     .into(),
             ),
-            hint(strings.get("settings.editor.hint")),
+            hint_text(app.text_with_shortcut("settings.editor.hint", &Action::Edit)),
         ],
     )
 }
@@ -534,7 +536,7 @@ fn preview(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .into(),
             ),
-            hint(strings.get("settings.preview.hint")),
+            hint_text(app.text_with_shortcut("settings.preview.hint", &Action::TogglePreview)),
         ],
     )
 }
@@ -672,6 +674,7 @@ enum Row<'a> {
     Field(&'a str, Element<'a, Message>),
     Check(Element<'a, Message>),
     Hint(&'a str),
+    Text(String),
 }
 
 impl<'a> Row<'a> {
@@ -686,6 +689,7 @@ impl<'a> Row<'a> {
                 .spacing(ROW_SPACING)
                 .into(),
             Self::Hint(content) => text(content).size(HINT_SIZE).into(),
+            Self::Text(content) => text(content).size(HINT_SIZE).into(),
         }
     }
 }
@@ -750,6 +754,10 @@ fn checkbox_row(control: Element<'_, Message>) -> Row<'_> {
 
 fn hint(content: &str) -> Row<'_> {
     Row::Hint(content)
+}
+
+fn hint_text<'a>(content: String) -> Row<'a> {
+    Row::Text(content)
 }
 
 fn selected<T: Clone + PartialEq>(choices: &[Choice<T>], value: &T) -> Option<Choice<T>> {
