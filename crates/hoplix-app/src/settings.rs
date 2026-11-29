@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use hoplix_core::update::{self, Version};
 
+use crate::accent::Accent;
 use crate::preview::DEFAULT_LIMIT_MIB;
 use crate::shortcuts::{self, Keymap};
 use hoplix_core::{
@@ -58,6 +59,7 @@ pub struct SpeedLimit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub theme: ThemePreference,
+    pub accent: Accent,
     pub language: Option<String>,
     pub layout: Layout,
     pub parallel_transfers: usize,
@@ -91,6 +93,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemePreference::default(),
+            accent: Accent::default(),
             language: None,
             layout: Layout::default(),
             parallel_transfers: DEFAULT_PARALLELISM,
@@ -233,6 +236,10 @@ impl Settings {
                         settings.theme = theme;
                     }
                 }
+                "accent" => match Accent::parse(&value) {
+                    Some(accent) => settings.accent = accent,
+                    None => eprintln!("hoplix: unknown accent {value:?}, using the default"),
+                },
                 "language" => settings.language = Some(value).filter(|code| !code.is_empty()),
                 "layout" => {
                     if let Some(layout) = Layout::ALL.into_iter().find(|l| l.key() == value) {
@@ -368,6 +375,7 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let mut text = key_value::write(&[
             ("theme", self.theme.key().to_string()),
+            ("accent", self.accent.key()),
             ("language", self.language.clone().unwrap_or_default()),
             ("layout", self.layout.key().to_string()),
             ("parallel_transfers", self.parallel_transfers.to_string()),
@@ -469,6 +477,7 @@ mod tests {
     fn settings_round_trip() {
         let settings = Settings {
             theme: ThemePreference::Dark,
+            accent: Accent::Custom(crate::accent::Rgb::from_u32(0x3366CC)),
             language: Some("de".to_string()),
             layout: Layout::Classic,
             parallel_transfers: 4,
@@ -507,6 +516,13 @@ mod tests {
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
         assert!(settings.to_text().contains("update_check = off"));
+        assert!(settings.to_text().contains("accent = #3366cc"));
+        let preset = Settings {
+            accent: Accent::Preset(crate::accent::Preset::Teal),
+            ..Settings::default()
+        };
+        assert!(preset.to_text().contains("accent = teal"));
+        assert_eq!(Settings::parse(&preset.to_text()), preset);
     }
 
     #[test]

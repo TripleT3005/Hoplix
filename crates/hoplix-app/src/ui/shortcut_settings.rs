@@ -197,8 +197,15 @@ fn action_row<'a>(
             )
             .padding([6, 10])
             .width(Length::Fill)
-            .style(theme::warning),
+            .style(theme::highlight),
         );
+    }
+    if capturing.is_some() {
+        return container(content)
+            .padding([4, 8])
+            .width(Length::Fill)
+            .style(theme::highlight)
+            .into();
     }
     content.into()
 }

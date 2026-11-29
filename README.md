@@ -26,7 +26,7 @@ Hoplix is a file transfer client for Windows and Linux, written in Rust with [ic
 - Edit files from servers in an external editor and upload the saved changes
 - Preview of text files next to the file list
 - Modern layout with tabs or classic layout with two panes
-- Light and dark mode, English and German
+- Light and dark mode with eight accent colours or your own, English and German
 - `hoplix-cli` for scripts, with the same core and the saved sites
 - No telemetry; the only network access apart from your servers is an optional update check (see [Privacy](#privacy))
 
@@ -204,7 +204,7 @@ Hoplix ist ein Client zur Dateiübertragung für Windows und Linux, geschrieben 
 - Dateien von Servern in einem externen Editor bearbeiten und die gespeicherten Änderungen hochladen
 - Vorschau von Textdateien neben der Dateiliste
 - Moderne Ansicht mit Tabs oder klassische Ansicht mit zwei Bereichen
-- Heller und dunkler Modus, Englisch und Deutsch
+- Heller und dunkler Modus mit acht Akzentfarben oder einer eigenen, Englisch und Deutsch
 - `hoplix-cli` für Skripte, mit demselben Kern und den gespeicherten Servern
 - Keine Telemetrie; einziger Netzwerkzugriff außer zu deinen Servern ist eine abschaltbare Update-Prüfung (siehe [Datenschutz](#datenschutz))
 
