@@ -87,7 +87,7 @@ fn tree(app: &Hoplix) -> Element<'_, Message> {
     column![
         row![
             button(label(strings.get("sites.new")))
-                .style(button::primary)
+                .style(theme::primary_button)
                 .on_press(Message::SiteNew),
             button(label(strings.get("sites.new_folder")))
                 .style(theme::secondary_button)
@@ -102,7 +102,7 @@ fn tree(app: &Hoplix) -> Element<'_, Message> {
             .style(|theme| theme::pane(theme, false, false)),
         row![
             button(label(strings.get("sites.connect")))
-                .style(button::primary)
+                .style(theme::primary_button)
                 .on_press_maybe(
                     selected_site
                         .clone()
@@ -301,7 +301,7 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
                 .style(theme::secondary_button)
                 .on_press(Message::SiteSave { connect: false }),
             button(text(strings.get("sites.save_connect")))
-                .style(button::primary)
+                .style(theme::primary_button)
                 .on_press_maybe(enabled.then_some(Message::SiteSave { connect: true })),
         ]
         .spacing(8),
@@ -360,7 +360,7 @@ fn advanced<'a>(app: &'a Hoplix, form: &'a SiteForm) -> Element<'a, Message> {
         title = format!("{title} {}", strings.get("sites.advanced.changed"));
     }
     let header = button(text(format!("{arrow} {title}")))
-        .style(button::text)
+        .style(theme::text_button)
         .padding([4, 0])
         .on_press(option(OptionField::Toggle));
     let mut content = column![header].spacing(12);

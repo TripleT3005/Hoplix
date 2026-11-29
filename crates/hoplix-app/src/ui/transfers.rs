@@ -61,7 +61,7 @@ pub fn view(app: &Hoplix) -> Option<Element<'_, Message>> {
         })
         .size(14),
     )
-    .style(button::text)
+    .style(theme::text_button)
     .on_press(Message::Transfer(TransferAction::TogglePanel));
     let mut groups: Vec<Element<'_, Message>> = vec![
         row![toggle, text(summary(app)).size(13)]
@@ -223,7 +223,7 @@ fn tab_button<'a>(label: String, tab: PanelTab, current: PanelTab) -> Element<'a
         .style(if tab == current {
             button::secondary
         } else {
-            button::text
+            theme::text_button
         })
         .padding([2, 8])
         .on_press(Message::History(HistoryMessage::ShowTab(tab)))
@@ -362,7 +362,7 @@ fn history_view(app: &Hoplix) -> Element<'_, Message> {
 
 fn history_button(label: &str, message: HistoryMessage) -> Element<'_, Message> {
     button(text(label).size(13))
-        .style(button::text)
+        .style(theme::text_button)
         .on_press(Message::History(message))
         .into()
 }
@@ -522,7 +522,7 @@ fn policy_picker(app: &Hoplix) -> Element<'_, Message> {
 
 fn action_button(label: &str, action: TransferAction) -> Element<'_, Message> {
     button(text(label).size(13))
-        .style(button::text)
+        .style(theme::text_button)
         .on_press(Message::Transfer(action))
         .into()
 }
@@ -565,7 +565,7 @@ fn job_row<'a>(app: &'a Hoplix, job: &'a JobSnapshot, width: f32) -> Element<'a,
     let small = |label: &'a str, action: TransferAction| {
         button(text(label).size(12))
             .padding([2, 6])
-            .style(button::text)
+            .style(theme::text_button)
             .on_press(Message::Transfer(action))
     };
     for (key, action) in crate::context_menu::job_actions(app, id, &job.status) {

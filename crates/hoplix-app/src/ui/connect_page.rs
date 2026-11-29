@@ -101,7 +101,7 @@ pub fn view(app: &Hoplix) -> Element<'_, Message> {
     }
     actions = actions.push(
         button(text(label))
-            .style(button::primary)
+            .style(theme::primary_button)
             .padding([8, 18])
             .on_press_maybe(submit),
     );
@@ -132,7 +132,7 @@ fn recent_list(app: &Hoplix) -> Option<Element<'_, Message>> {
         text(strings.get("connect.recent")).size(18),
         Space::new().width(Length::Fill),
         button(text(strings.get("connect.recent.clear")).size(13))
-            .style(button::text)
+            .style(theme::text_button)
             .on_press_maybe(enabled.then_some(Message::RecentCleared)),
     ]
     .align_y(Alignment::Center);
@@ -168,11 +168,11 @@ fn recent_list(app: &Hoplix) -> Option<Element<'_, Message>> {
                 ]
                 .spacing(2)
             )
-            .style(button::text)
+            .style(theme::text_button)
             .width(Length::Fill)
             .on_press_maybe(enabled.then_some(Message::RecentSelected(index))),
             button(text(strings.get("connect.recent.remove")).size(13))
-                .style(button::text)
+                .style(theme::text_button)
                 .on_press_maybe(enabled.then_some(Message::RecentRemoved(index))),
         ]
         .spacing(8)
@@ -491,7 +491,7 @@ pub fn advanced_toggle<'a>(
         title = format!("{title} {}", strings.get("sites.advanced.changed"));
     }
     button(text(format!("{arrow} {title}")))
-        .style(button::text)
+        .style(theme::text_button)
         .padding([4, 0])
         .on_press_maybe(enabled.then_some(wrap(Field::ToggleAdvanced)))
         .into()

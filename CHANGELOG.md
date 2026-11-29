@@ -25,6 +25,11 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Exclude patterns in compare, sync and watch that end in `/`, such as `.git/`, now leave out folders of that name.
 - Hoplix is now licensed under the GNU General Public License, version 3 or later, instead of the MIT license. You may still use, change and share it freely; whoever passes on Hoplix or a modified version has to include the source code under the same license. Versions up to 0.6.2 stay available under the MIT license.
 
+#### Fixed
+
+- The status bar no longer keeps an old message on the *Settings*, *Sites* and *Connect* pages or after switching pages, and no longer shows the item count of the file list there. While a synchronisation runs, it shows how many files are done.
+- Disabled buttons and menu entries in dark mode are now clearly dimmer than enabled ones.
+
 ### Deutsch
 
 #### Neu
@@ -43,6 +48,11 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Ausschlussmuster beim Vergleichen, Synchronisieren und Beobachten, die auf `/` enden, wie `.git/`, lassen jetzt Ordner dieses Namens aus.
 - Hoplix steht jetzt unter der GNU General Public License, Version 3 oder neuer, statt unter der MIT-Lizenz. Du darfst es weiterhin frei nutzen, verändern und weitergeben; wer Hoplix oder eine veränderte Fassung weitergibt, muss den Quellcode unter derselben Lizenz mitliefern. Versionen bis 0.6.2 bleiben unter der MIT-Lizenz verfügbar.
+
+#### Behoben
+
+- Die Statusleiste behält auf den Seiten *Einstellungen*, *Server* und *Verbinden* und nach einem Seitenwechsel keine alte Meldung mehr und zeigt dort nicht mehr die Anzahl der Einträge der Dateiliste. Während einer Synchronisierung zeigt sie, wie viele Dateien fertig sind.
+- Deaktivierte Schaltflächen und Menüeinträge sind im dunklen Modus jetzt deutlich blasser als aktive.
 
 ## [0.6.2] – 2026-11-29
 

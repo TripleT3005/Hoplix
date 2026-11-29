@@ -14,7 +14,8 @@ use crate::ui::{self, Choice, menu};
 // Constants
 
 const PREVIEW_LIMIT: usize = 500;
-const RESERVED_HEIGHT: f32 = 470.0;
+const RESERVED_HEIGHT: f32 = 405.0;
+const NOTICE_HEIGHT: f32 = 44.0;
 const MIN_TABLE_HEIGHT: f32 = 64.0;
 const MAX_TABLE_HEIGHT: f32 = 320.0;
 const DONE_HEIGHT: f32 = 90.0;
@@ -66,13 +67,9 @@ pub fn body<'a>(app: &'a Hoplix, dialog: &'a BatchRenameDialog) -> Element<'a, M
     if dialog.failure.is_some() {
         return failure_body(strings, dialog);
     }
-    column![
-        options(strings, dialog),
-        preview(app, dialog),
-        summary(strings, dialog),
-    ]
-    .spacing(10)
-    .into()
+    column![options(strings, dialog), preview(app, dialog)]
+        .spacing(10)
+        .into()
 }
 
 pub fn buttons<'a>(app: &'a Hoplix, dialog: &'a BatchRenameDialog) -> Element<'a, Message> {
@@ -99,13 +96,15 @@ pub fn buttons<'a>(app: &'a Hoplix, dialog: &'a BatchRenameDialog) -> Element<'a
         if dialog.can_undo() {
             buttons = buttons.push(
                 button(text(strings.get("rename.undo")))
-                    .style(button::primary)
+                    .style(theme::primary_button)
                     .on_press(Message::BatchRename(BatchRenameMessage::Undo)),
             );
         }
         return buttons.into();
     }
-    buttons
+    row![container(summary(strings, dialog)).width(Length::Fill)]
+        .spacing(8)
+        .align_y(Alignment::Center)
         .push(
             button(text(strings.get("dialog.cancel")))
                 .style(theme::secondary_button)
@@ -113,7 +112,7 @@ pub fn buttons<'a>(app: &'a Hoplix, dialog: &'a BatchRenameDialog) -> Element<'a
         )
         .push(
             button(text(strings.get("rename.apply")))
-                .style(button::primary)
+                .style(theme::primary_button)
                 .on_press_maybe(dialog.can_confirm().then_some(Message::DialogConfirmed)),
         )
         .into()
@@ -269,14 +268,19 @@ fn status_key(status: RowStatus) -> &'static str {
 fn status_color(theme: &Theme, status: RowStatus) -> Option<Color> {
     let palette = theme.extended_palette();
     match status {
-        RowStatus::Unchanged => Some(palette.background.strong.color),
+        RowStatus::Unchanged => Some(theme::muted_text(theme)),
         RowStatus::Ready => None,
         _ => Some(palette.danger.base.color),
     }
 }
 
-fn table_height(app: &Hoplix) -> f32 {
-    (app.window.height - RESERVED_HEIGHT).clamp(MIN_TABLE_HEIGHT, MAX_TABLE_HEIGHT)
+fn table_height(app: &Hoplix, dialog: &BatchRenameDialog) -> f32 {
+    let reserved = if dialog.counter().is_none() {
+        RESERVED_HEIGHT + NOTICE_HEIGHT
+    } else {
+        RESERVED_HEIGHT
+    };
+    (app.window.height - reserved).clamp(MIN_TABLE_HEIGHT, MAX_TABLE_HEIGHT)
 }
 
 fn cell<'a>(content: &'a str) -> Element<'a, Message> {
@@ -332,7 +336,8 @@ fn preview<'a>(app: &'a Hoplix, dialog: &'a BatchRenameDialog) -> Element<'a, Me
     column![
         header,
         container(
-            scrollable(list.padding(iced::Padding::ZERO.right(12))).height(table_height(app))
+            scrollable(list.padding(iced::Padding::ZERO.right(12)))
+                .height(table_height(app, dialog))
         )
         .padding(4)
         .width(Length::Fill)

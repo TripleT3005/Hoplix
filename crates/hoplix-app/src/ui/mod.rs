@@ -109,7 +109,7 @@ fn top_bar(app: &Hoplix) -> Element<'_, Message> {
         row![
             Space::new().width(Length::Fill),
             button(text(strings.get("settings.back")))
-                .style(button::text)
+                .style(theme::text_button)
                 .on_press(Message::ShowPage(Page::Browser)),
         ]
         .into()
@@ -127,7 +127,7 @@ fn top_bar_actions(app: &Hoplix, width: f32) -> Element<'_, Message> {
         (
             "connect.open",
             Message::ShowPage(Page::Connect),
-            button::primary,
+            theme::primary_button,
         ),
         (
             SITES_KEY,
@@ -137,12 +137,12 @@ fn top_bar_actions(app: &Hoplix, width: f32) -> Element<'_, Message> {
         (
             "settings.open",
             Message::ShowPage(Page::Settings),
-            button::text,
+            theme::text_button,
         ),
         (
             "command.open",
             Message::RunAction(crate::commands::Action::CommandPalette),
-            button::text,
+            theme::text_button,
         ),
     ];
     let widths: Vec<f32> = items
@@ -201,7 +201,7 @@ fn top_bar_actions(app: &Hoplix, width: f32) -> Element<'_, Message> {
         bar = bar.push(menu::drop_down(
             menu::tip(
                 button(text(OVERFLOW_LABEL))
-                    .style(button::text)
+                    .style(theme::text_button)
                     .on_press(Message::Menu(MenuMessage::Toggle(MenuId::TopBar))),
                 strings.get("menu.more"),
             ),
@@ -222,32 +222,15 @@ fn status_bar(app: &Hoplix) -> Element<'_, Message> {
     let status = app
         .notice
         .clone()
-        .unwrap_or_else(|| match app.focused_tab() {
-            _ if app.drag.as_ref().is_some_and(|drag| drag.moved) => {
-                strings.get("transfer.drag_hint").to_string()
-            }
-            _ if app.file_drop.is_some() => drop_hint(app),
-            _ if app.connect_form.connecting => strings.get("connect.connecting").to_string(),
-            Some(tab) if tab.state == LoadState::Disconnected => {
-                strings.get("session.disconnected").to_string()
-            }
-            Some(tab) if tab.state == LoadState::Loading => {
-                strings.format("status.loading", &[("path", &tab.path_input)])
-            }
-            Some(tab) if tab.is_filtered() => strings.format(
-                "status.filtered",
-                &[
-                    ("shown", &tab.visible_count().to_string()),
-                    ("count", &tab.entries.len().to_string()),
-                ],
-            ),
-            Some(tab) if tab.entries.len() == 1 => strings.get("status.items.one").to_string(),
-            Some(tab) => strings.format(
-                "status.items.other",
-                &[("count", &tab.entries.len().to_string())],
-            ),
-            None => String::new(),
-        });
+        .or_else(|| pointer_hint(app))
+        .or_else(|| {
+            app.connect_form
+                .connecting
+                .then(|| strings.get("connect.connecting").to_string())
+        })
+        .or_else(|| app.sync_status())
+        .or_else(|| (app.page == Page::Browser).then(|| tab_status(app)))
+        .unwrap_or_default();
     let mut content = row![text(status).size(13).width(Length::Fill)]
         .spacing(12)
         .align_y(Alignment::Center);
@@ -258,7 +241,7 @@ fn status_bar(app: &Hoplix) -> Element<'_, Message> {
         content = content.push(
             button(text(strings.format("update.hint", &[("version", &update.version)])).size(13))
                 .padding([0, 4])
-                .style(button::text)
+                .style(theme::text_button)
                 .on_press(Message::Update(UpdateMessage::OpenReleasePage(update.url))),
         );
     }
@@ -267,6 +250,41 @@ fn status_bar(app: &Hoplix) -> Element<'_, Message> {
         .width(Length::Fill)
         .style(theme::bar)
         .into()
+}
+
+fn pointer_hint(app: &Hoplix) -> Option<String> {
+    if app.page != Page::Browser {
+        None
+    } else if app.drag.as_ref().is_some_and(|drag| drag.moved) {
+        Some(app.strings.get("transfer.drag_hint").to_string())
+    } else {
+        app.file_drop.is_some().then(|| drop_hint(app))
+    }
+}
+
+fn tab_status(app: &Hoplix) -> String {
+    let strings = &app.strings;
+    match app.focused_tab() {
+        Some(tab) if tab.state == LoadState::Disconnected => {
+            strings.get("session.disconnected").to_string()
+        }
+        Some(tab) if tab.state == LoadState::Loading => {
+            strings.format("status.loading", &[("path", &tab.path_input)])
+        }
+        Some(tab) if tab.is_filtered() => strings.format(
+            "status.filtered",
+            &[
+                ("shown", &tab.visible_count().to_string()),
+                ("count", &tab.entries.len().to_string()),
+            ],
+        ),
+        Some(tab) if tab.entries.len() == 1 => strings.get("status.items.one").to_string(),
+        Some(tab) => strings.format(
+            "status.items.other",
+            &[("count", &tab.entries.len().to_string())],
+        ),
+        None => String::new(),
+    }
 }
 
 fn drop_hint(app: &Hoplix) -> String {

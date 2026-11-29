@@ -24,6 +24,11 @@ pub struct Palette {
 const TINT_ALPHA: f32 = 0.16;
 const MARK_ALPHA: f32 = 0.08;
 const MARK_TEXT_MIX: f32 = 0.25;
+const DISABLED_BACKGROUND_ALPHA: f32 = 0.5;
+const DISABLED_TEXT_CONTRAST: f32 = 3.2;
+const MUTED_TEXT_CONTRAST: f32 = 4.8;
+const SHORTCUT_TEXT_CONTRAST: f32 = 3.6;
+const DIMMING_STEPS: usize = 16;
 
 // Palettes
 
@@ -227,7 +232,7 @@ pub fn secondary_button(theme: &Theme, status: button::Status) -> button::Style 
             background: Some(Background::Color(palette.background.stronger.color)),
             ..base
         },
-        button::Status::Disabled => disabled(base),
+        button::Status::Disabled => disabled(theme, base),
     }
 }
 
@@ -243,7 +248,7 @@ pub fn danger_button(theme: &Theme, status: button::Status) -> button::Style {
         ..button::danger(theme, button::Status::Active)
     };
     match status {
-        button::Status::Disabled => disabled(style),
+        button::Status::Disabled => disabled(theme, style),
         button::Status::Hovered => button::Style {
             background: Some(Background::Color(palette.danger.strong.color)),
             ..style
@@ -252,14 +257,80 @@ pub fn danger_button(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-fn disabled(style: button::Style) -> button::Style {
+pub fn text_button(theme: &Theme, status: button::Status) -> button::Style {
+    match status {
+        button::Status::Disabled => disabled(theme, button::text(theme, button::Status::Active)),
+        _ => button::text(theme, status),
+    }
+}
+
+pub fn primary_button(theme: &Theme, status: button::Status) -> button::Style {
+    match status {
+        button::Status::Disabled => disabled(theme, button::primary(theme, button::Status::Active)),
+        _ => button::primary(theme, status),
+    }
+}
+
+fn disabled(theme: &Theme, style: button::Style) -> button::Style {
+    let surface = theme.extended_palette().background.base.color;
+    let background = style
+        .background
+        .map(|background| background.scale_alpha(DISABLED_BACKGROUND_ALPHA));
+    let under = match background {
+        Some(Background::Color(color)) => blend(color, surface),
+        _ => surface,
+    };
     button::Style {
-        background: style
-            .background
-            .map(|background| background.scale_alpha(0.5)),
-        text_color: style.text_color.scale_alpha(0.5),
+        background,
+        text_color: dimmed(
+            blend(style.text_color, under),
+            under,
+            DISABLED_TEXT_CONTRAST,
+        ),
         ..style
     }
+}
+
+pub fn muted_text(theme: &Theme) -> Color {
+    let palette = theme.extended_palette();
+    dimmed(
+        palette.background.base.text,
+        palette.background.weak.color,
+        MUTED_TEXT_CONTRAST,
+    )
+}
+
+pub fn shortcut_text(theme: &Theme, enabled: bool) -> Color {
+    let palette = theme.extended_palette();
+    if enabled {
+        dimmed(
+            palette.background.base.text,
+            palette.primary.weak.color,
+            SHORTCUT_TEXT_CONTRAST,
+        )
+    } else {
+        dimmed(
+            palette.background.base.text,
+            palette.background.base.color,
+            DISABLED_TEXT_CONTRAST,
+        )
+    }
+}
+
+fn dimmed(text: Color, background: Color, target: f32) -> Color {
+    if accent::contrast(text, background) <= target {
+        return text;
+    }
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..DIMMING_STEPS {
+        let middle = (low + high) / 2.0;
+        if accent::contrast(accent::mix(text, background, middle), background) >= target {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    accent::mix(text, background, low)
 }
 
 pub fn menu(theme: &Theme) -> container::Style {
@@ -298,7 +369,7 @@ pub fn menu_item(theme: &Theme, status: button::Status) -> button::Style {
         ..button::Style::default()
     };
     match status {
-        button::Status::Disabled => disabled(style),
+        button::Status::Disabled => disabled(theme, style),
         _ => style,
     }
 }
@@ -529,7 +600,16 @@ mod tests {
                 let text = selected.text_color.expect("selected rows set a text color");
                 assert!(contrast(text, background) >= 4.5, "{accent:?} {mode:?}");
                 let item = menu_item(&theme, button::Status::Hovered);
-                assert!(contrast(item.text_color, fill(item.background)) >= 4.5);
+                let highlight = fill(item.background);
+                let label = contrast(item.text_color, highlight);
+                assert!(label >= 4.5, "{accent:?} {mode:?}");
+                let shortcut = shortcut_text(&theme, true);
+                let menu_background = fill(menu(&theme).background);
+                for background in [highlight, menu_background] {
+                    let dimmer = contrast(shortcut, background);
+                    assert!(dimmer >= 3.0, "{accent:?} {mode:?} {dimmer}");
+                }
+                assert!(contrast(shortcut, highlight) < label, "{accent:?} {mode:?}");
                 let entry = navigation_entry(&theme, button::Status::Active, true);
                 assert!(contrast(entry.text_color, fill(entry.background)) >= 4.5);
                 for status in [button::Status::Active, button::Status::Hovered] {
@@ -577,18 +657,45 @@ mod tests {
         }
     }
 
+    fn surface(background: Option<Background>, base: Color) -> Color {
+        match background {
+            Some(Background::Color(color)) => over(color, base),
+            None => base,
+            _ => panic!("expected a solid background"),
+        }
+    }
+
     #[test]
     fn buttons_are_readable_and_differ_from_disabled_ones() {
-        for mode in [Mode::Light, Mode::Dark] {
-            let theme = app_theme(mode, Accent::default());
-            let base = palette(mode).background;
-            for style in [secondary_button, danger_button] {
-                let active = style(&theme, button::Status::Active);
-                let background = over(fill(active.background), base);
-                assert!(contrast(active.text_color, background) >= 4.5, "{mode:?}");
-                let off = style(&theme, button::Status::Disabled);
-                let text = over(off.text_color, over(fill(off.background), base));
-                assert!(contrast(text, background) > 1.5, "{mode:?}");
+        type Style = fn(&Theme, button::Status) -> button::Style;
+        let styles: [(Style, bool); 5] = [
+            (text_button, true),
+            (secondary_button, true),
+            (menu_item, true),
+            (primary_button, false),
+            (danger_button, false),
+        ];
+        let accents = Preset::ALL.map(Accent::Preset);
+        for accent in accents {
+            for mode in [Mode::Light, Mode::Dark] {
+                let theme = app_theme(mode, accent);
+                let base = palette(mode).background;
+                for (index, (style, legible)) in styles.into_iter().enumerate() {
+                    let active = style(&theme, button::Status::Active);
+                    let background = surface(active.background, base);
+                    let enabled = contrast(active.text_color, background);
+                    assert!(enabled >= 4.5, "{accent:?} {mode:?} {index}");
+                    let off = style(&theme, button::Status::Disabled);
+                    let under = surface(off.background, base);
+                    let dimmed = contrast(over(off.text_color, under), under);
+                    assert!(
+                        dimmed <= enabled * 0.7,
+                        "{accent:?} {mode:?} {index} {dimmed} {enabled}"
+                    );
+                    if legible {
+                        assert!(dimmed >= 3.0, "{accent:?} {mode:?} {index} {dimmed}");
+                    }
+                }
             }
         }
     }
@@ -635,6 +742,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn muted_text_is_readable_but_quieter() {
+        for mode in [Mode::Light, Mode::Dark] {
+            let theme = app_theme(mode, Accent::default());
+            let palette = theme.extended_palette();
+            let muted = muted_text(&theme);
+            for background in [palette.background.base.color, palette.background.weak.color] {
+                let quiet = contrast(muted, background);
+                assert!(quiet >= 4.5, "{mode:?} {quiet}");
+                assert!(
+                    quiet < contrast(palette.background.base.text, background) * 0.7,
+                    "{mode:?}"
+                );
+            }
+        }
+    }
+
     // Selection
 
     #[test]
@@ -652,5 +776,23 @@ mod tests {
                 .extended_palette()
                 .is_dark
         );
+    }
+
+    #[test]
+    fn graphite_selection_stands_out_from_grey_buttons() {
+        for mode in [Mode::Light, Mode::Dark] {
+            let theme = app_theme(mode, Accent::Preset(Preset::Graphite));
+            let palette = theme.extended_palette();
+            let selection = fill(row(&theme, true, false).background);
+            let highlight = fill(menu_item(&theme, button::Status::Hovered).background);
+            let button = fill(secondary_button(&theme, button::Status::Active).background);
+            for color in [selection, highlight] {
+                assert!(contrast(color, button) >= 1.3, "{mode:?}");
+                assert!(
+                    contrast(color, palette.background.base.color) >= 2.0,
+                    "{mode:?}"
+                );
+            }
+        }
     }
 }

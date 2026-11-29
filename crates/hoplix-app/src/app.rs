@@ -679,7 +679,12 @@ impl Hoplix {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let active = self.active_tabs();
+        let page = self.page;
+        let notice = self.notice.clone();
         let task = self.handle(message);
+        if self.page != page && self.notice == notice {
+            self.notice = None;
+        }
         self.check_watch();
         let task = match self.follow_active_tabs(&active) {
             Some(follow) => Task::batch([task, follow]),

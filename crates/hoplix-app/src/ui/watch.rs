@@ -2,6 +2,7 @@ use iced::widget::{button, checkbox, column, container, pick_list, row, text, te
 use iced::{Alignment, Element, Length};
 
 use crate::app::{Hoplix, Message, TabId};
+use crate::theme;
 use crate::ui::{self, Choice};
 use crate::watch::{WatchDialog, WatchMessage};
 
@@ -158,7 +159,7 @@ pub fn indicator(app: &Hoplix) -> Option<Element<'_, Message>> {
                 .clip(true),
             button(text(strings.get("watch.stop")).size(13))
                 .padding([0, 6])
-                .style(button::text)
+                .style(theme::text_button)
                 .on_press(Message::Watch(WatchMessage::Stop)),
         ]
         .spacing(6)

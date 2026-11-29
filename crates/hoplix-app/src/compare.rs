@@ -578,7 +578,7 @@ impl Hoplix {
             jobs: None,
         });
         self.transfer_panel_open = true;
-        self.notice = Some(self.strings.get("sync.running").to_string());
+        self.notice = None;
         let queue = self.transfers.clone();
         Task::perform(
             async move {
@@ -639,6 +639,28 @@ impl Hoplix {
                 .to_string(),
         );
         self.refresh_tabs(tabs)
+    }
+
+    pub fn sync_status(&self) -> Option<String> {
+        let running = self.compare.running.as_ref()?;
+        let Some(jobs) = running.jobs.as_ref().filter(|jobs| !jobs.is_empty()) else {
+            return Some(self.strings.get("sync.running").to_string());
+        };
+        let done = jobs
+            .iter()
+            .filter(|id| {
+                self.transfer_jobs
+                    .iter()
+                    .any(|job| job.id == **id && job.status.is_finished())
+            })
+            .count();
+        Some(self.strings.format(
+            "sync.progress",
+            &[
+                ("done", &done.to_string()),
+                ("total", &jobs.len().to_string()),
+            ],
+        ))
     }
 
     fn refresh_tabs(&mut self, tabs: [TabId; 2]) -> Task<Message> {

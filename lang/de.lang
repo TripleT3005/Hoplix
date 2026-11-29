@@ -49,7 +49,6 @@ settings.column.owner = Spalte „Besitzer“ in Dateilisten zeigen
 settings.save_failed = Die Einstellungen konnten nicht gespeichert werden: {detail}
 
 # Tabs
-tabs.new = Neuer Tab
 tabs.empty = Es sind keine Tabs geöffnet.
 
 # Browser
@@ -129,7 +128,6 @@ connect.s3.path_style = Adressen im Pfadstil (für die meisten lokalen Server n�
 connect.s3.http = Unverschlüsseltes HTTP
 connect.s3.http.warning = HTTP ist nicht verschlüsselt: Alle Dateien werden im Klartext übertragen und können unterwegs mitgelesen werden. Der geheime Zugriffsschlüssel selbst wird nie gesendet, trotzdem HTTP nur für lokale Testserver wie MinIO nutzen.
 connect.host = Server
-connect.port = Port
 connect.username = Benutzername
 connect.method = Anmelden mit
 connect.method.password = Passwort
@@ -582,6 +580,7 @@ sync.delete_warning = {count} Dateien und Ordner in {name} werden gelöscht. Das
 sync.confirm_delete = Ja, löschen
 sync.start = Starten
 sync.running = Synchronisiere…
+sync.progress = Synchronisiere: {done} von {total} Dateien fertig …
 sync.done = Synchronisierung abgeschlossen.
 sync.done_failed = Synchronisierung mit Fehlern abgeschlossen, siehe Übertragungen.
 sync.failed = Die Synchronisierung ist fehlgeschlagen: {detail}

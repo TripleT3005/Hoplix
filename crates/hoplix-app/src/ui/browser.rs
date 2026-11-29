@@ -182,7 +182,7 @@ fn tab_bar<'a>(app: &'a Hoplix, index: usize, pane: &'a Pane) -> Element<'a, Mes
             text(title).size(13),
             button(text("×").size(13))
                 .padding([0, 4])
-                .style(button::text)
+                .style(theme::text_button)
                 .on_press(Message::CloseTab(tab.id)),
         ]
         .spacing(6)
@@ -202,7 +202,7 @@ fn tab_bar<'a>(app: &'a Hoplix, index: usize, pane: &'a Pane) -> Element<'a, Mes
     });
     let new_tab = button(text("+").size(14))
         .padding([2, 10])
-        .style(button::text)
+        .style(theme::text_button)
         .on_press(Message::NewTab(index));
     scrollable(
         Row::with_children(tabs)
@@ -370,7 +370,7 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         let message = column![
             text(strings.get("session.disconnected")).size(15),
             button(text(strings.get("session.reconnect")))
-                .style(button::primary)
+                .style(theme::primary_button)
                 .on_press(Message::Reconnect(id)),
         ]
         .spacing(12)
@@ -460,7 +460,7 @@ fn action_row<'a>(
                 button(action_label(action.label.clone()))
                     .style(match action.style {
                         ActionStyle::Strong => theme::secondary_button,
-                        ActionStyle::Plain => button::text,
+                        ActionStyle::Plain => theme::text_button,
                     })
                     .on_press_maybe(action.message.clone()),
             );
@@ -625,7 +625,7 @@ fn header<'a>(
         )
         .padding([ROW_PADDING[0], 0])
         .width(width)
-        .style(button::text)
+        .style(theme::text_button)
         .on_press(Message::Tab(id, TabMessage::SortBy(key)))
     };
     let mut header = row![

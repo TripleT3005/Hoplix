@@ -69,7 +69,7 @@ This guide describes the app in detail. The keyboard shortcuts are listed in the
 ## Context menu and command palette
 
 - **Context menu:** a right-click on an entry selects it (a right-click inside a multiple selection keeps it) and opens a menu next to the pointer with *Open* or *Open folder*, *Edit*, *Preview*, *Copy to other side* (classic layout) and the other tabs as targets (*Download to …*, *Upload to …* or *Copy to …*, depending on the direction), *Rename* (*Rename multiple…* when several entries are selected), *Delete*, *Copy path* and *Properties*; each entry shows its shortcut and does the same as the button or key. A right-click on empty space clears the selection and offers *New folder*, *Refresh*, *Copy path* and *Properties* for the current folder. The menu key or Shift+F10 opens the menu for the selection at the selected row; the arrow keys and Enter choose an entry, Esc or a click outside closes it. The menu stays inside the window and scrolls when it is too long. Search results offer *Show in folder* and the copy targets; transfers offer *Pause*, *Resume*, *Cancel*, *Retry* or *Remove* and *Open target folder*.
-- **Commands** (Ctrl+K) opens the command palette: type a few letters of an action or of a saved site, choose with the arrow keys and press Enter; Esc closes it. *Edit site: <name>* opens a saved site in the site editor.
+- **Commands** (Ctrl+K) opens the command palette: type a few letters of an action or of a saved site, choose with the arrow keys and press Enter; Esc closes it. It offers every action that can get a keyboard shortcut and fits the current situation, with its current shortcut. *Edit site: <name>* opens a saved site in the site editor.
 
 ## Settings, languages and updates
 

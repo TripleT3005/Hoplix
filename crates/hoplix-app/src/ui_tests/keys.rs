@@ -442,13 +442,17 @@ fn save_shot(harness: &mut Harness, folder: &std::path::Path, name: &str) {
 }
 
 #[test]
-#[ignore = "writes screenshots to HOPLIX_SHOT_DIR"]
+#[ignore = "writes screenshots to HOPLIX_SHOT_DIR, keys to HOPLIX_SHOT_HOME or a temp folder"]
 fn key_dialog_screenshots() {
     use crate::key_tools::{KeyMessage, KeyTarget};
     use crate::settings::ThemePreference;
 
     let output = PathBuf::from(server_variable("HOPLIX_SHOT_DIR"));
-    let home = PathBuf::from(server_variable("HOPLIX_SHOT_HOME"));
+    let home = std::env::var_os("HOPLIX_SHOT_HOME").map_or_else(
+        || std::env::temp_dir().join("hoplix-key-shots"),
+        PathBuf::from,
+    );
+    fs::create_dir_all(&home).expect("creating the key folder failed");
     for language in ["en", "de"] {
         for theme in [ThemePreference::Light, ThemePreference::Dark] {
             for size in [Size::new(1280.0, 860.0), Size::new(760.0, 560.0)] {

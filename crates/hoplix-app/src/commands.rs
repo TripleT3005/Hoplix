@@ -13,7 +13,7 @@ use crate::properties::PropertiesMessage;
 use crate::search::SearchMessage;
 use crate::session::TabOrigin;
 use crate::settings::{Layout, ThemePreference};
-use crate::shortcuts::{Keymap, Shortcut};
+use crate::shortcuts::{self, Keymap, Shortcut};
 use crate::transfers::TransferAction;
 use crate::ui;
 use crate::watch::WatchMessage;
@@ -169,39 +169,47 @@ impl Hoplix {
             .unwrap_or_default();
         let strings = &self.strings;
         let mut actions: Vec<(Action, String)> = [
-            (Action::Connect, "command.connect"),
-            (Action::Sites, "command.sites"),
-            (Action::Settings, "command.settings"),
-            (Action::NewTab, "command.new_tab"),
-            (Action::CloseTab, "command.close_tab"),
-            (Action::NextTab, "command.next_tab"),
-            (Action::PreviousTab, "command.previous_tab"),
-            (Action::Refresh, "command.refresh"),
-            (Action::Up, "command.up"),
-            (Action::NewFolder, "command.new_folder"),
-            (Action::Rename, "command.rename"),
-            (Action::BatchRename, "command.batch_rename"),
-            (Action::Edit, "command.edit"),
-            (Action::Delete, "command.delete"),
-            (Action::SelectAll, "command.select_all"),
-            (Action::ToggleTheme, "command.toggle_theme"),
-            (Action::ToggleLayout, "command.toggle_layout"),
-            (Action::ToggleTransfers, "command.toggle_transfers"),
-            (Action::Compare, "command.compare"),
-            (Action::Synchronise, "command.synchronise"),
-            (Action::WatchFolder, "command.watch"),
-            (Action::Filter, "command.filter"),
-            (Action::SearchSubfolders, "command.search"),
-            (Action::Back, "command.back"),
-            (Action::Forward, "command.forward"),
-            (Action::AddBookmark, "command.add_bookmark"),
-            (Action::EditBookmarks, "command.edit_bookmarks"),
-            (Action::Properties, "command.properties"),
-            (Action::TogglePreview, "command.toggle_preview"),
-            (Action::CopyPath, "command.copy_path"),
+            Action::Connect,
+            Action::Sites,
+            Action::Settings,
+            Action::NewTab,
+            Action::CloseTab,
+            Action::NextTab,
+            Action::PreviousTab,
+            Action::Refresh,
+            Action::Up,
+            Action::NewFolder,
+            Action::Rename,
+            Action::BatchRename,
+            Action::Edit,
+            Action::Delete,
+            Action::SelectAll,
+            Action::ToggleTheme,
+            Action::ToggleLayout,
+            Action::ToggleTransfers,
+            Action::Compare,
+            Action::Synchronise,
+            Action::WatchFolder,
+            Action::Filter,
+            Action::SearchSubfolders,
+            Action::Back,
+            Action::Forward,
+            Action::AddBookmark,
+            Action::EditBookmarks,
+            Action::Properties,
+            Action::TogglePreview,
+            Action::CopyPath,
+            Action::Open,
+            Action::CopyToOtherSide,
+            Action::ContextMenu,
+            Action::EditCurrentSite,
         ]
         .into_iter()
-        .map(|(action, key)| (action, strings.get(key).to_string()))
+        .filter(|action| self.palette_offers(action))
+        .filter_map(|action| {
+            let label = shortcuts::bindable_for(&action)?.label;
+            Some((action, strings.get(label).to_string()))
+        })
         .collect();
         if self.watch.is_some() {
             actions.push((
@@ -263,6 +271,21 @@ impl Hoplix {
             .take(MAX_PALETTE_ITEMS)
             .map(|(_, _, item)| item)
             .collect()
+    }
+
+    fn palette_offers(&self, action: &Action) -> bool {
+        let tab = self.focused_tab();
+        let selected = tab.is_some_and(|tab| !tab.selection.is_empty());
+        match action {
+            Action::Open | Action::ContextMenu => selected,
+            Action::CopyToOtherSide => {
+                selected && tab.is_some_and(|tab| self.other_pane_tab(tab.id).is_some())
+            }
+            Action::EditCurrentSite => {
+                tab.is_some_and(|tab| matches!(tab.origin, TabOrigin::Site(_)))
+            }
+            _ => true,
+        }
     }
 
     pub(crate) fn open_palette(&mut self) -> Task<Message> {
@@ -933,6 +956,98 @@ mod tests {
         let _ = app.update(Message::PaletteSubmitted);
         assert!(app.palette.is_none());
         assert_eq!(app.page, Page::Settings);
+    }
+
+    #[test]
+    fn palette_offers_every_bindable_action_with_its_shortcut() {
+        let mut app = app();
+        app.strings = crate::i18n::load("en");
+        app.panes.push(Pane::default());
+        let _ = app.open_local_tab(1, None);
+        let tab = &mut app.panes[0].tabs[0];
+        tab.selection = vec![0];
+        tab.origin = TabOrigin::Site("demo".to_string());
+        app.focused_pane = 0;
+        let _ = app.open_palette();
+        for bindable in &shortcuts::BINDABLES {
+            if bindable.action == Action::CommandPalette {
+                continue;
+            }
+            let label = app.strings.get(bindable.label).to_string();
+            let _ = app.update(Message::PaletteQuery(label.clone()));
+            let item = app
+                .palette_items()
+                .into_iter()
+                .find(|item| item.action == bindable.action)
+                .unwrap_or_else(|| panic!("{label} is missing in the palette"));
+            assert_eq!(item.label, label);
+            assert_eq!(
+                item.shortcut,
+                app.shortcut_text(&bindable.action),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn palette_finds_multi_word_queries_in_both_languages() {
+        let cases = [
+            ("en", "rename multiple", Action::BatchRename),
+            ("de", "mehrere umbenennen", Action::BatchRename),
+            ("de", "ordner aktuell", Action::WatchFolder),
+            ("en", "edit site", Action::EditSite("demo".to_string())),
+            (
+                "de",
+                "server bearbeiten",
+                Action::EditSite("demo".to_string()),
+            ),
+        ];
+        for (language, query, expected) in cases {
+            let mut app = app();
+            app.strings = crate::i18n::load(language);
+            let mut site = hoplix_core::Site::new("Demo");
+            site.id = "demo".to_string();
+            site.host = "files.example.test".to_string();
+            app.sites.upsert(site);
+            app.panes[0].tabs[0].selection = vec![0, 1];
+            let _ = app.open_palette();
+            let _ = app.update(Message::PaletteQuery(query.to_string()));
+            let items = app.palette_items();
+            assert!(
+                items.iter().any(|item| item.action == expected),
+                "{language} {query:?}: {:?}",
+                items.iter().map(|item| &item.label).collect::<Vec<_>>()
+            );
+            let _ = app.update(Message::PaletteSubmitted);
+            assert!(app.palette.is_none());
+            if expected == Action::BatchRename {
+                assert!(
+                    matches!(app.dialog, Some(crate::app::Dialog::BatchRename(_))),
+                    "{language} {query:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn palette_hides_actions_without_context() {
+        let mut app = app();
+        app.strings = crate::i18n::load("en");
+        let _ = app.open_palette();
+        for hidden in [
+            Action::Open,
+            Action::ContextMenu,
+            Action::CopyToOtherSide,
+            Action::EditCurrentSite,
+            Action::CommandPalette,
+        ] {
+            let label = shortcuts::bindable_for(&hidden).map_or("", |bindable| bindable.label);
+            let _ = app.update(Message::PaletteQuery(app.strings.get(label).to_string()));
+            assert!(
+                app.palette_items().iter().all(|item| item.action != hidden),
+                "{hidden:?}"
+            );
+        }
     }
 
     #[test]

@@ -130,7 +130,7 @@ pub fn bar(app: &Hoplix) -> Option<Element<'_, Message>> {
                 .text_size(13)
                 .on_toggle(|value| Message::Compare(CompareMessage::Recursive(value))),
             button(text(strings.get("sync.open")).size(13))
-                .style(button::primary)
+                .style(theme::primary_button)
                 .on_press_maybe(
                     (!comparison.loading).then_some(Message::Compare(CompareMessage::OpenSync))
                 ),
@@ -166,7 +166,7 @@ pub fn sync_body<'a>(app: &'a Hoplix, dialog: &'a SyncDialog) -> Element<'a, Mes
     let choice = |label: String, selected: bool, message: CompareMessage| {
         button(text(label).size(13))
             .style(if selected {
-                button::primary
+                theme::primary_button
             } else {
                 theme::secondary_button
             })

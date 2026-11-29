@@ -60,7 +60,7 @@ fn file_row<'a>(strings: &'a Strings, file: &'a EditedFile) -> Element<'a, Messa
         line = line
             .push(
                 button(text(strings.get("edit.upload")).size(13))
-                    .style(button::primary)
+                    .style(theme::primary_button)
                     .on_press(Message::Edit(EditMessage::Upload(id))),
             )
             .push(
@@ -71,7 +71,7 @@ fn file_row<'a>(strings: &'a Strings, file: &'a EditedFile) -> Element<'a, Messa
     }
     line = line.push(
         button(text(strings.get("edit.stop")).size(13))
-            .style(button::text)
+            .style(theme::text_button)
             .on_press(Message::Edit(EditMessage::Stop(id))),
     );
     let content = container(line).padding([2, 6]).width(Length::Fill);
