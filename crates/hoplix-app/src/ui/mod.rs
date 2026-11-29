@@ -46,6 +46,8 @@ pub use quick_connect::ARROW_LABEL as SITES_MENU_LABEL;
 #[cfg(test)]
 pub use settings_page::SCROLL_ID as SETTINGS_SCROLL_ID;
 #[cfg(test)]
+pub use settings_page::SECRETS_PICKER_ID;
+#[cfg(test)]
 pub use sites_page::EDITOR_SCROLL_ID;
 
 // Types
