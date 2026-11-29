@@ -150,6 +150,45 @@ fn the_first_run_uploads_differences_and_a_closed_server_tab_stops_watching() {
 }
 
 #[test]
+fn without_the_first_upload_missing_server_folders_are_created_before_uploading() {
+    let (mut harness, _) = connected("watch-parents", Layout::Modern, |root| {
+        write_files(&root.data(), &["sub/old.txt", "sub/inner/keep.txt"]);
+    });
+    let remote = harness.root.remote();
+    fs::remove_dir_all(&remote).expect("deleting failed");
+    harness.send(Message::RunAction(Action::WatchFolder));
+    harness.click(FIRST_UPLOAD);
+    harness.click("Start watching");
+    assert!(
+        harness
+            .app
+            .watch
+            .as_ref()
+            .is_some_and(crate::watch::FolderWatch::is_running)
+    );
+    assert!(remote.is_dir());
+    assert!(!remote.join("sub").exists());
+
+    let data = harness.root.data();
+    write_files(&data, &["sub/deep.txt", "sub/inner/more.txt"]);
+    settle(&mut harness);
+    harness.drive_transfers_until(|app| uploaded(app) == 2);
+    assert_eq!(
+        read(&remote.join("sub").join("deep.txt")).as_deref(),
+        Some("sub/deep.txt")
+    );
+    assert_eq!(
+        read(&remote.join("sub").join("inner").join("more.txt")).as_deref(),
+        Some("sub/inner/more.txt")
+    );
+    assert!(!remote.join("sub").join("old.txt").exists());
+    assert_eq!(
+        harness.app.watch.as_ref().map(|watch| watch.failed),
+        Some(0)
+    );
+}
+
+#[test]
 fn a_lost_connection_stops_watching_and_wrong_input_cannot_start() {
     let (mut harness, remote_tab) = connected("watch-lost", Layout::Modern, |root| {
         write_files(&root.data(), &["a.txt"]);
