@@ -11,6 +11,7 @@ use crate::site_form::SiteField;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChooserTarget {
     SiteLocalPath,
+    KeyFolder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +176,7 @@ impl Hoplix {
                     form.apply(SiteField::LocalPath(chooser.path.clone()));
                 }
             }
+            ChooserTarget::KeyFolder => self.return_from_key_folder(Some(chooser.path.clone())),
         }
         Task::none()
     }

@@ -99,6 +99,24 @@ fn reveal(harness: &mut Harness, label: &str) {
     }
 }
 
+fn click_save_below(harness: &mut Harness, label: &str) {
+    let mut offset = 0.0;
+    loop {
+        if let Some(top) = harness.find_all(label).first().map(|bounds| bounds.y)
+            && let Some(checkbox) = harness
+                .find_all("Save password")
+                .into_iter()
+                .find(|bounds| bounds.y > top)
+        {
+            harness.click_at(checkbox.center());
+            return;
+        }
+        offset += SCROLL_STEP / 4.0;
+        assert!(offset <= SCROLL_LIMIT, "no checkbox below {label:?}");
+        harness.scroll(EDITOR_SCROLL_ID, offset);
+    }
+}
+
 fn fill_revealed(harness: &mut Harness, label: &str, text: &str) {
     reveal(harness, label);
     harness.fill(label, text);
@@ -471,17 +489,13 @@ fn jump_hosts_and_proxies_are_saved_with_the_site_and_removed_with_it() {
     fill_revealed(&mut harness, "Jump host", JUMP);
     fill_revealed(&mut harness, "Jump host user", "hop");
     fill_revealed(&mut harness, "Jump host password", password());
-    reveal(&mut harness, "Jump host password");
-    let checkboxes = harness.find_all("Save password");
-    harness.click_at(checkboxes.last().expect("jump save checkbox").center());
+    click_save_below(&mut harness, "Jump host password");
     reveal(&mut harness, "Proxy");
     harness.pick_of("Proxy", 2, 3);
     fill_revealed(&mut harness, "Proxy server", PROXY);
     fill_revealed(&mut harness, "Proxy user", "me");
     fill_revealed(&mut harness, "Proxy password", password());
-    reveal(&mut harness, "Proxy password");
-    let checkboxes = harness.find_all("Save password");
-    harness.click_at(checkboxes.last().expect("proxy save checkbox").center());
+    click_save_below(&mut harness, "Proxy password");
     click_revealed(&mut harness, "Save");
 
     let site = stored(&harness).get(&id).cloned().expect("site saved");

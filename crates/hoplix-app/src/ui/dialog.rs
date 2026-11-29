@@ -174,6 +174,8 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             "chooser.confirm",
             false,
         ),
+        Dialog::KeyGen(keygen) => ui::keys::generate_body(app, keygen),
+        Dialog::CopyId(copy) => ui::keys::copy_body(app, copy),
         Dialog::Bookmarks(bookmarks) => (
             strings.get("bookmarks.edit_title").to_string(),
             ui::file_list::bookmarks_body(app, bookmarks),
@@ -215,6 +217,8 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
                 | Dialog::Watch(_)
                 | Dialog::Properties(_)
                 | Dialog::FolderChooser(_)
+                | Dialog::KeyGen(_)
+                | Dialog::CopyId(_)
         ) {
             CONFLICT_WIDTH
         } else {
@@ -260,6 +264,8 @@ fn standard_buttons<'a>(
         button(text(strings.get(match dialog {
             Dialog::HostKey { .. } => "hostkey.cancel",
             Dialog::Update { .. } => "update.later",
+            Dialog::KeyGen(keygen) if keygen.generated.is_some() => "keys.close",
+            Dialog::CopyId(copy) if copy.installed.is_some() => "keys.close",
             _ => "dialog.cancel",
         })))
         .style(theme::secondary_button)
@@ -271,6 +277,9 @@ fn standard_buttons<'a>(
                 .style(theme::secondary_button)
                 .on_press(Message::HostKeyAnswered(Some(true))),
         );
+    }
+    if confirm.is_empty() {
+        return buttons.into();
     }
     buttons = buttons.push(
         button(text(strings.get(confirm)))

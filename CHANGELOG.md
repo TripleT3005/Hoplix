@@ -14,6 +14,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The command palette offers *Edit site: <name>* for every saved site and opens it in the site editor.
 - *Keep server folder up to date…* (in the **…** menu of a pane and in the command palette) watches a local folder and uploads new and changed files to a server folder automatically, like WinSCP's *Keep remote directory up to date*. You choose subfolders, the check interval (1 to 60 seconds, default 2), names to ignore (default `*.tmp`, `~$*`, `.git/`), whether deletions are passed on to the server (off by default, with a warning) and whether everything that differs is uploaded first. Files that are still being written are uploaded once they are complete. The status bar shows what is watched, how many files were uploaded, a *Stop* button and any errors; watching stops when the server tab is closed or disconnected.
 - `hoplix-cli watch [-r] [--interval <s>] [--delete] [--exclude <pattern>] <local> <remote>` does the same on the command line until Ctrl+C and prints one line per upload.
+- Generate SSH keys (Ed25519, optionally with a passphrase) in the site editor and on the connect page, and put the public key on an SFTP or SCP server with one click; `hoplix-cli keygen` and `hoplix-cli copy-id` do the same on the command line.
 
 #### Changed
 
@@ -27,6 +28,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Befehlspalette bietet für jeden gespeicherten Server *Server bearbeiten: <Name>* an und öffnet ihn im Server-Editor.
 - *Server-Ordner aktuell halten …* (im Menü **…** eines Bereichs und in der Befehlspalette) beobachtet einen lokalen Ordner und lädt neue und geänderte Dateien automatisch in einen Server-Ordner hoch, wie *Entferntes Verzeichnis aktuell halten* in WinSCP. Du wählst Unterordner, das Prüfintervall (1 bis 60 Sekunden, Standard 2), zu ignorierende Namen (Standard `*.tmp`, `~$*`, `.git/`), ob Löschungen an den Server weitergegeben werden (standardmäßig aus, mit Warnung) und ob zuerst alles hochgeladen wird, was sich unterscheidet. Dateien, die noch geschrieben werden, werden hochgeladen, sobald sie fertig sind. Die Statusleiste zeigt, was beobachtet wird, wie viele Dateien hochgeladen wurden, eine Schaltfläche *Beenden* und etwaige Fehler; das Beobachten endet, wenn der Server-Tab geschlossen oder die Verbindung getrennt wird.
 - `hoplix-cli watch [-r] [--interval <s>] [--delete] [--exclude <Muster>] <lokal> <Server>` macht dasselbe auf der Kommandozeile bis Strg+C und gibt pro Upload eine Zeile aus.
+- SSH-Schlüssel (Ed25519, optional mit Passphrase) im Servereditor und auf der Verbindungsseite erzeugen und den öffentlichen Schlüssel mit einem Klick auf einen SFTP- oder SCP-Server übertragen; `hoplix-cli keygen` und `hoplix-cli copy-id` tun dasselbe auf der Kommandozeile.
 
 #### Geändert
 

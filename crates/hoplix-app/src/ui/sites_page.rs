@@ -8,6 +8,7 @@ use iced::{Alignment, Element, Length};
 use crate::app::{Hoplix, Message, SiteSelection};
 use crate::connect_form::Field;
 use crate::i18n::Strings;
+use crate::key_tools::KeyTarget;
 use crate::site_exchange::ExchangeMessage;
 use crate::site_form::{OptionField, SiteField, SiteForm};
 use crate::theme;
@@ -216,7 +217,15 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
         hint(strings.get("sites.folder.help")),
     ]
     .spacing(12);
-    for element in connection_fields(strings, &form.connection, wrap, true, None, form.had_secret) {
+    for element in connection_fields(
+        strings,
+        &form.connection,
+        wrap,
+        true,
+        None,
+        form.had_secret,
+        KeyTarget::Site,
+    ) {
         content = content.push(element);
     }
     if let Some(checkbox) = save_secret_checkbox(strings, &form.connection, wrap, true) {

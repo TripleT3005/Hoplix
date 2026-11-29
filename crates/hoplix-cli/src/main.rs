@@ -22,6 +22,9 @@ use hoplix_core::{
     jump_secret_name, mode_text, permission_text, proxy_secret_name, remove_recursive, secret_name,
     set_permissions_with, shown_child, sort_entries, unlock_vault, utc_date,
 };
+use hoplix_core::{
+    AuthorizedKey, KeyInstall, generate_key, install_public_key, public_key_path, read_public_key,
+};
 
 use arguments::{Command, Invocation, Options, USAGE};
 use target::{RemotePath, RemoteTarget, SiteTarget, Target};
@@ -89,6 +92,8 @@ async fn run(invocation: Invocation) -> Result<(), String> {
             }
         }
         Command::ExportSites(file) => export_sites(&file, options).await?,
+        Command::KeyGen(file) => create_key(&file, options)?,
+        Command::CopyId { key, target } => copy_id(&key, &target, options).await?,
         Command::ImportSites(file) => import_sites(&file, options).await?,
         Command::List(target) => {
             let opened = open(&target, options).await?;
@@ -1365,6 +1370,78 @@ fn authentication(remote: &RemoteTarget, options: &Options) -> Result<Authentica
     }
 }
 
+// SSH keys
+
+fn create_key(file: &Path, options: &Options) -> Result<(), String> {
+    let passphrase = options.passphrase_env.as_deref().map(secret).transpose()?;
+    let comment = options.comment.clone().unwrap_or_else(default_comment);
+    let created = generate_key(file, &comment, passphrase.as_deref(), options.overwrite).map_err(
+        |error| {
+            if error.kind() == ErrorKind::AlreadyExists {
+                format!(
+                    "{} already exists, pass --overwrite to replace it",
+                    error.detail()
+                )
+            } else {
+                describe(error)
+            }
+        },
+    )?;
+    println!("private key file: {}", created.private_path.display());
+    println!("public key file:  {}", created.public_path.display());
+    println!("fingerprint:      {}", created.fingerprint);
+    println!("{}", created.public_line);
+    Ok(())
+}
+
+fn default_comment() -> String {
+    let variable = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+    };
+    let user = variable(&["USER", "USERNAME"]);
+    let host = variable(&["HOSTNAME", "COMPUTERNAME"]);
+    match (user, host) {
+        (Some(user), Some(host)) => format!("{user}@{}", host.to_lowercase()),
+        (Some(user), None) => user,
+        _ => String::new(),
+    }
+}
+
+fn authorized_entry(file: &Path) -> Result<AuthorizedKey, String> {
+    match read_public_key(file) {
+        Ok(entry) => Ok(entry),
+        Err(error) => {
+            let public = public_key_path(file);
+            if public.is_file() {
+                read_public_key(&public).map_err(describe)
+            } else {
+                Err(describe(error))
+            }
+        }
+    }
+}
+
+async fn copy_id(file: &Path, target: &Target, options: &Options) -> Result<(), String> {
+    let entry = authorized_entry(file)?;
+    let opened = open(target, options).await?;
+    let label = opened.file_system.label().unwrap_or_default();
+    let result = install_public_key(opened.file_system.as_ref(), &entry).await;
+    opened.file_system.close().await;
+    match result.map_err(describe)? {
+        KeyInstall::Added => println!(
+            "added {} to ~/.ssh/authorized_keys on {label}",
+            entry.fingerprint
+        ),
+        KeyInstall::AlreadyPresent => println!(
+            "{} is already in ~/.ssh/authorized_keys on {label}, nothing changed",
+            entry.fingerprint
+        ),
+    }
+    Ok(())
+}
+
 // Sites
 
 fn load_sites() -> Result<SiteList, String> {
@@ -2150,5 +2227,40 @@ mod tests {
             next_trust(failed, &[], 1, TARGET, &accepting(false)),
             Err(format!("connection failed: {TARGET}"))
         );
+    }
+
+    // SSH keys
+
+    #[test]
+    fn keygen_writes_both_files_and_keeps_existing_ones() {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-cli-keygen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let file = directory.join("hoplix_demo_ed25519");
+        let options = Options {
+            comment: Some("demo@files".to_string()),
+            ..Options::default()
+        };
+        create_key(&file, &options).expect("creating failed");
+        assert!(file.is_file() && public_key_path(&file).is_file());
+        let first = std::fs::read_to_string(public_key_path(&file)).expect("reading failed");
+        assert!(first.starts_with("ssh-ed25519 ") && first.ends_with(" demo@files\n"));
+
+        let error = create_key(&file, &options).expect_err("an existing key was replaced");
+        assert!(error.contains("--overwrite"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(public_key_path(&file)).expect("reading failed"),
+            first
+        );
+        let replacing = Options {
+            overwrite: true,
+            ..options
+        };
+        create_key(&file, &replacing).expect("replacing failed");
+        let entry = authorized_entry(&file).expect("the public key was not found");
+        assert_ne!(format!("{}\n", entry.line), first);
+        assert!(entry.fingerprint.starts_with("SHA256:"));
+        assert!(authorized_entry(&directory.join("missing.pub")).is_err());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }
