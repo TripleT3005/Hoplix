@@ -17,7 +17,6 @@ const DETAIL_SIZE: u32 = 11;
 const DETAIL_SPACING: f32 = 8.0;
 const ITEM_SPACING: f32 = 1.0;
 const SHORTCUT_SPACING: f32 = 24.0;
-const DISABLED_ALPHA: f32 = 0.5;
 
 // Builders
 
@@ -124,12 +123,8 @@ pub fn shortcut_item<'a>(
             text(shortcut)
                 .size(DETAIL_SIZE)
                 .wrapping(text::Wrapping::None)
-                .style(move |theme: &Theme| {
-                    let mut style = text::secondary(theme);
-                    if !enabled {
-                        style.color = style.color.map(|color| color.scale_alpha(DISABLED_ALPHA));
-                    }
-                    style
+                .style(move |theme: &Theme| text::Style {
+                    color: Some(theme::shortcut_text(theme, enabled)),
                 }),
         );
     }

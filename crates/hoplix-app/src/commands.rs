@@ -990,6 +990,46 @@ mod tests {
     }
 
     #[test]
+    fn palette_finds_multi_word_queries_in_both_languages() {
+        let cases = [
+            ("en", "rename multiple", Action::BatchRename),
+            ("de", "mehrere umbenennen", Action::BatchRename),
+            ("de", "ordner aktuell", Action::WatchFolder),
+            ("en", "edit site", Action::EditSite("demo".to_string())),
+            (
+                "de",
+                "server bearbeiten",
+                Action::EditSite("demo".to_string()),
+            ),
+        ];
+        for (language, query, expected) in cases {
+            let mut app = app();
+            app.strings = crate::i18n::load(language);
+            let mut site = hoplix_core::Site::new("Demo");
+            site.id = "demo".to_string();
+            site.host = "files.example.test".to_string();
+            app.sites.upsert(site);
+            app.panes[0].tabs[0].selection = vec![0, 1];
+            let _ = app.open_palette();
+            let _ = app.update(Message::PaletteQuery(query.to_string()));
+            let items = app.palette_items();
+            assert!(
+                items.iter().any(|item| item.action == expected),
+                "{language} {query:?}: {:?}",
+                items.iter().map(|item| &item.label).collect::<Vec<_>>()
+            );
+            let _ = app.update(Message::PaletteSubmitted);
+            assert!(app.palette.is_none());
+            if expected == Action::BatchRename {
+                assert!(
+                    matches!(app.dialog, Some(crate::app::Dialog::BatchRename(_))),
+                    "{language} {query:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn palette_hides_actions_without_context() {
         let mut app = app();
         app.strings = crate::i18n::load("en");

@@ -27,6 +27,7 @@ const MARK_TEXT_MIX: f32 = 0.25;
 const DISABLED_BACKGROUND_ALPHA: f32 = 0.5;
 const DISABLED_TEXT_CONTRAST: f32 = 3.2;
 const MUTED_TEXT_CONTRAST: f32 = 4.8;
+const SHORTCUT_TEXT_CONTRAST: f32 = 3.6;
 const DIMMING_STEPS: usize = 16;
 
 // Palettes
@@ -297,6 +298,23 @@ pub fn muted_text(theme: &Theme) -> Color {
         palette.background.weak.color,
         MUTED_TEXT_CONTRAST,
     )
+}
+
+pub fn shortcut_text(theme: &Theme, enabled: bool) -> Color {
+    let palette = theme.extended_palette();
+    if enabled {
+        dimmed(
+            palette.background.base.text,
+            palette.primary.weak.color,
+            SHORTCUT_TEXT_CONTRAST,
+        )
+    } else {
+        dimmed(
+            palette.background.base.text,
+            palette.background.base.color,
+            DISABLED_TEXT_CONTRAST,
+        )
+    }
 }
 
 fn dimmed(text: Color, background: Color, target: f32) -> Color {
@@ -582,7 +600,16 @@ mod tests {
                 let text = selected.text_color.expect("selected rows set a text color");
                 assert!(contrast(text, background) >= 4.5, "{accent:?} {mode:?}");
                 let item = menu_item(&theme, button::Status::Hovered);
-                assert!(contrast(item.text_color, fill(item.background)) >= 4.5);
+                let highlight = fill(item.background);
+                let label = contrast(item.text_color, highlight);
+                assert!(label >= 4.5, "{accent:?} {mode:?}");
+                let shortcut = shortcut_text(&theme, true);
+                let menu_background = fill(menu(&theme).background);
+                for background in [highlight, menu_background] {
+                    let dimmer = contrast(shortcut, background);
+                    assert!(dimmer >= 3.0, "{accent:?} {mode:?} {dimmer}");
+                }
+                assert!(contrast(shortcut, highlight) < label, "{accent:?} {mode:?}");
                 let entry = navigation_entry(&theme, button::Status::Active, true);
                 assert!(contrast(entry.text_color, fill(entry.background)) >= 4.5);
                 for status in [button::Status::Active, button::Status::Hovered] {
