@@ -30,6 +30,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Fixed
 
+- In a narrow window, the settings page cut off long choices such as the password store; below 720 px each setting now shows its label above the control, which gets the full width.
 - In a narrow window, the buttons and the “If a file exists” picker of the transfers panel and the history controls were cut off; they now wrap into further lines.
 - In a narrow window, the top bar cut off “Commands”.
 - The bookmarks menu cut off its entries because it was only as wide as the button.
@@ -59,6 +60,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Behoben
 
+- In einem schmalen Fenster schnitt die Einstellungsseite lange Einträge wie den Passwortspeicher ab; unter 720 px steht jetzt jede Beschriftung über ihrem Steuerelement, das die volle Breite bekommt.
 - In einem schmalen Fenster wurden die Schaltflächen und die Auswahl „Wenn die Datei existiert“ im Übertragungsbereich sowie die Steuerelemente des Verlaufs abgeschnitten; sie brechen jetzt in weitere Zeilen um.
 - In einem schmalen Fenster schnitt die obere Leiste „Befehle“ ab.
 - Das Lesezeichen-Menü schnitt seine Einträge ab, weil es nur so breit wie die Schaltfläche war.
