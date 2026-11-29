@@ -61,6 +61,9 @@ DEMO_NAMES = {
     "de": {"shop": "Demo-Shop", "blog": "Demo-Blog"},
 }
 
+EDIT_SITE = {"en": "edit site: demo shop", "de": "server bearbeiten: demo-shop"}
+CONTEXT_ROW = 4
+
 MANAGER_FOLDERS = {
     "en": {"customers": "Customers", "project": "Customers/Project", "private": "Private", "work": "Work"},
     "de": {"customers": "Kunden", "project": "Kunden/Projekt", "private": "Privat", "work": "Arbeit"},
@@ -91,7 +94,7 @@ WM_KEYUP = 0x0101
 WM_CHAR = 0x0102
 VK_CONTROL = 0x11
 VK_LCONTROL = 0xA2
-KEYS = {"enter": 0x0D, "down": 0x28, "k": 0x4B, "w": 0x57}
+KEYS = {"enter": 0x0D, "down": 0x28, "menu": 0x5D, "k": 0x4B, "w": 0x57}
 PREVIOUS_TAB = [("ctrl", "k")] + [("press", "down")] * 6 + [("press", "enter")]
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 PW_RENDERFULLCONTENT = 2
@@ -497,8 +500,9 @@ def main():
                     ("ctrl", "k"), ("type", "synchron"), ("press", "enter"), ("wait", 2.5),
                     ("press", "enter"), ("wait", 1.5),
                     ("ctrl", "k"), ("type", "demo blog"), ("press", "enter"), ("wait", 5),
-                    *PREVIOUS_TAB,
-                ], TRANSFER_SECONDS)
+                    *PREVIOUS_TAB, ("wait", TRANSFER_SECONDS),
+                    *[("press", "down")] * CONTEXT_ROW, ("press", "menu"),
+                ], 1)
 
                 shutil.rmtree(website, ignore_errors=True)
                 create_local_tree(website, WEBSITE_FILES)
@@ -510,7 +514,7 @@ def main():
 
             config = new_config(work, language, "light", "modern", manager_text, session_text([(0, website)], 0), known_host)
             take_shot(exe, work, arguments.output, config, "light", f"sites-light{suffix}.png", [
-                ("ctrl", "k"), ("press", "down"), ("press", "enter"),
+                ("ctrl", "k"), ("type", EDIT_SITE[language]), ("press", "enter"),
             ], 2)
     finally:
 

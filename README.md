@@ -13,8 +13,8 @@ Hoplix is a file transfer client for Windows and Linux, written in Rust with [ic
 > Feedback and bug reports are welcome as [issues](../../issues). Not affiliated with or endorsed by Microsoft, the GNOME project, KDE, Nextcloud or ownCloud. Windows is a trademark of the Microsoft group of companies.
 
 <p>
-  <img src="assets/screenshot-light.png" alt="Hoplix in light mode with tabs for a local demo folder and two demo servers and the transfers panel with a running download" width="49%">
-  <img src="assets/screenshot-dark.png" alt="Hoplix in dark mode with tabs for a local demo folder and two demo servers and the transfers panel with a running download" width="49%">
+  <img src="assets/screenshot-light.png" alt="Hoplix in light mode with tabs for a local demo folder and two demo servers, the context menu open on a file and the transfers panel with a running download" width="49%">
+  <img src="assets/screenshot-dark.png" alt="Hoplix in dark mode with tabs for a local demo folder and two demo servers, the context menu open on a file and the transfers panel with a running download" width="49%">
 </p>
 
 ### Features
@@ -82,7 +82,7 @@ Settings such as the language, the layout or the editor are stored per user and 
 - **Edit** (F4) opens a file in your editor and, for files from a server, offers to upload the saved changes; **Preview** (F3) shows text files next to the list.
 - **Commands** (Ctrl+K) opens the command palette, a right-click the context menu; *Settings* holds appearance, language, layout, transfer and connection options.
 
-<p><img src="assets/sites-light.png" alt="The site manager with the groups Customers, Project, Private and Work and demo sites for SFTP, SCP, FTPS, WebDAV and S3" width="70%"></p>
+<p><img src="assets/sites-light.png" alt="The site manager with the groups Customers, Project, Private and Work, demo sites for SFTP, SCP, FTPS, WebDAV and S3 and the editor open for an SFTP site with key sign-in" width="70%"></p>
 
 The [full usage guide](https://github.com/TripleT3005/Hoplix/blob/main/docs/usage.md) describes every function and setting.
 
@@ -193,8 +193,8 @@ Hoplix ist ein Client zur Dateiübertragung für Windows und Linux, geschrieben 
 > Rückmeldungen und Fehlerberichte gern als [Issue](../../issues). Keine Verbindung zu Microsoft, dem GNOME-Projekt, KDE, Nextcloud oder ownCloud und nicht von ihnen unterstützt. Windows ist eine Marke der Microsoft-Unternehmensgruppe.
 
 <p>
-  <img src="assets/screenshot-light-de.png" alt="Hoplix im hellen Modus mit Tabs für einen lokalen Beispielordner und zwei Beispielserver und dem Übertragungsbereich mit einem laufenden Download" width="49%">
-  <img src="assets/screenshot-dark-de.png" alt="Hoplix im dunklen Modus mit Tabs für einen lokalen Beispielordner und zwei Beispielserver und dem Übertragungsbereich mit einem laufenden Download" width="49%">
+  <img src="assets/screenshot-light-de.png" alt="Hoplix im hellen Modus mit Tabs für einen lokalen Beispielordner und zwei Beispielserver, dem geöffneten Kontextmenü einer Datei und dem Übertragungsbereich mit einem laufenden Download" width="49%">
+  <img src="assets/screenshot-dark-de.png" alt="Hoplix im dunklen Modus mit Tabs für einen lokalen Beispielordner und zwei Beispielserver, dem geöffneten Kontextmenü einer Datei und dem Übertragungsbereich mit einem laufenden Download" width="49%">
 </p>
 
 ### Funktionen
@@ -263,7 +263,7 @@ Einstellungen wie Sprache, Ansicht oder Editor gelten pro Benutzer und werden ni
 - **Bearbeiten** (F4) öffnet eine Datei in deinem Editor und bietet bei Dateien vom Server an, die gespeicherten Änderungen hochzuladen; **Vorschau** (F3) zeigt Textdateien neben der Liste.
 - **Befehle** (Strg+K) öffnet die Befehlspalette, ein Rechtsklick das Kontextmenü; die *Einstellungen* enthalten Aussehen, Sprache, Ansicht sowie Optionen für Übertragungen und Verbindungen.
 
-<p><img src="assets/sites-light-de.png" alt="Die Serververwaltung mit den Gruppen Kunden, Projekt, Privat und Arbeit und Beispielservern für SFTP, SCP, FTPS, WebDAV und S3" width="70%"></p>
+<p><img src="assets/sites-light-de.png" alt="Die Serververwaltung mit den Gruppen Kunden, Projekt, Privat und Arbeit, Beispielservern für SFTP, SCP, FTPS, WebDAV und S3 und dem geöffneten Editor für einen SFTP-Server mit Schlüsselanmeldung" width="70%"></p>
 
 Die [ausführliche Anleitung](https://github.com/TripleT3005/Hoplix/blob/main/docs/usage.de.md) beschreibt jede Funktion und Einstellung.
 
