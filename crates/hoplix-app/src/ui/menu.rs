@@ -1,7 +1,7 @@
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Shell, mouse, overlay, renderer};
-use iced::widget::{button, container, scrollable, text, tooltip};
+use iced::widget::{button, container, row, scrollable, text, tooltip};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 
 use crate::app::{MenuId, MenuMessage, Message};
@@ -13,6 +13,8 @@ const MENU_MAX_WIDTH: f32 = 480.0;
 const MENU_MAX_HEIGHT: f32 = 420.0;
 const ITEM_PADDING: [u16; 2] = [5, 12];
 const ITEM_SIZE: u32 = 13;
+const DETAIL_SIZE: u32 = 11;
+const DETAIL_SPACING: f32 = 8.0;
 const ITEM_SPACING: f32 = 1.0;
 
 // Builders
@@ -54,6 +56,31 @@ pub fn item<'a>(
     .padding(ITEM_PADDING)
     .style(theme::menu_item)
     .on_press_maybe(message.map(|message| Message::Menu(MenuMessage::Choose(Box::new(message)))))
+    .into()
+}
+
+pub fn detail_item<'a>(
+    label: impl text::IntoFragment<'a>,
+    detail: impl text::IntoFragment<'a>,
+    message: Message,
+) -> Element<'a, Message> {
+    button(
+        row![
+            text(label)
+                .size(ITEM_SIZE)
+                .wrapping(text::Wrapping::WordOrGlyph),
+            text(detail)
+                .size(DETAIL_SIZE)
+                .style(text::secondary)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(DETAIL_SPACING)
+        .align_y(iced::Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding(ITEM_PADDING)
+    .style(theme::menu_item)
+    .on_press(Message::Menu(MenuMessage::Choose(Box::new(message))))
     .into()
 }
 
@@ -384,19 +411,32 @@ struct Menu<'a, 'b> {
 
 impl overlay::Overlay<Message, Theme, Renderer> for Menu<'_, '_> {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
-        let limits = layout::Limits::new(Size::ZERO, bounds);
-        let node = self
-            .content
-            .as_widget_mut()
-            .layout(self.tree, renderer, &limits);
+        let below = self.anchor.y + self.anchor.height;
+        let space_below = (bounds.height - below).max(0.0);
+        let space_above = self.anchor.y.clamp(0.0, bounds.height);
+        let natural = self.content.as_widget_mut().layout(
+            self.tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, bounds),
+        );
+        let opens_below = natural.size().height <= space_below || space_below >= space_above;
+        let height = if opens_below {
+            space_below
+        } else {
+            space_above
+        };
+        let node = self.content.as_widget_mut().layout(
+            self.tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(bounds.width, height)),
+        );
         let size = node.size();
         let x = if self.anchor.x + size.width <= bounds.width {
             self.anchor.x
         } else {
             (self.anchor.x + self.anchor.width - size.width).max(0.0)
         };
-        let below = self.anchor.y + self.anchor.height;
-        let y = if below + size.height <= bounds.height || self.anchor.y < size.height {
+        let y = if opens_below {
             below
         } else {
             self.anchor.y - size.height

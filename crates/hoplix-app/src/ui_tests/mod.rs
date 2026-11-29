@@ -13,6 +13,7 @@ mod portable;
 mod preview;
 mod prompts;
 mod queue;
+mod quick_connect;
 mod routes;
 mod search_transfers;
 mod secrets;

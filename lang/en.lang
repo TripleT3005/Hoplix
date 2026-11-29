@@ -210,6 +210,10 @@ command.edit = Edit in external program
 
 # Sites
 sites.open = Sites
+sites.menu.tooltip = Connect to a saved site
+sites.menu.manage = Manage sites…
+sites.menu.empty = No saved sites yet
+sites.menu.connect_to = Connect to
 sites.new = New site
 sites.new_folder = New group
 sites.connect = Connect

@@ -168,6 +168,7 @@ pub enum Dialog {
 pub enum MenuId {
     Bookmarks(TabId),
     PaneActions(TabId),
+    Sites,
     TopBar,
     Transfers,
 }

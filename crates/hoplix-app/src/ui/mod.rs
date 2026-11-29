@@ -9,6 +9,7 @@ mod folder_chooser;
 pub mod menu;
 mod palette;
 mod preview;
+mod quick_connect;
 mod settings_page;
 mod sites_page;
 mod transfers;
@@ -33,12 +34,15 @@ pub const OVERFLOW_LABEL: &str = "…";
 const BAR_SPACING: f32 = 8.0;
 const BUTTON_PADDING: f32 = 20.0;
 const BUTTON_CHAR_WIDTH: f32 = 16.0 * 0.6;
+const SITES_KEY: &str = "sites.open";
 
 pub use dialog::{dialog_input_id, focus_id, focus_input};
 #[cfg(test)]
 pub use file_list::UP_LABEL;
 #[cfg(test)]
 pub use folder_chooser::PATH_INPUT_ID as FOLDER_CHOOSER_PATH_ID;
+#[cfg(test)]
+pub use quick_connect::ARROW_LABEL as SITES_MENU_LABEL;
 #[cfg(test)]
 pub use settings_page::SCROLL_ID as SETTINGS_SCROLL_ID;
 #[cfg(test)]
@@ -116,7 +120,7 @@ fn top_bar_actions(app: &Hoplix, width: f32) -> Element<'_, Message> {
             button::primary,
         ),
         (
-            "sites.open",
+            SITES_KEY,
             Message::ShowPage(Page::Sites),
             theme::secondary_button,
         ),
@@ -133,7 +137,10 @@ fn top_bar_actions(app: &Hoplix, width: f32) -> Element<'_, Message> {
     ];
     let widths: Vec<f32> = items
         .iter()
-        .map(|(key, _, _)| button_width(strings.get(key)))
+        .map(|(key, _, _)| match *key {
+            SITES_KEY => quick_connect::split_button_width(app),
+            key => button_width(strings.get(key)),
+        })
         .collect();
     let fixed = compare::top_bar_width(app);
     let needed = |shown: usize| {
@@ -160,17 +167,24 @@ fn top_bar_actions(app: &Hoplix, width: f32) -> Element<'_, Message> {
     .spacing(BAR_SPACING)
     .align_y(Alignment::Center);
     let mut hidden = Vec::new();
+    let mut sites_hidden = false;
     for (index, (key, message, style)) in items.into_iter().enumerate() {
         let label = strings.get(key);
-        if index < shown {
+        if index >= shown {
+            sites_hidden |= key == SITES_KEY;
+            hidden.push(menu::item(label, Some(message)));
+        } else if key == SITES_KEY {
+            bar = bar.push(quick_connect::split_button(app));
+        } else {
             bar = bar.push(
                 button(text(label).wrapping(text::Wrapping::None))
                     .style(style)
                     .on_press(message),
             );
-        } else {
-            hidden.push(menu::item(label, Some(message)));
         }
+    }
+    if sites_hidden {
+        hidden.extend(quick_connect::overflow_entries(app));
     }
     if !hidden.is_empty() {
         let open = (app.menu == Some(MenuId::TopBar)).then(|| menu::list(hidden));

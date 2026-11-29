@@ -13,6 +13,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - *Sign in anonymously* on the *Connect* page and in the site editor for FTP and FTPS: Hoplix hides the user name and password fields, signs in as `anonymous` with the password `anonymous@`, saves no password, shows the sign-in as anonymous in recent connections and copies paths without a user name.
 - The site editor has a folder chooser for *Local folder* (*…*): it shows only folders, goes up and into folders, takes a typed path and lists the drives on Windows.
 - *Use current folder* fills *Local folder* with the folder of the active local tab and *Remote folder* with the folder of an open tab connected to the site.
+- A **▾** next to **Sites** in the top bar lists the saved sites by group and connects with one click, just like a double-click in the site manager, including password prompts. *Manage sites…* opens the site manager. In a narrow window the sites are listed in the **…** menu under *Connect to*.
 
 #### Changed
 
@@ -41,6 +42,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - *Anonym anmelden* auf der Seite *Verbinden* und im Servereditor für FTP und FTPS: Hoplix blendet Benutzername und Passwort aus, meldet sich als `anonymous` mit dem Passwort `anonymous@` an, speichert kein Passwort, zeigt die Anmeldung in den letzten Verbindungen als anonym und kopiert Pfade ohne Benutzernamen.
 - Der Servereditor hat eine Ordnerauswahl für *Lokaler Ordner* (*…*): Sie zeigt nur Ordner, geht nach oben und in Ordner hinein, nimmt einen eingetippten Pfad und listet unter Windows die Laufwerke.
 - *Aktuellen Ordner übernehmen* füllt *Lokaler Ordner* mit dem Ordner des aktiven lokalen Tabs und *Ordner auf dem Server* mit dem Ordner eines offenen Tabs, der mit dem Server verbunden ist.
+- Ein **▾** neben **Server** in der oberen Leiste listet die gespeicherten Server nach Gruppen und verbindet mit einem Klick, genau wie ein Doppelklick in der Serververwaltung, samt Passwortabfragen. *Server verwalten …* öffnet die Serververwaltung. In einem schmalen Fenster stehen die Server im Menü **…** unter *Verbinden mit*.
 
 #### Geändert
 
