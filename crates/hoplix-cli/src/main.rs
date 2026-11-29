@@ -1058,10 +1058,30 @@ async fn connect(
             Ok(file_system) => return Ok(file_system),
             Err(error) => error,
         };
+        if let Some(message) = refused_anonymous(params, &error) {
+            return Err(message);
+        }
         let (trust, notice) = next_trust(error, &trusted, hops, &params.host, options)?;
         eprintln!("{notice}");
         trusted.push(trust);
     }
+}
+
+fn refused_anonymous(params: &ConnectionParams, error: &Error) -> Option<String> {
+    let label = params.label();
+    let refused = params.is_anonymous()
+        && error.kind() == ErrorKind::AuthenticationFailed
+        && error.hop().is_none()
+        && error.detail() == label;
+    refused.then(|| {
+        let target = label
+            .strip_prefix(&format!("{ANONYMOUS_USER}@"))
+            .unwrap_or(&label);
+        format!(
+            "the server {target} refused the anonymous sign-in; it probably does not allow it. Sign in with a user name and password, for example {} with --password-env <name>",
+            params.url("/").replacen("://", "://<user>@", 1)
+        )
+    })
 }
 
 fn next_trust(
@@ -1580,6 +1600,47 @@ mod tests {
             .block_on(future)
     }
 
+    #[test]
+    fn refused_anonymous_sign_ins_ask_for_a_user_name() {
+        let params = |text: &str| {
+            let Ok(Target::Remote(remote)) = Target::parse(text) else {
+                panic!("{text} is not a server address");
+            };
+            ConnectionParams {
+                protocol: remote.protocol,
+                host: remote.host.clone(),
+                port: remote.port,
+                username: remote.username.clone(),
+                authentication: authentication(&remote, &Options::default()).expect("no sign-in"),
+            }
+        };
+        let anonymous = params("ftp://127.0.0.1:2221/");
+        let refused = Error::new(ErrorKind::AuthenticationFailed, anonymous.label());
+        let message = refused_anonymous(&anonymous, &refused).expect("no anonymous hint");
+        assert!(message.starts_with(
+            "the server 127.0.0.1:2221 refused the anonymous sign-in; it probably does not allow it."
+        ));
+        assert!(message.contains("ftp://<user>@127.0.0.1:2221/ with --password-env <name>"));
+        assert!(!message.contains("Check"));
+
+        let proxy = Error::new(
+            ErrorKind::AuthenticationFailed,
+            "the proxy rejected the user name or password",
+        );
+        assert_eq!(refused_anonymous(&anonymous, &proxy), None);
+        let jump = refused.clone().at_hop("jump.example.test");
+        assert_eq!(refused_anonymous(&anonymous, &jump), None);
+        let offline = Error::new(ErrorKind::ConnectionFailed, anonymous.label());
+        assert_eq!(refused_anonymous(&anonymous, &offline), None);
+
+        let named = ConnectionParams {
+            username: "demo".to_string(),
+            ..anonymous
+        };
+        let failed = Error::new(ErrorKind::AuthenticationFailed, named.label());
+        assert_eq!(refused_anonymous(&named, &failed), None);
+        assert_eq!(describe(failed), "sign-in failed for demo@127.0.0.1:2221");
+    }
     #[test]
     fn copying_a_server_root_uses_the_host_name() {
         let (directory, source) = server_root("root-copy");

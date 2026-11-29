@@ -73,7 +73,11 @@ pub fn view(app: &Hoplix) -> Element<'_, Message> {
         content = content.push(ui::notice(strings.get(invalid.key()).to_string()));
     }
     if let Some(error) = &form.error {
-        content = content.push(ui::notice(ui::connect_error_text(strings, error)));
+        content = content.push(ui::notice(ui::connect_error_text(
+            strings,
+            error,
+            form.is_anonymous(),
+        )));
     }
 
     let label = if form.connecting {

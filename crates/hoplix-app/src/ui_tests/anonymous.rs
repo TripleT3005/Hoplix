@@ -201,3 +201,27 @@ fn anonymous_sites_are_saved_without_a_secret_and_reload() {
     );
     assert_eq!(harness.keyring_secret(&site.id), None);
 }
+
+// Refused sign-in
+
+#[test]
+fn a_refused_anonymous_sign_in_suggests_a_user_name_and_password() {
+    let private = format!("{}example.test", fakes::PRIVATE_HOST);
+    let mut harness = anonymous_ftp("anonymous-refused");
+    harness.fill("Server", &private);
+    harness.click("Connect");
+    assert_eq!(harness.app.page, Page::Connect);
+    let refused = format!(
+        "The server {private} refused the anonymous sign-in; it probably does not allow it. Sign in with a user name and password."
+    );
+    assert!(harness.has(&refused), "{:?}", harness.texts());
+    assert!(!harness.contains("Check the user name, password or key."));
+
+    harness.click(CHECKBOX);
+    harness.fill("Password", &test_password());
+    harness.click("Connect");
+    assert!(harness.has(&format!(
+        "Sign-in failed for demo@{private}. Check the user name, password or key."
+    )));
+    assert!(!harness.contains("refused the anonymous sign-in"));
+}

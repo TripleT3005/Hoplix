@@ -61,6 +61,7 @@ error.already_exists = Dieser Name ist schon vergeben: {detail}
 error.directory_not_empty = Der Ordner ist nicht leer: {detail}
 error.connection_failed = Die Verbindung ist fehlgeschlagen: {detail}
 error.authentication_failed = Die Anmeldung für {detail} ist fehlgeschlagen. Prüfe Benutzername, Passwort oder Schlüssel.
+error.anonymous_refused = Der Server {target} hat die anonyme Anmeldung abgelehnt; er erlaubt sie vermutlich nicht. Melde dich mit Benutzername und Passwort an.
 error.invalid_key = Die Schlüsseldatei konnte nicht gelesen werden: {detail}
 error.unknown_host_key = Der Schlüssel des Servers ist unbekannt: {detail}
 error.untrusted_certificate = Dem Zertifikat des Servers wird nicht vertraut: {detail}

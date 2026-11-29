@@ -17,7 +17,7 @@ mod transfers;
 use std::fmt;
 
 use hoplix_core::{
-    AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED, Error, ErrorKind, PROMPT_CANCELLED,
+    AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED, ANONYMOUS_USER, Error, ErrorKind, PROMPT_CANCELLED,
     PROMPT_UNAVAILABLE,
 };
 use iced::widget::{Space, button, column, container, responsive, row, stack, text};
@@ -324,8 +324,15 @@ pub fn error_text(strings: &Strings, error: &Error) -> String {
     strings.format(key, &[("detail", error.detail())])
 }
 
-pub fn connect_error_text(strings: &Strings, error: &Error) -> String {
+pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> String {
     let detail = error.detail();
+    if anonymous
+        && error.kind() == ErrorKind::AuthenticationFailed
+        && error.hop().is_none()
+        && let Some(target) = detail.strip_prefix(&format!("{ANONYMOUS_USER}@"))
+    {
+        return strings.format("error.anonymous_refused", &[("target", target)]);
+    }
     if error.kind() == ErrorKind::AuthenticationFailed {
         let agent = [
             (AGENT_MISSING, "error.agent_missing"),
