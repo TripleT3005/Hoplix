@@ -3,8 +3,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use hoplix_core::update::CURRENT_VERSION;
 use hoplix_core::{ChecksumMode, MAX_HISTORY_LIMIT, SecretBackend};
 use iced::widget::{
-    Column, Space, button, checkbox, column, container, pick_list, responsive, row, rule,
-    scrollable, text, text_input,
+    Column, Container, Space, button, checkbox, column, container, pick_list, responsive, row,
+    rule, scrollable, text, text_input,
 };
 use iced::{Alignment, Element, Length};
 
@@ -27,11 +27,15 @@ use crate::updates::{CheckState, UpdateMessage};
 // Constants
 
 pub use crate::settings_navigation::SCROLL_ID;
+pub const SECRETS_PICKER_ID: &str = "settings-secrets";
 const CONTENT_WIDTH: f32 = 780.0;
 const NAVIGATION_WIDTH: f32 = 200.0;
 const NAVIGATION_MIN_WIDTH: f32 = 900.0;
 const LABEL_WIDTH: f32 = 160.0;
 const PICKER_WIDTH: f32 = 380.0;
+const ROW_SPACING: f32 = 12.0;
+const STACKED_SPACING: f32 = 6.0;
+const STACK_MAX_WIDTH: f32 = 720.0;
 const AMOUNT_WIDTH: f32 = 140.0;
 const UNIT_WIDTH: f32 = 110.0;
 const HINT_SIZE: u32 = 13;
@@ -52,21 +56,22 @@ pub fn view(app: &Hoplix) -> Element<'_, Message> {
         } else {
             Space::new().into()
         };
-        column![top, row![side, page(app)].height(Length::Fill)].into()
+        let stacked = size.width < STACK_MAX_WIDTH;
+        column![top, row![side, page(app, stacked)].height(Length::Fill)].into()
     })
     .into()
 }
 
-fn page(app: &Hoplix) -> Element<'_, Message> {
+fn page(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     let content = column![
         text(app.strings.get("settings.title")).size(24),
-        general(app),
-        transfers(app),
-        connections(app),
-        passwords(app),
-        editor(app),
-        preview(app),
-        updates(app),
+        general(app, stacked),
+        transfers(app, stacked),
+        connections(app, stacked),
+        passwords(app, stacked),
+        editor(app, stacked),
+        preview(app, stacked),
+        updates(app, stacked),
     ]
     .spacing(32)
     .max_width(CONTENT_WIDTH);
@@ -140,7 +145,7 @@ fn picker(app: &Hoplix) -> Element<'_, Message> {
 
 // Sections
 
-fn general(app: &Hoplix) -> Element<'_, Message> {
+fn general(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     let strings = &app.strings;
 
     let themes: Vec<Choice<ThemePreference>> = ThemePreference::ALL
@@ -185,13 +190,14 @@ fn general(app: &Hoplix) -> Element<'_, Message> {
     section(
         strings,
         Section::General,
+        stacked,
         vec![
             setting(
                 strings.get("settings.theme"),
                 pick_list(themes, selected_theme, |choice| {
                     Message::ThemeSelected(choice.value)
                 })
-                .width(PICKER_WIDTH)
+                .width(Length::Fill)
                 .into(),
             ),
             setting(
@@ -199,7 +205,7 @@ fn general(app: &Hoplix) -> Element<'_, Message> {
                 pick_list(languages, selected_language, |choice| {
                     Message::LanguageSelected(choice.value)
                 })
-                .width(PICKER_WIDTH)
+                .width(Length::Fill)
                 .into(),
             ),
             setting(
@@ -207,7 +213,7 @@ fn general(app: &Hoplix) -> Element<'_, Message> {
                 pick_list(layouts, selected_layout, |choice| {
                     Message::LayoutSelected(choice.value)
                 })
-                .width(PICKER_WIDTH)
+                .width(Length::Fill)
                 .into(),
             ),
             checkbox_row(
@@ -233,12 +239,13 @@ fn general(app: &Hoplix) -> Element<'_, Message> {
     )
 }
 
-fn transfers(app: &Hoplix) -> Element<'_, Message> {
+fn transfers(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     let strings = &app.strings;
     let settings = &app.settings;
     section(
         strings,
         Section::Transfers,
+        stacked,
         vec![
             setting(
                 strings.get("settings.parallel_transfers"),
@@ -247,7 +254,7 @@ fn transfers(app: &Hoplix) -> Element<'_, Message> {
                     Some(settings.parallel_transfers),
                     |count| Message::TransferSetting(TransferSetting::Parallel(count)),
                 )
-                .width(PICKER_WIDTH)
+                .width(Length::Fill)
                 .into(),
             ),
             setting(
@@ -308,7 +315,7 @@ fn transfers(app: &Hoplix) -> Element<'_, Message> {
                     Some(settings.history_limit),
                     |limit| Message::TransferSetting(TransferSetting::HistoryLimit(limit)),
                 )
-                .width(PICKER_WIDTH)
+                .width(Length::Fill)
                 .into(),
             ),
             hint(strings.get("settings.history.hint")),
@@ -333,7 +340,7 @@ fn checksum_picker(strings: &Strings, current: ChecksumMode) -> Element<'_, Mess
     pick_list(modes, current, |choice| {
         Message::TransferSetting(TransferSetting::Checksum(choice.value))
     })
-    .width(PICKER_WIDTH)
+    .width(Length::Fill)
     .into()
 }
 
@@ -346,7 +353,7 @@ fn history_limits(current: usize) -> Vec<usize> {
     limits
 }
 
-fn connections(app: &Hoplix) -> Element<'_, Message> {
+fn connections(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     let strings = &app.strings;
     let settings = &app.settings;
 
@@ -373,13 +380,14 @@ fn connections(app: &Hoplix) -> Element<'_, Message> {
     section(
         strings,
         Section::Connections,
+        stacked,
         vec![
             setting(
                 strings.get("settings.retries"),
                 pick_list(attempts, selected_attempts, |choice| {
                     Message::TransferSetting(TransferSetting::RetryAttempts(choice.value))
                 })
-                .width(PICKER_WIDTH)
+                .width(Length::Fill)
                 .into(),
             ),
             setting(
@@ -387,7 +395,7 @@ fn connections(app: &Hoplix) -> Element<'_, Message> {
                 pick_list(delays, selected_delay, |choice| {
                     Message::TransferSetting(TransferSetting::RetryDelay(choice.value))
                 })
-                .width(PICKER_WIDTH)
+                .width(Length::Fill)
                 .into(),
             ),
             checkbox_row(
@@ -410,7 +418,7 @@ fn connections(app: &Hoplix) -> Element<'_, Message> {
     )
 }
 
-fn passwords(app: &Hoplix) -> Element<'_, Message> {
+fn passwords(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     let strings = &app.strings;
     let backends: Vec<Choice<SecretBackend>> = SecretBackend::ALL
         .into_iter()
@@ -426,41 +434,50 @@ fn passwords(app: &Hoplix) -> Element<'_, Message> {
         })
         .collect();
     let selected_backend = selected(&backends, &app.secret_backend);
-    let mut secrets = row![
+    let picker = fitted(
         pick_list(backends, selected_backend, |choice| {
             Message::SecretBackendSelected(choice.value)
         })
-        .width(PICKER_WIDTH)
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-    if app.secret_backend == SecretBackend::Vault {
+        .width(Length::Fill),
+        stacked,
+    )
+    .id(SECRETS_PICKER_ID);
+    let secrets: Element<'_, Message> = if app.secret_backend == SecretBackend::Vault {
         let label = if app.vault.is_some() || app.vault_file_exists() {
             "settings.secrets.change"
         } else {
             "master.create"
         };
-        secrets = secrets.push(
-            button(text(strings.get(label)))
-                .style(theme::secondary_button)
-                .on_press(Message::ChangeMasterPassword),
-        );
-    }
+        let change = button(text(strings.get(label)))
+            .style(theme::secondary_button)
+            .on_press(Message::ChangeMasterPassword);
+        if stacked {
+            column![picker, change].spacing(8).into()
+        } else {
+            row![picker, change]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into()
+        }
+    } else {
+        picker.into()
+    };
     let mut rows = vec![
-        setting(strings.get("settings.secrets"), secrets.into()),
+        field(strings.get("settings.secrets"), secrets),
         hint(strings.get("settings.secrets.hint")),
     ];
     if app.services.portable {
         rows.push(hint(strings.get("settings.secrets.portable")));
     }
-    section(strings, Section::Passwords, rows)
+    section(strings, Section::Passwords, stacked, rows)
 }
 
-fn editor(app: &Hoplix) -> Element<'_, Message> {
+fn editor(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     let strings = &app.strings;
     section(
         strings,
         Section::Editor,
+        stacked,
         vec![
             setting(
                 strings.get("settings.editor"),
@@ -470,7 +487,7 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
                 )
                 .on_input(|editor| Message::Edit(EditMessage::EditorEdited(editor)))
                 .padding(6)
-                .width(PICKER_WIDTH)
+                .width(Length::Fill)
                 .into(),
             ),
             checkbox_row(
@@ -486,7 +503,7 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
     )
 }
 
-fn preview(app: &Hoplix) -> Element<'_, Message> {
+fn preview(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     let strings = &app.strings;
     let limits: Vec<Choice<u32>> = LIMIT_CHOICES
         .into_iter()
@@ -503,6 +520,7 @@ fn preview(app: &Hoplix) -> Element<'_, Message> {
     section(
         strings,
         Section::Preview,
+        stacked,
         vec![
             setting(
                 strings.get("settings.preview.limit"),
@@ -513,7 +531,7 @@ fn preview(app: &Hoplix) -> Element<'_, Message> {
                     "settings.preview.mib",
                     &[("count", &app.settings.preview_limit.to_string())],
                 ))
-                .width(PICKER_WIDTH)
+                .width(Length::Fill)
                 .into(),
             ),
             hint(strings.get("settings.preview.hint")),
@@ -521,7 +539,7 @@ fn preview(app: &Hoplix) -> Element<'_, Message> {
     )
 }
 
-fn updates(app: &Hoplix) -> Element<'_, Message> {
+fn updates(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     let strings = &app.strings;
     let checking = app.update_state == CheckState::Checking;
     let available = app.available_update();
@@ -566,6 +584,7 @@ fn updates(app: &Hoplix) -> Element<'_, Message> {
     section(
         strings,
         Section::Updates,
+        stacked,
         vec![
             checkbox_row(
                 checkbox(app.settings.update_check)
@@ -573,15 +592,12 @@ fn updates(app: &Hoplix) -> Element<'_, Message> {
                     .on_toggle(|value| Message::Update(UpdateMessage::AutomaticToggled(value)))
                     .into(),
             ),
-            setting(
+            field(
                 strings.get("settings.updates.version"),
-                text(CURRENT_VERSION).into(),
+                text(CURRENT_VERSION),
             ),
-            setting(strings.get("settings.updates.label"), check.into()),
-            setting(
-                strings.get("settings.updates.last_check"),
-                text(last_check).into(),
-            ),
+            field(strings.get("settings.updates.label"), check),
+            field(strings.get("settings.updates.last_check"), text(last_check)),
             hint(strings.get("settings.updates.hint")),
         ],
     )
@@ -606,7 +622,7 @@ fn direction_picker<'a>(
     pick_list(choices, current, move |choice| {
         Message::TransferSetting(message(choice.value))
     })
-    .width(PICKER_WIDTH)
+    .width(Length::Fill)
     .into()
 }
 
@@ -651,10 +667,34 @@ fn speed_limit<'a>(
 
 // Layout
 
+enum Row<'a> {
+    Setting(&'a str, Element<'a, Message>),
+    Field(&'a str, Element<'a, Message>),
+    Check(Element<'a, Message>),
+    Hint(&'a str),
+}
+
+impl<'a> Row<'a> {
+    fn view(self, stacked: bool) -> Element<'a, Message> {
+        match self {
+            Self::Setting(label, control) => {
+                labelled(label, fitted(control, stacked).into(), stacked)
+            }
+            Self::Field(label, control) => labelled(label, control, stacked),
+            Self::Check(control) if stacked => control,
+            Self::Check(control) => row![Space::new().width(LABEL_WIDTH), control]
+                .spacing(ROW_SPACING)
+                .into(),
+            Self::Hint(content) => text(content).size(HINT_SIZE).into(),
+        }
+    }
+}
+
 fn section<'a>(
     strings: &'a Strings,
     section: Section,
-    rows: Vec<Element<'a, Message>>,
+    stacked: bool,
+    rows: Vec<Row<'a>>,
 ) -> Element<'a, Message> {
     container(
         column![
@@ -662,7 +702,7 @@ fn section<'a>(
                 .size(18)
                 .style(text::primary),
             rule::horizontal(1),
-            Column::with_children(rows).spacing(16),
+            Column::with_children(rows.into_iter().map(|row| row.view(stacked))).spacing(16),
         ]
         .spacing(12),
     )
@@ -670,21 +710,46 @@ fn section<'a>(
     .into()
 }
 
-fn setting<'a>(label: &'a str, control: Element<'a, Message>) -> Element<'a, Message> {
-    row![text(label).width(LABEL_WIDTH), control]
-        .spacing(12)
-        .align_y(Alignment::Center)
-        .into()
+fn labelled<'a>(
+    label: &'a str,
+    control: Element<'a, Message>,
+    stacked: bool,
+) -> Element<'a, Message> {
+    if stacked {
+        column![text(label), control]
+            .spacing(STACKED_SPACING)
+            .into()
+    } else {
+        row![text(label).width(LABEL_WIDTH), control]
+            .spacing(ROW_SPACING)
+            .align_y(Alignment::Center)
+            .into()
+    }
 }
 
-fn checkbox_row(control: Element<'_, Message>) -> Element<'_, Message> {
-    row![Space::new().width(LABEL_WIDTH), control]
-        .spacing(12)
-        .into()
+fn fitted<'a>(control: impl Into<Element<'a, Message>>, stacked: bool) -> Container<'a, Message> {
+    let width = if stacked {
+        Length::Fill
+    } else {
+        Length::Fixed(PICKER_WIDTH)
+    };
+    container(control).width(width).max_width(PICKER_WIDTH)
 }
 
-fn hint(content: &str) -> Element<'_, Message> {
-    text(content).size(HINT_SIZE).into()
+fn setting<'a>(label: &'a str, control: Element<'a, Message>) -> Row<'a> {
+    Row::Setting(label, control)
+}
+
+fn field<'a>(label: &'a str, control: impl Into<Element<'a, Message>>) -> Row<'a> {
+    Row::Field(label, control.into())
+}
+
+fn checkbox_row(control: Element<'_, Message>) -> Row<'_> {
+    Row::Check(control)
+}
+
+fn hint(content: &str) -> Row<'_> {
+    Row::Hint(content)
 }
 
 fn selected<T: Clone + PartialEq>(choices: &[Choice<T>], value: &T) -> Option<Choice<T>> {

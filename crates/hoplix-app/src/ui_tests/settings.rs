@@ -474,3 +474,116 @@ fn narrow_windows_show_a_section_picker_instead() {
     harness.resize(VIEWPORT);
     assert_eq!(count(&mut harness), 2);
 }
+
+// Narrow rows
+
+const STACK_WIDTHS: [f32; 5] = [480.0, 560.0, 640.0, 760.0, 1280.0];
+const STACKED_BELOW: f32 = 720.0;
+const SETTINGS_LABEL_WIDTH: f32 = 160.0;
+const SETTINGS_PICKER_WIDTH: f32 = 380.0;
+const PICKER_CHROME: f32 = FONT_SIZE + 3.0 * 10.0;
+
+fn picker_bounds(harness: &mut Harness) -> (Rectangle, Option<Rectangle>) {
+    let wanted = widget::Id::new(crate::ui::SECRETS_PICKER_ID);
+    harness
+        .search(
+            move |candidate: Candidate<'_>| match candidate {
+                Candidate::Container {
+                    id: Some(id),
+                    bounds,
+                    visible_bounds,
+                } if *id == wanted => Some((bounds, visible_bounds)),
+                _ => None,
+            },
+            false,
+        )
+        .pop()
+        .expect("the password store picker is missing")
+}
+
+fn label_width(content: &str) -> f32 {
+    use iced_test::core::alignment::Vertical;
+    use iced_test::core::text::{self, Paragraph as _};
+
+    <Renderer as text::Renderer>::Paragraph::with_text(text::Text {
+        content,
+        bounds: Size::INFINITE,
+        size: Pixels(FONT_SIZE),
+        line_height: text::LineHeight::default(),
+        font: Font::with_name("Fira Sans"),
+        align_x: text::Alignment::Default,
+        align_y: Vertical::Center,
+        shaping: text::Shaping::default(),
+        wrapping: text::Wrapping::default(),
+    })
+    .min_width()
+}
+
+fn german_settings(name: &str) -> Harness {
+    let mut harness = Harness::start(name, Layout::Modern, |root| {
+        Settings {
+            language: Some("de".to_string()),
+            ..Settings::default()
+        }
+        .save(&root.config())
+        .expect("saving the settings failed");
+    });
+    harness.click("Einstellungen");
+    assert_eq!(harness.app.page, Page::Settings);
+    harness
+}
+
+#[test]
+fn narrow_windows_stack_the_setting_rows() {
+    let backend_key = if cfg!(windows) {
+        "settings.secrets.keyring.windows"
+    } else {
+        "settings.secrets.keyring"
+    };
+    for german in [false, true] {
+        let mut harness = if german {
+            german_settings("stacked-de")
+        } else {
+            settings_page("stacked-en")
+        };
+        let label = harness.app.strings.get("settings.secrets").to_string();
+        let value = harness.app.strings.get(backend_key).to_string();
+        let needed = label_width(&value) + PICKER_CHROME;
+        for width in STACK_WIDTHS {
+            harness.resize(Size::new(width, 860.0));
+            let case = format!("{value} at {width} px");
+            harness.bounds(&label);
+            let caption = harness.find_texts(&label)[0].0;
+            let (picker, visible) = picker_bounds(&mut harness);
+            let viewport = page_scroll(&mut harness).viewport;
+            if width < STACKED_BELOW {
+                assert!(
+                    picker.y >= caption.y + caption.height,
+                    "{case}: not stacked"
+                );
+                assert!((picker.x - caption.x).abs() < 1.0, "{case}: not aligned");
+            } else {
+                assert!(
+                    (picker.center_y() - caption.center_y()).abs() < picker.height / 2.0,
+                    "{case}: not side by side"
+                );
+                assert!(picker.x >= caption.x + SETTINGS_LABEL_WIDTH, "{case}");
+            }
+            let visible = visible.unwrap_or_else(|| panic!("{case}: the picker is hidden"));
+            assert!(
+                visible.width + 0.5 >= picker.width,
+                "{case}: the picker is cut off"
+            );
+            assert!(
+                picker.x + picker.width <= viewport.x + viewport.width,
+                "{case}"
+            );
+            assert!(picker.width <= SETTINGS_PICKER_WIDTH + 0.5, "{case}");
+            assert!(
+                picker.width >= needed,
+                "{case}: {} px is narrower than the {needed} px the value needs",
+                picker.width
+            );
+        }
+    }
+}
