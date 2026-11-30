@@ -91,6 +91,29 @@ fn a_search_result_is_copied_by_dragging() {
 }
 
 #[test]
+fn the_current_folder_is_only_a_target_for_search_results() {
+    let mut harness = Harness::start("search-current", Layout::Modern, |root| {
+        write_files(&root.data(), &["docs/old/report.txt", "top.txt"]);
+    });
+    let first = harness.tab().id;
+    harness.send(Message::NewTab(0));
+    assert_eq!(harness.tab().path, text_of(&harness.root.data()));
+    harness.send(Message::SelectTab(first));
+    harness.right_click("top.txt");
+    assert!(harness.has("Copy path"));
+    assert!(!harness.has("Copy to data"));
+    harness.key(Named::Escape);
+    assert!(!harness.has("Copy to…"));
+
+    search_left(&mut harness, "report");
+    assert!(harness.has("Copy to…"));
+    harness.right_click("report.txt");
+    harness.click("Copy to data");
+    harness.drive_transfers_until(finished);
+    assert!(harness.root.data().join("report.txt").is_file());
+}
+
+#[test]
 fn copying_a_search_result_asks_about_conflicts() {
     let mut harness = classic("search-conflict", |root| {
         fs::write(root.remote().join("target").join("report.txt"), "old").expect("writing failed");

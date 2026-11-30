@@ -55,7 +55,7 @@ pub fn top_bar_control(app: &Hoplix) -> Element<'_, Message> {
     }
     let choices: Vec<Choice<TabId>> = app
         .focused_tab()
-        .map(|tab| app.transfer_destinations(tab.id))
+        .map(|tab| app.comparison_partners(tab.id))
         .unwrap_or_default()
         .into_iter()
         .map(|(value, label)| Choice { value, label })

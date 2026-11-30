@@ -355,10 +355,21 @@ impl Hoplix {
     }
 
     pub fn transfer_destinations(&self, id: TabId) -> Vec<(TabId, String)> {
+        let current = self.find_tab(id).filter(|tab| tab.search.is_none());
+        self.other_tabs(id, |tab| {
+            current.is_none_or(|current| !same_location(current, tab))
+        })
+    }
+
+    pub fn comparison_partners(&self, id: TabId) -> Vec<(TabId, String)> {
+        self.other_tabs(id, |_| true)
+    }
+
+    fn other_tabs(&self, id: TabId, keep: impl Fn(&Tab) -> bool) -> Vec<(TabId, String)> {
         let mut targets: Vec<&Tab> = Vec::new();
         for tab in self.panes.iter().flat_map(|pane| pane.tabs.iter()) {
             let listed = targets.iter().any(|other| same_location(other, tab));
-            if tab.id != id && tab.is_open() && !listed {
+            if tab.id != id && tab.is_open() && !listed && keep(tab) {
                 targets.push(tab);
             }
         }
@@ -699,6 +710,21 @@ mod tests {
                 (5, "docs".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn the_current_folder_is_no_copy_target_but_can_be_compared() {
+        let mut app = app(Layout::Modern);
+        for path in ["/folder0", "/docs"] {
+            let _ = app.open_local_tab(0, None);
+            app.panes[0].tabs.last_mut().expect("no tab").path = path.to_string();
+        }
+        assert_eq!(app.transfer_destinations(1), [(3, "docs".to_string())]);
+        assert_eq!(
+            app.comparison_partners(1),
+            [(2, "folder0".to_string()), (3, "docs".to_string())]
+        );
+        assert_eq!(app.transfer_destinations(3), [(1, "folder0".to_string())]);
     }
 
     #[test]
