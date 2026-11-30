@@ -357,9 +357,7 @@ impl Hoplix {
     pub fn transfer_destinations(&self, id: TabId) -> Vec<(TabId, String)> {
         let mut targets: Vec<&Tab> = Vec::new();
         for tab in self.panes.iter().flat_map(|pane| pane.tabs.iter()) {
-            let listed = targets.iter().any(|other| {
-                other.path == tab.path && same_file_system(&other.file_system, &tab.file_system)
-            });
+            let listed = targets.iter().any(|other| same_location(other, tab));
             if tab.id != id && tab.is_open() && !listed {
                 targets.push(tab);
             }
@@ -489,6 +487,10 @@ impl Hoplix {
 pub(crate) fn same_file_system(a: &Arc<dyn FileSystem>, b: &Arc<dyn FileSystem>) -> bool {
     (a.label().is_none() && b.label().is_none())
         || std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
+}
+
+pub(crate) fn same_location(a: &Tab, b: &Tab) -> bool {
+    a.path == b.path && same_file_system(&a.file_system, &b.file_system)
 }
 
 // Subscriptions
@@ -733,6 +735,10 @@ mod tests {
             app.notice.as_deref(),
             Some(app.strings.get("transfer.not_connected"))
         );
+        let _ = app.update(Message::Connected(Ok(crate::session::Offline::shared(
+            "Server",
+        ))));
+        assert_eq!(app.notice, None);
     }
 
     // Conflicts
