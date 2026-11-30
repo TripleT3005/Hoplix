@@ -3,6 +3,9 @@ use hoplix_core::{ANONYMOUS_USER, Protocol};
 // Constants
 
 const SITE_SCHEME: &str = "site";
+const MISSING_USER: &str = "missing user name in the address";
+const INVALID_ADDRESS: &str = "invalid address, write IPv6 addresses as [::1]:port";
+pub(crate) const PASSWORD_IN_ADDRESS: &str = "do not put a password into the address, use --password-env <name> (write : in a user name as %3A)";
 
 // Types
 
@@ -47,25 +50,28 @@ impl Target {
         let protocol = Protocol::ALL
             .into_iter()
             .find(|protocol| protocol.scheme().eq_ignore_ascii_case(scheme))
-            .ok_or_else(|| format!("unsupported protocol: {scheme}"))?;
+            .ok_or_else(|| with_word("unsupported protocol", scheme))?;
         let (authority, path) = match rest.find('/') {
             Some(index) => (&rest[..index], &rest[index..]),
             None => (rest, ""),
         };
         if protocol.is_s3() {
-            return Self::parse_s3(text, authority, path);
+            return Self::parse_s3(authority, path);
         }
         let (username, address) = match authority.rsplit_once('@') {
+            Some((username, _)) if username.contains(':') => {
+                return Err(PASSWORD_IN_ADDRESS.to_string());
+            }
             Some((username, address)) => (decode(username)?, address),
             None if !protocol.supports_key_files() => (ANONYMOUS_USER.to_string(), authority),
-            None => return Err(format!("missing user name in {text}")),
+            None => return Err(MISSING_USER.to_string()),
         };
         if username.is_empty() {
-            return Err(format!("missing user name in {text}"));
+            return Err(MISSING_USER.to_string());
         }
         let (host, port) = split_host_port(address, protocol.default_port())?;
         if host.is_empty() {
-            return Err(format!("missing host in {text}"));
+            return Err("missing host in the address".to_string());
         }
         let path = RemotePath::parse(&decode(path)?);
         Ok(Self::Remote(RemoteTarget {
@@ -79,15 +85,16 @@ impl Target {
 }
 
 impl Target {
-    fn parse_s3(text: &str, bucket: &str, path: &str) -> Result<Self, String> {
+    fn parse_s3(bucket: &str, path: &str) -> Result<Self, String> {
         if bucket.contains('@') {
-            return Err(format!(
-                "do not put credentials into {text}, use --access-key and --secret-env"
-            ));
+            return Err(
+                "do not put credentials into s3:// addresses, use --access-key and --secret-env"
+                    .to_string(),
+            );
         }
         let bucket = decode(bucket)?;
         if !hoplix_core::is_valid_bucket(&bucket) {
-            return Err(format!("invalid bucket name in {text}"));
+            return Err("invalid bucket name in the address".to_string());
         }
         let path = decode(path)?;
         let path = if path.is_empty() {
@@ -113,7 +120,7 @@ impl SiteTarget {
         };
         let reference = decode(reference)?;
         if reference.trim().is_empty() {
-            return Err(format!("missing site name in site://{rest}"));
+            return Err("missing site name after site://".to_string());
         }
         let path = decode(path)?;
         Ok(Self {
@@ -154,21 +161,33 @@ impl RemoteTarget {
 
 // Helpers
 
+pub(crate) fn with_word(message: &str, word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "+-".contains(character));
+    if plain {
+        format!("{message}: {word}")
+    } else {
+        message.to_string()
+    }
+}
+
 pub(crate) fn split_host_port(address: &str, default_port: u16) -> Result<(String, u16), String> {
     let parse_port = |port: &str| {
         port.parse::<u16>()
             .ok()
             .filter(|port| *port > 0)
-            .ok_or_else(|| format!("invalid port: {port}"))
+            .ok_or_else(|| "invalid port, use a number from 1 to 65535".to_string())
     };
     if let Some(rest) = address.strip_prefix('[') {
         let (host, after) = rest
             .split_once(']')
-            .ok_or_else(|| format!("invalid address: {address}"))?;
+            .ok_or_else(|| INVALID_ADDRESS.to_string())?;
         let port = match after.strip_prefix(':') {
             Some(port) => parse_port(port)?,
             None if after.is_empty() => default_port,
-            None => return Err(format!("invalid address: {address}")),
+            None => return Err(INVALID_ADDRESS.to_string()),
         };
         return Ok((host.to_string(), port));
     }
@@ -187,7 +206,7 @@ fn decode(text: &str) -> Result<String, String> {
             let value = text
                 .get(index + 1..index + 3)
                 .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .ok_or_else(|| format!("invalid escape in {text} (write % as %25)"))?;
+                .ok_or("invalid escape in the address (write % as %25)")?;
             result.push(value);
             index += 3;
         } else {
@@ -195,7 +214,7 @@ fn decode(text: &str) -> Result<String, String> {
             index += 1;
         }
     }
-    String::from_utf8(result).map_err(|_| format!("invalid UTF-8 in {text}"))
+    String::from_utf8(result).map_err(|_| "invalid UTF-8 in the address".to_string())
 }
 
 #[cfg(test)]
@@ -356,6 +375,40 @@ mod tests {
         ] {
             assert!(Target::parse(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn errors_never_repeat_the_address() {
+        for text in [
+            "sftp://demo:MARKER@host/x",
+            "sftp://demo:MARKER@host:bad/x",
+            "sftp://demo:MAR%KER@host/x",
+            "sftp://demo:MARKER@/x",
+            "sftp://demo:MARKER/rest@host/x",
+            "sftp://demo:MARKER@[::1/x",
+            "ftp://demo:MARKER/rest@host/x",
+            "ftps://demo:@host/MARKER",
+            "davs://demo:MARKER@host/x",
+            "s3://key:MARKER@demo-bucket/",
+            "s3://key:MARKER/rest@demo-bucket/",
+            "s3://key:%MARKER/",
+            "sftp://demo@host/MARKER%zz",
+            "site:///MARKER",
+            "site://%MARKER",
+            "demo:MARKER@sftp://host/x",
+        ] {
+            let error = Target::parse(text).expect_err(text);
+            assert!(!error.contains("KER"), "{text}");
+        }
+    }
+
+    #[test]
+    fn passwords_in_addresses_are_rejected_and_escaped_colons_are_kept() {
+        for scheme in ["sftp", "scp", "ftp", "ftpes", "ftps", "dav", "davs"] {
+            let text = format!("{scheme}://demo:MARKER@host/x");
+            assert_eq!(Target::parse(&text), Err(PASSWORD_IN_ADDRESS.to_string()));
+        }
+        assert_eq!(remote("sftp://demo%3Awork@host/x").username, "demo:work");
     }
 
     #[test]

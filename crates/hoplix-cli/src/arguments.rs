@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use hoplix_core::{JumpHost, Proxy, ProxyKind, parse_mode};
 
-use crate::target::{Target, split_host_port};
+use crate::target::{Target, split_host_port, with_word};
 
 // Constants
 
@@ -13,6 +13,19 @@ pub const MAX_INTERVAL: u32 = 60;
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
 const MAX_RATE: u64 = 1_000_000 * MIB;
+const ENDPOINT_FORMAT: &str = "--endpoint needs https://host[:port] or http://host[:port]";
+const SECRET_OPTIONS: [&str; 10] = [
+    "--password",
+    "--from-password",
+    "--to-password",
+    "--passphrase",
+    "--master-password",
+    "--jump-password",
+    "--jump-passphrase",
+    "--proxy-password",
+    "--secret",
+    "--session-token",
+];
 
 // Types
 
@@ -271,15 +284,8 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
             "-r" | "--recursive" => recursive = true,
             "-h" | "--help" => positional.insert(0, "help".to_string()),
             "-V" | "--version" => positional.insert(0, "version".to_string()),
-            "--password" | "--from-password" | "--to-password" | "--passphrase"
-            | "--master-password" | "--jump-password" | "--jump-passphrase"
-            | "--proxy-password" | "--secret" | "--session-token" => {
-                return Err(format!(
-                    "{argument} is not supported, pass the name of an environment variable with {argument}-env"
-                ));
-            }
             _ if argument.starts_with('-') && argument.len() > 1 => {
-                return Err(format!("unknown option: {argument}"));
+                return Err(unsupported_option(&argument));
             }
             _ => positional.push(argument),
         }
@@ -526,6 +532,20 @@ impl Command {
     }
 }
 
+fn unsupported_option(argument: &str) -> String {
+    let name = argument.split('=').next().unwrap_or_default();
+    if SECRET_OPTIONS.contains(&name) {
+        return format!(
+            "{name} is not supported, pass the name of an environment variable with {name}-env"
+        );
+    }
+    if name.starts_with("--") {
+        return with_word("unknown option", name);
+    }
+    let short: String = name.chars().take(2).collect();
+    with_word("unknown option", &short)
+}
+
 fn endpoint(text: &str) -> Result<Endpoint, String> {
     let lower = text.trim().to_ascii_lowercase();
     let (plain_http, rest) = if let Some(rest) = lower.strip_prefix("http://") {
@@ -533,21 +553,17 @@ fn endpoint(text: &str) -> Result<Endpoint, String> {
     } else if let Some(rest) = lower.strip_prefix("https://") {
         (false, rest)
     } else if lower.contains("://") {
-        return Err(format!(
-            "--endpoint needs https://host[:port] or http://host[:port], got {text}"
-        ));
+        return Err(ENDPOINT_FORMAT.to_string());
     } else {
         (false, lower.as_str())
     };
     let authority = rest.strip_suffix('/').unwrap_or(rest);
     if authority.contains(['/', '@', '?', '#']) {
-        return Err(format!(
-            "--endpoint needs https://host[:port] or http://host[:port], got {text}"
-        ));
+        return Err(ENDPOINT_FORMAT.to_string());
     }
     let (host, port) = split_host_port(authority, 0)?;
     if host.is_empty() {
-        return Err(format!("missing host in --endpoint {text}"));
+        return Err("missing host in --endpoint".to_string());
     }
     Ok(Endpoint {
         host,
@@ -560,10 +576,15 @@ fn jump_target(text: &str) -> Result<JumpTarget, String> {
     let (username, address) = text
         .rsplit_once('@')
         .filter(|(username, _)| !username.is_empty())
-        .ok_or_else(|| format!("--jump needs user@host[:port], got {text}"))?;
+        .ok_or("--jump needs user@host[:port]")?;
+    if username.contains(':') {
+        return Err(
+            "do not put a password into --jump, use --jump-password-env <name>".to_string(),
+        );
+    }
     let (host, port) = split_host_port(address, JumpHost::DEFAULT_PORT)?;
     if host.is_empty() {
-        return Err(format!("missing host in --jump {text}"));
+        return Err("missing host in --jump".to_string());
     }
     Ok(JumpTarget {
         username: username.to_string(),
@@ -573,13 +594,13 @@ fn jump_target(text: &str) -> Result<JumpTarget, String> {
 }
 
 fn proxy_url(text: &str) -> Result<Proxy, String> {
-    let (scheme, rest) = text.split_once("://").ok_or_else(|| {
-        format!("--proxy needs socks5://host:port or http://host:port, got {text}")
-    })?;
+    let (scheme, rest) = text
+        .split_once("://")
+        .ok_or("--proxy needs socks5://host:port or http://host:port")?;
     let kind = match scheme.to_ascii_lowercase().as_str() {
         "socks5" | "socks5h" => ProxyKind::Socks5,
         "http" => ProxyKind::Http,
-        _ => return Err(format!("unsupported proxy type: {scheme}")),
+        _ => return Err(with_word("unsupported proxy type", scheme)),
     };
     let authority = rest.strip_suffix('/').unwrap_or(rest);
     if authority.contains('@') {
@@ -589,11 +610,11 @@ fn proxy_url(text: &str) -> Result<Proxy, String> {
         );
     }
     if authority.contains('/') {
-        return Err(format!("invalid proxy address: {text}"));
+        return Err("invalid proxy address".to_string());
     }
     let (host, port) = split_host_port(authority, kind.default_port())?;
     if host.is_empty() {
-        return Err(format!("missing host in --proxy {text}"));
+        return Err("missing host in --proxy".to_string());
     }
     Ok(Proxy {
         kind,
@@ -704,12 +725,8 @@ fn command_from(positional: &[String], recursive: bool) -> Result<Command, Strin
         }),
         "chmod" => expect(2).and_then(|()| {
             Ok(Command::Chmod {
-                mode: parse_mode(&rest[0]).ok_or_else(|| {
-                    format!(
-                        "chmod: {} is not a mode, use three or four octal digits like 644",
-                        rest[0]
-                    )
-                })?,
+                mode: parse_mode(&rest[0])
+                    .ok_or("chmod: the mode needs three or four octal digits like 644")?,
                 target: target(1)?,
                 recursive,
             })
@@ -740,7 +757,7 @@ fn command_from(positional: &[String], recursive: bool) -> Result<Command, Strin
                 to: target(1)?,
             })
         }),
-        _ => Err(format!("unknown command: {name}")),
+        _ => Err(with_word("unknown command", name)),
     }
 }
 
@@ -1649,6 +1666,61 @@ mod tests {
         }
         assert!(USAGE.contains("--to-password-env <name>"));
         assert!(USAGE.contains("--from-password-env"));
+    }
+
+    #[test]
+    fn errors_never_repeat_secrets() {
+        let address = "sftp://demo:MARKER@host/x";
+        for arguments in [
+            &["ls", "--password=MARKER", "x"][..],
+            &["ls", "--password", "MARKER", "x"],
+            &["ls", "--secret=MARKER", "x"],
+            &["ls", "--bogus=MARKER", "x"],
+            &["ls", "--demo:MARKER@host", "x"],
+            &["ls", "-pMARKER", "x"],
+            &["MARKER@host"],
+            &[address],
+            &["ls", address],
+            &["cp", "a", address],
+            &["watch", "a", address],
+            &["chmod", address, "644"],
+            &["ls", "--jump", "demo:MARKER@host", "x"],
+            &["ls", "--jump", "demo:MARKER", "x"],
+            &["ls", "--jump", "demo@host:MARKER", "x"],
+            &["ls", "--jump", "demo:MARKER@", "x"],
+            &["ls", "--proxy", "demo:MARKER@host:1080", "x"],
+            &["ls", "--proxy", "http://demo:MARKER@host:1080", "x"],
+            &["ls", "--proxy", "demo:MARKER@http://host:1080", "x"],
+            &["ls", "--proxy", "http://demo:MARKER/rest", "x"],
+            &["ls", "--proxy", "http://demo:MARKER", "x"],
+            &["ls", "--endpoint", "https://demo:MARKER@host", "x"],
+            &["ls", "--endpoint", "ftp://demo:MARKER@host", "x"],
+            &["ls", "--endpoint", "demo:MARKER", "x"],
+        ] {
+            let error = run(arguments).expect_err("accepted").to_lowercase();
+            assert!(!error.contains("marker"), "{arguments:?}");
+        }
+    }
+
+    #[test]
+    fn errors_still_name_harmless_input() {
+        for (arguments, expected) in [
+            (&["ls", "--bogus", "x"][..], "unknown option: --bogus"),
+            (&["ls", "--bogus=1", "x"], "unknown option: --bogus"),
+            (&["ls", "-xyz", "x"], "unknown option: -x"),
+            (&["frobnicate", "x"], "unknown command: frobnicate"),
+            (&["ls", "gopher://host/"], "unsupported protocol: gopher"),
+            (
+                &["ls", "--proxy", "ftp://host", "x"],
+                "unsupported proxy type: ftp",
+            ),
+            (
+                &["ls", "--password=x", "x"],
+                "--password is not supported, pass the name of an environment variable with --password-env",
+            ),
+        ] {
+            assert_eq!(run(arguments).map(|_| ()), Err(expected.to_string()));
+        }
     }
 
     #[test]
