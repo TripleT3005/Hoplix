@@ -537,6 +537,31 @@ async fn files_are_not_folders_and_missing_paths_are_reported() {
     assert_eq!(error.kind(), ErrorKind::NotADirectory);
 }
 
+#[tokio::test]
+async fn bad_requests_for_files_with_a_slash_mean_not_a_folder() {
+    let server = mock(|request| match request.target.as_str() {
+        "/" => root("/"),
+        "/file.txt" => multistatus(&[("/file.txt", false, 3)]),
+        "/broken" => multistatus(&[("/broken/", true, 0)]),
+        "/file.txt/" | "/broken/" | "/lost/" => reply("400 Bad Request", "", ""),
+        _ => reply("404 Not Found", "", ""),
+    })
+    .await;
+    let file_system = connect_to(&server, "/").await.expect("connected");
+    for (path, kind) in [
+        ("/file.txt", ErrorKind::NotADirectory),
+        ("/broken", ErrorKind::Other),
+        ("/lost", ErrorKind::Other),
+    ] {
+        let error = file_system.list(path).await.expect_err("listed");
+        assert_eq!(error.kind(), kind, "{path}");
+    }
+    let error = connect_to(&server, "/file.txt")
+        .await
+        .expect_err("connected");
+    assert_eq!(error.kind(), ErrorKind::NotADirectory);
+}
+
 // Downloads
 
 #[tokio::test]
