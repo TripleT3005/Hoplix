@@ -107,9 +107,7 @@ impl WebDavFileSystem {
         };
         let root = file_system.base.clone();
         file_system.notice_path(&root);
-        let probe = file_system
-            .propfind(&file_system.collection_target("/"), "0", PROBE, &root)
-            .await;
+        let probe = file_system.propfind_folder("/", "0", PROBE, &root).await;
         let resources = match probe {
             Err(error) if root == "/" && is_unlisted_root(&error) => return Ok(file_system),
             probe => probe?,
@@ -209,6 +207,28 @@ impl WebDavFileSystem {
         }
         let data = response.bytes(MAX_LISTING).await?;
         xml::parse_multistatus(&data)
+    }
+
+    async fn propfind_folder(
+        &self,
+        path: &str,
+        depth: &str,
+        body: &str,
+        shown: &str,
+    ) -> Result<Vec<Resource>> {
+        let target = self.collection_target(path);
+        match self.propfind(&target, depth, body, shown).await {
+            Err(error) if error.kind() == ErrorKind::Other && self.is_file(path).await => {
+                Err(Error::new(ErrorKind::NotADirectory, shown.to_string()))
+            }
+            result => result,
+        }
+    }
+
+    async fn is_file(&self, path: &str) -> bool {
+        self.metadata(path)
+            .await
+            .is_ok_and(|entry| !entry.is_directory())
     }
 
     async fn simple(
@@ -394,9 +414,7 @@ impl FileSystem for WebDavFileSystem {
     fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
         let path = path.to_string();
         Box::pin(async move {
-            let resources = self
-                .propfind(&self.collection_target(&path), "1", PROPFIND, &path)
-                .await?;
+            let resources = self.propfind_folder(&path, "1", PROPFIND, &path).await?;
             let own = self
                 .relative(&self.collection_target(&path))
                 .unwrap_or_else(|| "/".to_string());
