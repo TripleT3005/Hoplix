@@ -197,6 +197,28 @@ fn classic_copies_to_the_other_side() {
     );
 }
 
+#[test]
+fn a_tab_with_the_folder_of_the_other_side_is_not_listed_again() {
+    let mut harness = with_files("context-other-side", Layout::Classic, &["a.txt"]);
+    let folder = text_of(&harness.root.remote().join("target"));
+    let source = harness.app.panes[0].tabs[0].id;
+    let right = harness.app.panes[1].tabs[0].id;
+    let input = harness.input_bounds(&crate::ui::path_input_id(right));
+    harness.fill_at(input.center(), &folder);
+    harness.key(Named::Enter);
+    harness.send(Message::NewTab(0));
+    let extra = harness.app.panes[0].tabs[1].id;
+    let input = harness.input_bounds(&crate::ui::path_input_id(extra));
+    harness.fill_at(input.center(), &folder);
+    harness.key(Named::Enter);
+    assert_eq!(harness.tab().path, folder);
+    harness.send(Message::SelectTab(source));
+    let row = harness.find_all("a.txt")[0];
+    harness.right_click_at(row.center());
+    assert!(harness.has("Copy to other side"));
+    assert!(!harness.has("Copy to target"));
+}
+
 // Closing
 
 #[test]

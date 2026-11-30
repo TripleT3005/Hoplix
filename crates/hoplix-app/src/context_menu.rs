@@ -13,7 +13,7 @@ use crate::commands::Action;
 use crate::preview::PreviewMessage;
 use crate::search::SearchMessage;
 use crate::settings::Layout;
-use crate::transfers::{Direction, TransferAction};
+use crate::transfers::{Direction, TransferAction, same_location};
 use crate::ui;
 
 // Constants
@@ -258,8 +258,9 @@ impl Hoplix {
         let mut items = Vec::new();
         let other = (self.settings.layout == Layout::Classic && self.panes.len() > 1)
             .then(|| self.other_pane_tab(id))
-            .flatten();
-        if let Some(target) = other.and_then(|other| self.tab_by_id(other)) {
+            .flatten()
+            .and_then(|other| self.tab_by_id(other));
+        if let Some(target) = other {
             let key = match direction(tab, target) {
                 Direction::Download => "context.download_other",
                 Direction::Upload => "context.upload_other",
@@ -275,12 +276,12 @@ impl Hoplix {
             );
         }
         for (to, name) in self.transfer_destinations(id) {
-            if Some(to) == other {
-                continue;
-            }
             let Some(target) = self.tab_by_id(to) else {
                 continue;
             };
+            if other.is_some_and(|other| same_location(other, target)) {
+                continue;
+            }
             let key = match direction(tab, target) {
                 Direction::Download => "context.download_to",
                 Direction::Upload => "context.upload_to",

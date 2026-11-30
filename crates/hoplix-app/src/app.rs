@@ -1193,6 +1193,9 @@ impl Hoplix {
         let error = match result {
             Ok(file_system) => {
                 self.trusted.clear();
+                if self.notice.as_deref() == Some(self.strings.get("transfer.not_connected")) {
+                    self.notice = None;
+                }
                 return self.open_connection(file_system);
             }
             Err(error) => error,
