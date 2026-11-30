@@ -163,6 +163,14 @@ fn a_taken_shortcut_asks_before_it_is_moved() {
 
     harness.click("Change");
     harness.shortcut("d", Modifiers::CTRL);
+    assert!(harness.has("Replace"));
+    harness.key(Named::Escape);
+    assert_eq!(harness.app.page, Page::Settings);
+    assert!(!harness.has("Replace"));
+    assert_eq!(bindings(&harness, "file.rename"), [shortcut("F2")]);
+
+    harness.click("Change");
+    harness.shortcut("d", Modifiers::CTRL);
     harness.click("Replace");
     assert_eq!(bindings(&harness, "file.rename"), [shortcut("Ctrl+D")]);
     assert!(bindings(&harness, "folder.compare").is_empty());

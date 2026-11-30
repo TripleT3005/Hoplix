@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use hoplix_core::{
@@ -231,6 +232,10 @@ impl Hoplix {
         if source.path.is_empty() || target.path.is_empty() {
             return Task::none();
         }
+        if !target.is_open() {
+            self.notice = Some(self.strings.get("transfer.not_connected").to_string());
+            return Task::none();
+        }
         let mut sources = source.transfer_sources();
         if sources.is_empty() {
             return Task::none();
@@ -344,13 +349,43 @@ impl Hoplix {
             .map(|tab| tab.id)
     }
 
+    pub(crate) fn other_side_target(&self, id: TabId) -> Option<TabId> {
+        self.other_pane_tab(id)
+            .filter(|other| self.find_tab(*other).is_some_and(Tab::is_open))
+    }
+
     pub fn transfer_destinations(&self, id: TabId) -> Vec<(TabId, String)> {
-        self.panes
-            .iter()
-            .flat_map(|pane| pane.tabs.iter())
-            .filter(|tab| tab.id != id && !tab.path.is_empty())
-            .map(|tab| (tab.id, crate::ui::tab_title(tab)))
-            .collect()
+        let mut targets: Vec<&Tab> = Vec::new();
+        for tab in self.panes.iter().flat_map(|pane| pane.tabs.iter()) {
+            let listed = targets.iter().any(|other| {
+                other.path == tab.path && same_file_system(&other.file_system, &tab.file_system)
+            });
+            if tab.id != id && tab.is_open() && !listed {
+                targets.push(tab);
+            }
+        }
+        let mut destinations: Vec<(TabId, String)> = Vec::with_capacity(targets.len());
+        let mut used: HashMap<String, usize> = HashMap::new();
+        for tab in &targets {
+            let title = crate::ui::tab_title(tab);
+            let ambiguous = targets
+                .iter()
+                .any(|other| other.path != tab.path && crate::ui::tab_title(other) == title);
+            let label = if ambiguous {
+                format!("{title} ({})", tab.path)
+            } else {
+                title
+            };
+            let count = used.entry(label.clone()).or_default();
+            *count += 1;
+            let label = if *count > 1 {
+                format!("{label} ({count})")
+            } else {
+                label
+            };
+            destinations.push((tab.id, label));
+        }
+        destinations
     }
 
     // Dragging
@@ -525,7 +560,7 @@ pub(crate) fn cursor_event(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Pane;
+    use crate::app::{LoadState, Pane};
     use crate::settings::{Layout, Settings};
     use hoplix_core::{Conflict, Entry, EntryKind, LocalFileSystem};
 
@@ -645,6 +680,59 @@ mod tests {
         app.panes[0].tabs[1].path = "/srv".to_string();
         let destinations = app.transfer_destinations(1);
         assert_eq!(destinations, [(2, "Server: srv".to_string())]);
+    }
+
+    #[test]
+    fn destinations_leave_out_copies_and_tell_equal_names_apart() {
+        let mut app = app(Layout::Modern);
+        for path in ["/one/web", "/one/web", "/two/web", "/docs"] {
+            let _ = app.open_local_tab(0, None);
+            app.panes[0].tabs.last_mut().expect("no tab").path = path.to_string();
+        }
+        assert_eq!(
+            app.transfer_destinations(1),
+            [
+                (2, "web (/one/web)".to_string()),
+                (4, "web (/two/web)".to_string()),
+                (5, "docs".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn separate_connections_to_the_same_folder_are_numbered() {
+        let mut app = app(Layout::Modern);
+        for _ in 0..2 {
+            let _ = app.open_tab(
+                0,
+                crate::session::Offline::shared("Server"),
+                Some("Server".to_string()),
+                None,
+            );
+            app.panes[0].tabs.last_mut().expect("no tab").path = "/srv".to_string();
+        }
+        assert_eq!(
+            app.transfer_destinations(1),
+            [
+                (2, "Server: srv".to_string()),
+                (3, "Server: srv (2)".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn disconnected_tabs_are_no_target() {
+        let mut app = app(Layout::Classic);
+        press(&mut app, 0, Modifiers::default());
+        app.panes[1].tabs[0].state = LoadState::Disconnected;
+        assert!(app.transfer_destinations(1).is_empty());
+        assert_eq!(app.other_side_target(1), None);
+        let _ = app.update(Message::TransferTo { from: 1, to: 2 });
+        assert!(app.transfers.snapshots().is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some(app.strings.get("transfer.not_connected"))
+        );
     }
 
     // Conflicts

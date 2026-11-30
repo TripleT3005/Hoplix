@@ -172,7 +172,7 @@ impl Hoplix {
         };
         let strings = &self.strings;
         let ready = is_ready(tab);
-        let connected = !tab.path.is_empty() && tab.state != LoadState::Disconnected;
+        let connected = tab.is_open();
         vec![
             self.item(
                 strings.get("operation.new_folder"),
@@ -265,11 +265,14 @@ impl Hoplix {
                 Direction::Upload => "context.upload_other",
                 Direction::Copy => "transfer.copy_to_other",
             };
-            items.push(self.item(
-                strings.get(key),
-                Some(Action::CopyToOtherSide),
-                can_transfer.then_some(Message::Tab(id, TabMessage::CopyToOtherPane)),
-            ));
+            items.push(
+                self.item(
+                    strings.get(key),
+                    Some(Action::CopyToOtherSide),
+                    (can_transfer && target.is_open())
+                        .then_some(Message::Tab(id, TabMessage::CopyToOtherPane)),
+                ),
+            );
         }
         for (to, name) in self.transfer_destinations(id) {
             if Some(to) == other {
@@ -605,7 +608,7 @@ pub(crate) fn job_actions(
 }
 
 fn is_ready(tab: &Tab) -> bool {
-    !tab.path.is_empty() && tab.state != LoadState::Loading && tab.state != LoadState::Disconnected
+    tab.is_open() && tab.state != LoadState::Loading
 }
 
 fn direction(source: &Tab, target: &Tab) -> Direction {

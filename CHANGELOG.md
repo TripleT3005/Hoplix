@@ -4,6 +4,26 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Fixed
+
+- Esc now only closes the question about a shortcut that is already in use and no longer leaves the settings.
+- Folders that *Keep server folder up to date…* creates or deletes on the server now appear in or disappear from the open file list right away.
+- Server tabs that are not connected, for example after a restart, are no longer offered as a copy target. Dragging files from another tab onto one shows a hint instead of starting a transfer that fails.
+- Tabs that show the same folder over the same connection are listed only once as a target. Different folders with the same name show their path.
+
+### Deutsch
+
+#### Behoben
+
+- Esc schließt jetzt nur noch die Rückfrage zu einem bereits belegten Tastenkürzel und verlässt nicht mehr die Einstellungen.
+- Ordner, die die Überwachung auf dem Server anlegt oder löscht, erscheinen bzw. verschwinden jetzt sofort in der geöffneten Dateiliste.
+- Nicht verbundene Server-Tabs, zum Beispiel nach einem Neustart, werden nicht mehr als Kopierziel angeboten. Wer Dateien aus einem anderen Tab darauf zieht, bekommt einen Hinweis statt einer fehlgeschlagenen Übertragung.
+- Tabs, die über dieselbe Verbindung denselben Ordner zeigen, stehen nur noch einmal als Ziel zur Auswahl. Bei verschiedenen Ordnern mit gleichem Namen steht der Pfad dabei.
+
 ## [0.7.0] – 2026-11-29
 
 ### English

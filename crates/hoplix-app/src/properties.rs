@@ -6,7 +6,7 @@ use hoplix_core::{
 };
 use iced::Task;
 
-use crate::app::{Dialog, Hoplix, LoadState, Message, TabId};
+use crate::app::{Dialog, Hoplix, Message, TabId};
 
 // Types
 
@@ -206,10 +206,7 @@ impl Hoplix {
     }
 
     fn open_properties(&mut self) -> Task<Message> {
-        let Some(tab) = self
-            .focused_tab()
-            .filter(|tab| !tab.path.is_empty() && tab.state != LoadState::Disconnected)
-        else {
+        let Some(tab) = self.focused_tab().filter(|tab| tab.is_open()) else {
             return Task::none();
         };
         let path = match tab.selected_entry() {

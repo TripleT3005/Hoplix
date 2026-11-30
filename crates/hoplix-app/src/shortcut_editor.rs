@@ -125,6 +125,16 @@ impl Hoplix {
     }
 
     pub(crate) fn capture_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        if self.shortcut_editor.conflict.is_some()
+            && matches!(key, Key::Named(Named::Escape))
+            && self.page == Page::Settings
+            && self.dialog.is_none()
+            && self.palette.is_none()
+            && self.menu.is_none()
+        {
+            self.shortcut_editor.stop();
+            return Some(Task::none());
+        }
         let capture = self.shortcut_editor.capture?;
         if self.page != Page::Settings || self.dialog.is_some() {
             self.shortcut_editor.stop();

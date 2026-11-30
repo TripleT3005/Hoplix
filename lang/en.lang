@@ -415,6 +415,7 @@ transfer.title = Transfers
 transfer.copy_to = Copy to…
 transfer.copy_to_other = Copy to other side
 transfer.same_folder = Source and target are the same folder.
+transfer.not_connected = The target is not connected. Connect to it first.
 transfer.drag_hint = Release over a tab or pane to copy the selection there.
 transfer.summary = {running}, {waiting}, {done}
 transfer.summary.running.one = 1 running
