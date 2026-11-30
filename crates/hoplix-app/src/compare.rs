@@ -371,7 +371,7 @@ impl Hoplix {
             return Some((left, right));
         }
         let focused = self.focused_tab()?.id;
-        match self.transfer_destinations(focused).as_slice() {
+        match self.comparison_partners(focused).as_slice() {
             [(other, _)] => Some((focused, *other)),
             _ => None,
         }
