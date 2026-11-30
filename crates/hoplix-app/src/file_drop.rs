@@ -4,7 +4,7 @@ use std::sync::Arc;
 use hoplix_core::{JobOptions, TransferRequest};
 use iced::window;
 
-use crate::app::{Hoplix, LoadState, Message, Pane, TabId};
+use crate::app::{Hoplix, Message, Pane, TabId};
 use crate::transfers::{Direction, DropTarget, TransferTarget, same_file_system};
 
 // Types
@@ -102,7 +102,7 @@ impl Hoplix {
 
     fn queue_dropped(&mut self, path: &Path, id: TabId) -> Result<(), Refusal> {
         let tab = self.tab_by_id(id).ok_or(Refusal::Unavailable)?;
-        if tab.path.is_empty() || tab.state == LoadState::Disconnected {
+        if !tab.is_open() {
             return Err(Refusal::Unavailable);
         }
         let source_path = path.to_str().ok_or(Refusal::Unreadable)?.to_string();

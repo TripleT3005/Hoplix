@@ -189,6 +189,29 @@ fn without_the_first_upload_missing_server_folders_are_created_before_uploading(
 }
 
 #[test]
+fn new_and_deleted_folders_show_up_in_the_open_server_list() {
+    let (mut harness, _) = connected("watch-refresh", Layout::Modern, |root| {
+        write_files(&root.data(), &["first/deep/a.txt", "empty/"]);
+    });
+    assert!(harness.names().is_empty());
+    harness.send(Message::RunAction(Action::WatchFolder));
+    harness.click("Also delete on the server what is deleted locally");
+    harness.click("Start watching");
+    harness.drive_transfers_until(|app| uploaded(app) == 1);
+    assert_eq!(harness.names(), ["empty", "first"]);
+
+    let data = harness.root.data();
+    write_files(&data, &["second/inner/b.txt"]);
+    settle(&mut harness);
+    assert_eq!(harness.names(), ["empty", "first", "second"]);
+    harness.drive_transfers_until(|app| uploaded(app) == 2);
+
+    fs::remove_dir(data.join("empty")).expect("deleting failed");
+    settle(&mut harness);
+    assert_eq!(harness.names(), ["first", "second"]);
+}
+
+#[test]
 fn a_lost_connection_stops_watching_and_wrong_input_cannot_start() {
     let (mut harness, remote_tab) = connected("watch-lost", Layout::Modern, |root| {
         write_files(&root.data(), &["a.txt"]);

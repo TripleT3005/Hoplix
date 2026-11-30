@@ -59,6 +59,7 @@ pub struct FolderWatch {
 #[derive(Debug, Clone)]
 pub struct Started {
     snapshot: Snapshot,
+    folders: Vec<String>,
     jobs: Vec<(JobId, String)>,
 }
 
@@ -123,9 +124,8 @@ impl FolderWatch {
     }
 
     fn track(&mut self, job: JobId, path: String) -> TransferTarget {
-        let directory = path
-            .rsplit_once('/')
-            .and_then(|(parent, _)| self.remote.resolve(parent).ok())
+        let directory = parent(&path)
+            .and_then(|folder| self.remote.resolve(folder).ok())
             .unwrap_or_else(|| self.remote.path.clone());
         self.jobs.insert(job, path);
         TransferTarget {
@@ -143,7 +143,9 @@ impl Hoplix {
     pub(crate) fn update_watch(&mut self, message: WatchMessage) -> Task<Message> {
         match message {
             WatchMessage::Open(tab) => self.open_watch(tab),
-            WatchMessage::Started(generation, result) => self.watch_started(generation, result),
+            WatchMessage::Started(generation, result) => {
+                return self.watch_started(generation, result);
+            }
             WatchMessage::Poll => return self.poll_watch(),
             WatchMessage::Scanned(generation, result) => {
                 return self.watch_scanned(generation, result);
@@ -151,7 +153,9 @@ impl Hoplix {
             WatchMessage::Prepared(generation, changes, failures) => {
                 if let Some(watch) = self.watch_with(generation) {
                     watch.busy = false;
+                    let task = self.refresh_changed(&changes, &failures);
                     self.queue_watch_changes(&changes, failures);
+                    return task;
                 }
             }
             WatchMessage::Stop => {
@@ -305,6 +309,7 @@ impl Hoplix {
             async move {
                 hoplix_core::prepare_target(&remote).await?;
                 let snapshot = scan_in_background(root, options.clone()).await?;
+                let mut folders = Vec::new();
                 let mut jobs = Vec::new();
                 if upload_differences {
                     let sync_options = SyncOptions {
@@ -314,6 +319,14 @@ impl Hoplix {
                         delete_extra: false,
                     };
                     let plan = hoplix_core::plan(&local, &remote, &sync_options).await?;
+                    folders = plan
+                        .actions
+                        .iter()
+                        .filter_map(|action| match action {
+                            SyncAction::CreateDirectory { path, .. } => Some(path.clone()),
+                            _ => None,
+                        })
+                        .collect();
                     let copies: Vec<String> = plan
                         .actions
                         .iter()
@@ -332,15 +345,19 @@ impl Hoplix {
                     .await?;
                     jobs = ids.into_iter().zip(copies).collect();
                 }
-                Ok(Started { snapshot, jobs })
+                Ok(Started {
+                    snapshot,
+                    folders,
+                    jobs,
+                })
             },
             move |result| Message::Watch(WatchMessage::Started(generation, result)),
         )
     }
 
-    fn watch_started(&mut self, generation: u64, result: Result<Started, Error>) {
+    fn watch_started(&mut self, generation: u64, result: Result<Started, Error>) -> Task<Message> {
         let Some(watch) = self.watch_with(generation) else {
-            return;
+            return Task::none();
         };
         match result {
             Ok(started) => {
@@ -362,6 +379,8 @@ impl Hoplix {
                 for (job, status) in finished {
                     self.finish_watch_transfer(job, &status);
                 }
+                let folders: Vec<&str> = started.folders.iter().map(String::as_str).collect();
+                self.refresh_outdated(&folders, &[])
             }
             Err(error) => {
                 self.watch = None;
@@ -369,6 +388,7 @@ impl Hoplix {
                     "watch.start_failed",
                     &[("detail", &ui::error_text(&self.strings, &error))],
                 ));
+                Task::none()
             }
         }
     }
@@ -516,6 +536,62 @@ impl Hoplix {
         }
     }
 
+    // Refreshing
+
+    fn refresh_changed(
+        &mut self,
+        changes: &[WatchChange],
+        failures: &[(String, Error)],
+    ) -> Task<Message> {
+        let mut created = Vec::new();
+        let mut deleted = Vec::new();
+        for change in changes
+            .iter()
+            .filter(|change| !failures.iter().any(|(path, _)| path == change.path()))
+        {
+            match change {
+                WatchChange::CreateDirectory(path) => created.push(path.as_str()),
+                WatchChange::Upload { path, .. } => created.extend(parent(path)),
+                WatchChange::Delete { path, .. } => deleted.push(path.as_str()),
+            }
+        }
+        self.refresh_outdated(&created, &deleted)
+    }
+
+    fn refresh_outdated(&mut self, created: &[&str], deleted: &[&str]) -> Task<Message> {
+        let Some(watch) = &self.watch else {
+            return Task::none();
+        };
+        let remote = &watch.remote;
+        let created = created
+            .iter()
+            .flat_map(|path| std::iter::successors(Some(*path), |path| parent(path)))
+            .map(|path| (path, true));
+        let deleted = deleted.iter().map(|path| (*path, false));
+        let expected: Vec<(String, &str, bool)> = created
+            .chain(deleted)
+            .filter_map(|(path, present)| {
+                let directory = remote.resolve(parent(path).unwrap_or_default()).ok()?;
+                let name = path.rsplit('/').next()?;
+                Some((directory, name, present))
+            })
+            .collect();
+        let outdated: Vec<TabId> = self
+            .panes
+            .iter()
+            .flat_map(|pane| pane.tabs.iter())
+            .filter(|tab| same_file_system(&tab.file_system, &remote.file_system))
+            .filter(|tab| {
+                expected.iter().any(|(directory, name, present)| {
+                    tab.path == *directory
+                        && tab.entries.iter().any(|entry| entry.name == *name) != *present
+                })
+            })
+            .map(|tab| tab.id)
+            .collect();
+        Task::batch(outdated.into_iter().map(|tab| self.refresh(tab)))
+    }
+
     // Stopping
 
     pub(crate) fn check_watch(&mut self) {
@@ -550,6 +626,10 @@ impl Hoplix {
 }
 
 // Helpers
+
+fn parent(path: &str) -> Option<&str> {
+    path.rsplit_once('/').map(|(folder, _)| folder)
+}
 
 fn is_ready(tab: &Tab) -> bool {
     !tab.path.is_empty() && tab.state == LoadState::Ready

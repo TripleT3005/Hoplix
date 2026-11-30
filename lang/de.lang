@@ -416,6 +416,7 @@ transfer.title = Übertragungen
 transfer.copy_to = Kopieren nach …
 transfer.copy_to_other = Zur anderen Seite kopieren
 transfer.same_folder = Quelle und Ziel sind derselbe Ordner.
+transfer.not_connected = Das Ziel ist nicht verbunden. Bitte zuerst verbinden.
 transfer.drag_hint = Über einem Tab oder Bereich loslassen, um die Auswahl dorthin zu kopieren.
 transfer.summary = {running}, {waiting}, {done}
 transfer.summary.running.one = 1 läuft

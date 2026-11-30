@@ -434,6 +434,10 @@ impl Tab {
         self.title.is_none() && self.file_system.label().is_none()
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        !self.path.is_empty() && self.state != LoadState::Disconnected
+    }
+
     pub(crate) fn shows_folder(&self, path: &str) -> bool {
         let shown = if self.path.is_empty() {
             self.start_path.as_deref().unwrap_or_default()

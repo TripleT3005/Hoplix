@@ -279,7 +279,7 @@ impl Hoplix {
         match action {
             Action::Open | Action::ContextMenu => selected,
             Action::CopyToOtherSide => {
-                selected && tab.is_some_and(|tab| self.other_pane_tab(tab.id).is_some())
+                selected && tab.is_some_and(|tab| self.other_side_target(tab.id).is_some())
             }
             Action::EditCurrentSite => {
                 tab.is_some_and(|tab| matches!(tab.origin, TabOrigin::Site(_)))
@@ -964,6 +964,7 @@ mod tests {
         app.strings = crate::i18n::load("en");
         app.panes.push(Pane::default());
         let _ = app.open_local_tab(1, None);
+        app.panes[1].tabs[0].path = "/other".to_string();
         let tab = &mut app.panes[0].tabs[0];
         tab.selection = vec![0];
         tab.origin = TabOrigin::Site("demo".to_string());

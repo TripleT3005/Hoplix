@@ -312,7 +312,8 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         };
         actions.push(PaneAction {
             label,
-            message: can_transfer.then_some(Message::Tab(id, TabMessage::CopyToOtherPane)),
+            message: (can_transfer && app.other_side_target(id).is_some())
+                .then_some(Message::Tab(id, TabMessage::CopyToOtherPane)),
             style: ActionStyle::Strong,
             checked: false,
         });
