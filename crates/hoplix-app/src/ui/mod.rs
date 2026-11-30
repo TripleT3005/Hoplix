@@ -46,7 +46,7 @@ const SITES_KEY: &str = "sites.open";
 pub use accent::{CUSTOM_SWATCH_ID, HEX_INPUT_ID as ACCENT_HEX_ID, swatch_id};
 pub use dialog::{dialog_input_id, focus_id, focus_input};
 #[cfg(test)]
-pub use file_list::UP_LABEL;
+pub use file_list::{REFRESH_LABEL, UP_LABEL};
 #[cfg(test)]
 pub use folder_chooser::PATH_INPUT_ID as FOLDER_CHOOSER_PATH_ID;
 #[cfg(test)]

@@ -8,6 +8,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Changed
+
+- The *Refresh* button above the file list is now a symbol (↻); its tooltip shows the name and the shortcut.
+
 #### Fixed
 
 - Esc now only closes the question about a shortcut that is already in use and no longer leaves the settings.
@@ -16,6 +20,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Tabs that show the same folder over the same connection are listed only once as a target. Different folders with the same name show their path.
 
 ### Deutsch
+
+#### Geändert
+
+- Die Schaltfläche *Aktualisieren* über der Dateiliste ist jetzt ein Symbol (↻); der Tooltip zeigt Namen und Tastenkürzel.
 
 #### Behoben
 

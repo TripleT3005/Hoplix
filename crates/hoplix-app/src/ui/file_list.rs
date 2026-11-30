@@ -18,6 +18,7 @@ use crate::{format, local_time, theme, ui};
 // Constants
 
 pub const UP_LABEL: &str = "↑";
+pub const REFRESH_LABEL: &str = "↻";
 pub(super) const ARROW_WIDTH: f32 = 14.0;
 const RESULT_SIZE_WIDTH: f32 = 90.0;
 const RESULT_MODIFIED_WIDTH: f32 = 130.0;
@@ -67,6 +68,20 @@ pub fn history_buttons<'a>(app: &'a Hoplix, tab: &'a Tab) -> [Element<'a, Messag
             app.with_shortcut(strings.get("browser.up.tooltip"), &Action::Up),
         ),
     ]
+}
+
+pub fn refresh_button<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
+    let refresh = button(
+        text(REFRESH_LABEL)
+            .width(Length::Fixed(ARROW_WIDTH))
+            .center(),
+    )
+    .style(theme::secondary_button)
+    .on_press_maybe((!tab.path.is_empty()).then_some(Message::Tab(tab.id, TabMessage::Refresh)));
+    menu::tip(
+        refresh,
+        app.with_shortcut(app.strings.get("browser.refresh"), &Action::Refresh),
+    )
 }
 
 pub fn bookmark_menu<'a>(app: &'a Hoplix, tab: &'a Tab) -> Option<Element<'a, Message>> {
