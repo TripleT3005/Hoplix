@@ -1265,7 +1265,7 @@ async fn open(target: &Target, options: &Options) -> Result<Opened, String> {
                 connection.s3.session_token = options
                     .session_token_env
                     .as_deref()
-                    .map(secret)
+                    .map(|name| secret(name, "session token"))
                     .transpose()?;
             }
             let file_system = connect(&params, &route, &connection, options).await?;
@@ -1306,7 +1306,7 @@ fn s3_connection(
         session_token: options
             .session_token_env
             .as_deref()
-            .map(secret)
+            .map(|name| secret(name, "session token"))
             .transpose()?,
     };
     let (host, port) = match &options.endpoint {
@@ -1327,7 +1327,7 @@ fn s3_connection(
         host,
         port,
         username: access_key,
-        authentication: Authentication::Password(secret(variable)?),
+        authentication: Authentication::Password(secret(variable, "secret access key")?),
     };
     let connection = ConnectionOptions {
         s3: settings,
@@ -1448,7 +1448,7 @@ fn route(options: &Options) -> Result<Route, String> {
             {
                 proxy.credentials = Some(ProxyCredentials {
                     username: username.clone(),
-                    password: secret(variable)?,
+                    password: secret(variable, "proxy password")?,
                 });
             }
             Some(proxy)
@@ -1472,7 +1472,7 @@ fn jump_authentication(options: &Options) -> Result<Authentication, String> {
         let passphrase = options
             .jump_passphrase_env
             .as_deref()
-            .map(secret)
+            .map(|name| secret(name, "passphrase of the jump host key"))
             .transpose()?;
         return Ok(Authentication::KeyFile {
             path: key.clone(),
@@ -1480,7 +1480,10 @@ fn jump_authentication(options: &Options) -> Result<Authentication, String> {
         });
     }
     match &options.jump_password_env {
-        Some(name) => Ok(Authentication::Password(secret(name)?)),
+        Some(name) => Ok(Authentication::Password(secret(
+            name,
+            "password of the jump host",
+        )?)),
         None => Ok(Authentication::Agent),
     }
 }
@@ -1493,14 +1496,21 @@ fn authentication(remote: &RemoteTarget, options: &Options) -> Result<Authentica
         return Ok(Authentication::Agent);
     }
     if let Some(key) = &options.key {
-        let passphrase = options.passphrase_env.as_deref().map(secret).transpose()?;
+        let passphrase = options
+            .passphrase_env
+            .as_deref()
+            .map(|name| secret(name, "key passphrase"))
+            .transpose()?;
         return Ok(Authentication::KeyFile {
             path: PathBuf::from(key),
             passphrase,
         });
     }
     match options.password_env.as_deref() {
-        Some(name) => Ok(Authentication::Password(secret(name)?)),
+        Some(name) => Ok(Authentication::Password(secret(
+            name,
+            &format!("password of {}", remote.host),
+        )?)),
         None if remote.username == ANONYMOUS_USER && !remote.protocol.supports_key_files() => {
             Ok(Authentication::anonymous())
         }
@@ -1517,7 +1527,11 @@ fn authentication(remote: &RemoteTarget, options: &Options) -> Result<Authentica
 // SSH keys
 
 fn create_key(file: &Path, options: &Options) -> Result<(), String> {
-    let passphrase = options.passphrase_env.as_deref().map(secret).transpose()?;
+    let passphrase = options
+        .passphrase_env
+        .as_deref()
+        .map(|name| secret(name, "key passphrase"))
+        .transpose()?;
     let comment = options.comment.clone().unwrap_or_else(default_comment);
     let created = generate_key(file, &comment, passphrase.as_deref(), options.overwrite).map_err(
         |error| {
@@ -1646,7 +1660,11 @@ async fn site_connection(
         return Ok((params, route));
     }
     if let Some(key) = &options.key {
-        let passphrase = options.passphrase_env.as_deref().map(secret).transpose()?;
+        let passphrase = options
+            .passphrase_env
+            .as_deref()
+            .map(|name| secret(name, "key passphrase"))
+            .transpose()?;
         params.authentication = Authentication::KeyFile {
             path: PathBuf::from(key),
             passphrase,
@@ -1661,7 +1679,10 @@ async fn site_connection(
         params.username.clone_from(access_key);
     }
     if let Some(name) = password_env {
-        params.authentication = Authentication::Password(secret(name)?);
+        params.authentication = Authentication::Password(secret(
+            name,
+            &format!("password of {}", site.display_path()),
+        )?);
         return Ok((params, route));
     }
     let saved = saved.remove(&secret_name(&site.id));
@@ -1731,7 +1752,7 @@ async fn export_sites(file: &Path, options: &Options) -> Result<(), String> {
         let password = options
             .password_env
             .as_deref()
-            .map(secret)
+            .map(|name| secret(name, "export password"))
             .transpose()?
             .unwrap_or_default();
         export.secrets = read_secrets(&export.list, options).await?;
@@ -1759,7 +1780,7 @@ async fn import_sites(file: &Path, options: &Options) -> Result<(), String> {
             let variable = options.password_env.as_deref().ok_or(
                 "the site list is encrypted: pass its password with --password-env <name>",
             )?;
-            decrypt_export(sealed, secret(variable)?)
+            decrypt_export(sealed, secret(variable, "export password")?)
                 .await
                 .map_err(describe_export)?
         }
@@ -1813,9 +1834,12 @@ async fn open_vault(directory: &Path, options: &Options) -> Result<Vault, String
         .master_password_env
         .as_deref()
         .ok_or_else(|| describe(Error::new(ErrorKind::VaultLocked, "")))?;
-    unlock_vault(directory.to_path_buf(), secret(variable)?)
-        .await
-        .map_err(describe)
+    unlock_vault(
+        directory.to_path_buf(),
+        secret(variable, "master password")?,
+    )
+    .await
+    .map_err(describe)
 }
 
 fn describe_export(error: ExportError) -> String {
@@ -1831,8 +1855,12 @@ fn describe_export(error: ExportError) -> String {
     }
 }
 
-fn secret(name: &str) -> Result<String, String> {
-    std::env::var(name).map_err(|_| format!("the environment variable {name} is not set"))
+fn secret(name: &str, purpose: &str) -> Result<String, String> {
+    std::env::var(name).map_err(|_| {
+        format!(
+            "the environment variable for the {purpose} is not set (options ending in -env take its name, not the value)"
+        )
+    })
 }
 
 // Errors
@@ -1890,6 +1918,15 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
 mod tests {
     use super::*;
     use hoplix_core::{BoxFuture, Entry, HostAddress, Reader, Writer};
+
+    // Secrets
+
+    #[test]
+    fn missing_variables_are_described_without_their_name() {
+        let error = secret("HOPLIX_MISSING_MARKER", "proxy password").expect_err("set");
+        assert!(error.contains("proxy password"));
+        assert!(!error.contains("MARKER"));
+    }
 
     // Server roots
 

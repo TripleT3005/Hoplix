@@ -4,6 +4,28 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Changed
+
+- `hoplix-cli` refuses passwords in addresses (`user:password@host`, also in `--jump`) before connecting. Write a `:` in the user name of a target as `%3A`.
+
+#### Security
+
+- Error messages of `hoplix-cli` about addresses, options and environment variables no longer repeat values that may contain a password, for example after `--password=…`, a password in an address or a password given instead of the name of an environment variable. Such passwords could end up in logs, for example of CI jobs.
+
+### Deutsch
+
+#### Geändert
+
+- `hoplix-cli` lehnt Passwörter in Adressen (`user:passwort@host`, auch bei `--jump`) vor dem Verbinden ab. Ein `:` im Benutzernamen eines Ziels wird als `%3A` geschrieben.
+
+#### Sicherheit
+
+- Fehlermeldungen von `hoplix-cli` zu Adressen, Optionen und Umgebungsvariablen wiederholen keine Werte mehr, die ein Passwort enthalten können, zum Beispiel nach `--password=…`, bei einem Passwort in der Adresse oder wenn statt des Namens einer Umgebungsvariable das Passwort angegeben wurde. Solche Passwörter konnten in Protokollen landen, zum Beispiel von CI-Läufen.
+
 ## [0.7.1] – 2026-11-30
 
 ### English
