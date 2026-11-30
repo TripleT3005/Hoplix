@@ -31,6 +31,16 @@ Further commands: `status`, `rebuild` (pull the base images, rebuild and recreat
 
 The script calls `docker compose --file tests/servers/compose.yaml --profile <profile> up --detach --build --wait <services>`; Compose works directly as well, e.g. `docker compose -f tests/servers/compose.yaml --profile s3 up -d`. It reads the home folder from `HOPLIX_TEST_HOME`, `USERPROFILE` or `HOME`, in this order.
 
+The WebDAV and S3 tests need further containers: `webdav` uses Apache in `servers` (`HOPLIX_TEST_DAV_*`, `HOPLIX_TEST_DAVS_PORT`, `HOPLIX_TEST_TLS_FINGERPRINT`) and both Nextcloud variants (`NEXTCLOUD_*`, `NEXTCLOUD_NGINX_*`), `s3` uses moto in `servers` (`HOPLIX_TEST_S3_*`) and Garage (`HOPLIX_S3_*`):
+
+```powershell
+foreach ($name in 'servers', 'nextcloud', 's3') { .\scripts\test-servers.ps1 start -Profile $name }
+.\scripts\test-servers.ps1 env
+cargo test -p hoplix-core --test webdav --test s3 -- --ignored
+```
+
+Add a filter to run only the tests of one server, e.g. `cargo test -p hoplix-core --test webdav -- --ignored nextcloud_with_nginx`. The tests create their own folders (`hoplix-test …`) and remove them when they pass. Wrong passwords are only tried on Apache, because Nextcloud slows down sign-ins after failed attempts.
+
 The FTP tests use plain FTP by default. For the TLS variants set the protocol and port after `env`:
 
 ```powershell
