@@ -241,6 +241,23 @@ fn the_up_button_is_an_arrow_with_its_shortcut_in_the_tooltip() {
 }
 
 #[test]
+fn the_refresh_button_is_a_symbol_with_its_shortcut_in_the_tooltip() {
+    for (language, tooltip) in [("en", "Refresh (F5)"), ("de", "Aktualisieren (F5)")] {
+        let mut harness = start(&format!("refresh-{language}"), Layout::Modern, language);
+        std::fs::write(harness.root.data().join("later.txt"), "later").expect("writing failed");
+        assert!(!harness.names().contains(&"later.txt".to_string()));
+        assert_eq!(
+            harness
+                .app
+                .with_shortcut(harness.app.strings.get("browser.refresh"), &Action::Refresh),
+            tooltip
+        );
+        harness.click(crate::ui::REFRESH_LABEL);
+        assert!(harness.names().contains(&"later.txt".to_string()));
+    }
+}
+
+#[test]
 fn the_bookmark_menu_is_as_wide_as_its_entries() {
     for (language, add, edit) in [
         ("en", "Bookmark this folder", "Edit bookmarks…"),

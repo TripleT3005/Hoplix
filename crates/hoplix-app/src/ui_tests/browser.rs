@@ -265,7 +265,7 @@ fn unknown_paths_show_an_error_and_keep_the_listing() {
     assert_eq!(harness.tab().path, text_of(&harness.root.data()));
     assert_eq!(harness.tab().path_input, text_of(&harness.root.data()));
     assert_eq!(harness.names(), ["a.txt"]);
-    harness.click("Refresh");
+    harness.click(crate::ui::REFRESH_LABEL);
     assert_eq!(harness.tab().state, LoadState::Ready);
 }
 
@@ -368,7 +368,7 @@ fn action_labels(language: &str) -> [&'static str; 12] {
             "←",
             "→",
             "↑",
-            "Aktualisieren",
+            crate::ui::REFRESH_LABEL,
             "Neuer Ordner",
             "Umbenennen",
             "Löschen",
@@ -383,7 +383,7 @@ fn action_labels(language: &str) -> [&'static str; 12] {
             "←",
             "→",
             "↑",
-            "Refresh",
+            crate::ui::REFRESH_LABEL,
             "New folder",
             "Rename",
             "Delete",

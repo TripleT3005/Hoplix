@@ -36,7 +36,6 @@ const PREVIEW_GAP: f32 = 2.0;
 const PATH_MIN_WIDTH: f32 = 220.0;
 const TOOLBAR_SPACING: f32 = 6.0;
 const BUTTON_PADDING: f32 = 20.0;
-const BUTTON_CHAR_WIDTH: f32 = 16.0 * 0.6;
 const ACTION_CHAR_WIDTH: f32 = 13.0 * 0.6;
 const ACTION_SPACING: f32 = 4.0;
 const OVERFLOW_WIDTH: f32 = 34.0;
@@ -222,29 +221,18 @@ fn tab_bar<'a>(app: &'a Hoplix, index: usize, pane: &'a Pane) -> Element<'a, Mes
 fn toolbar<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
     let strings = &app.strings;
     let icon = BUTTON_PADDING + ui::file_list::ARROW_WIDTH;
-    let refresh =
-        BUTTON_PADDING + strings.get("browser.refresh").chars().count() as f32 * BUTTON_CHAR_WIDTH;
     let icons = if app.tab_bookmarks(tab).is_some() {
-        4.0
+        5.0
     } else {
-        3.0
+        4.0
     };
-    let needed = icons * (icon + TOOLBAR_SPACING) + refresh + TOOLBAR_SPACING + PATH_MIN_WIDTH;
+    let needed = icons * (icon + TOOLBAR_SPACING) + PATH_MIN_WIDTH;
     responsive(move |size| {
         let id = tab.id;
         let [back, forward, up] = ui::file_list::history_buttons(app, tab);
-        let buttons = row![
-            back,
-            forward,
-            up,
-            button(action_text(strings.get("browser.refresh")))
-                .style(theme::secondary_button)
-                .on_press_maybe(
-                    (!tab.path.is_empty()).then_some(Message::Tab(id, TabMessage::Refresh))
-                ),
-        ]
-        .spacing(TOOLBAR_SPACING)
-        .align_y(Alignment::Center);
+        let buttons = row![back, forward, up, ui::file_list::refresh_button(app, tab),]
+            .spacing(TOOLBAR_SPACING)
+            .align_y(Alignment::Center);
         let input = text_input(strings.get("browser.path"), &tab.path_input)
             .id(ui::path_input_id(id))
             .on_input(move |path| Message::Tab(id, TabMessage::PathEdited(path)))
@@ -271,10 +259,6 @@ fn toolbar<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
     })
     .height(Length::Shrink)
     .into()
-}
-
-fn action_text<'a>(label: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
-    text(label).wrapping(text::Wrapping::None)
 }
 
 // Tab content
