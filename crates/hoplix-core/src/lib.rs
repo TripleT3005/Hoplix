@@ -52,7 +52,7 @@ pub use checksum::{
 };
 pub use connection::{
     ANONYMOUS_PASSWORD, ANONYMOUS_USER, Authentication, ConnectionParams, HostAddress,
-    HostKeyTrust, Protocol, connect, connect_with, encode_url_path,
+    HostKeyApprover, HostKeyTrust, Protocol, connect, connect_with, encode_url_path,
 };
 pub use encoding::{decode_windows_1252, encode_windows_1252};
 pub use entry::{Entry, EntryKind, SortKey, SortOrder, compare_names, sort_entries};
@@ -95,7 +95,9 @@ pub use rename::{
     folder_name, new_name, plan as plan_renames, replace as replace_text, split_extension,
     undo_steps,
 };
-pub use route::{JumpHost, Route, connect_via, connect_via_prompting, connect_via_with};
+pub use route::{
+    JumpHost, Route, connect_via, connect_via_approving, connect_via_prompting, connect_via_with,
+};
 pub use s3::{S3_DEFAULT_REGION, S3FileSystem, S3Options, is_valid_bucket};
 pub use scp::{SCP_NO_RESUME, ScpFileSystem};
 pub use scp_protocol::TreeSummary;

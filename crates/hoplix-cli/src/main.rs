@@ -6,21 +6,22 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use hoplix_core::{
     ANONYMOUS_USER, Authentication, BoxFuture, ChecksumMode, CompareOptions, CompareStatus,
     ComparedEntry, ConflictPolicy, ConnectionOptions, ConnectionParams, DEFAULT_PARALLELISM, Entry,
-    Error, ErrorKind, ExportError, ExportFile, ExportScope, FileSystem, HostKeyTrust, JobId,
-    JobOptions, JobSnapshot, JobStatus, JumpHost, Keyring, LocalFileSystem, PROMPT_UNAVAILABLE,
-    Pattern, PermissionChange, ProxyCredentials, Reader, RetryPolicy, Route, Search, SecretBackend,
-    SharedPrompter, Side, Site, SiteExport, SiteList, SortKey, SortOrder, SpeedLimits, SyncAction,
-    SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan, TransferEvent, TransferQueue,
-    TransferRequest, TrustStore, Vault, Verification, WatchChange, WatchOptions, Watcher, Writer,
-    can_resume, config_dir, create_directory_all, decrypt_export, encrypt_export, is_safe_name,
-    jump_secret_name, mode_text, permission_text, proxy_secret_name, remove_recursive, secret_name,
-    set_permissions_with, shown_child, sort_entries, unlock_vault, utc_date,
+    Error, ErrorKind, ExportError, ExportFile, ExportScope, FileSystem, HostKeyApprover,
+    HostKeyTrust, JobId, JobOptions, JobSnapshot, JobStatus, JumpHost, Keyring, LocalFileSystem,
+    PROMPT_UNAVAILABLE, Pattern, PermissionChange, ProxyCredentials, Reader, RetryPolicy, Route,
+    Search, SecretBackend, SharedPrompter, Side, Site, SiteExport, SiteList, SortKey, SortOrder,
+    SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan,
+    TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault, Verification, WatchChange,
+    WatchOptions, Watcher, Writer, can_resume, config_dir, create_directory_all, decrypt_export,
+    encrypt_export, is_safe_name, jump_secret_name, mode_text, permission_text, proxy_secret_name,
+    remove_recursive, secret_name, set_permissions_with, shown_child, sort_entries, unlock_vault,
+    utc_date,
 };
 use hoplix_core::{
     AuthorizedKey, KeyInstall, generate_key, install_public_key, public_key_path, read_public_key,
@@ -1370,15 +1371,18 @@ async fn connect(
     let hops = route.jump_hosts.len() + 1;
     let prompter =
         prompt::is_available().then(|| Arc::new(prompt::TerminalPrompter) as SharedPrompter);
-    let mut trusted: Vec<HostKeyTrust> = Vec::new();
+    let trusted: Arc<Mutex<Vec<HostKeyTrust>>> = Arc::default();
+    let approver = host_key_approver(Arc::clone(&trusted), hops, &params.host, options);
     loop {
-        let error = match hoplix_core::connect_via_prompting(
+        let known = trusted.lock().map(|list| list.clone()).unwrap_or_default();
+        let error = match hoplix_core::connect_via_approving(
             params,
             route,
             connection,
             &trust_store,
-            &trusted,
+            &known,
             prompter.clone(),
+            Some(Arc::clone(&approver)),
         )
         .await
         {
@@ -1388,10 +1392,28 @@ async fn connect(
         if let Some(message) = refused_anonymous(params, &error) {
             return Err(message);
         }
-        let (trust, notice) = next_trust(error, &trusted, hops, &params.host, options)?;
+        let mut list = trusted.lock().map_err(|error| error.to_string())?;
+        let (trust, notice) = next_trust(error, &list, hops, &params.host, options)?;
         eprintln!("{notice}");
-        trusted.push(trust);
+        list.push(trust);
     }
+}
+
+fn host_key_approver(
+    trusted: Arc<Mutex<Vec<HostKeyTrust>>>,
+    hops: usize,
+    target: &str,
+    options: &Options,
+) -> HostKeyApprover {
+    let target = target.to_string();
+    let options = options.clone();
+    Arc::new(move |error: &Error| {
+        let mut list = trusted.lock().ok()?;
+        let (trust, notice) = next_trust(error.clone(), &list, hops, &target, &options).ok()?;
+        eprintln!("{notice}");
+        list.push(trust.clone());
+        Some(trust)
+    })
 }
 
 fn refused_anonymous(params: &ConnectionParams, error: &Error) -> Option<String> {
@@ -2287,6 +2309,24 @@ mod tests {
         );
         let trusted = vec![trusted[0].clone(), target];
         assert!(next_trust(unknown("third.test", None), &trusted, 2, TARGET, &options).is_err());
+    }
+
+    #[test]
+    fn keys_are_only_approved_with_the_option_and_once_per_hop() {
+        let refused = host_key_approver(Arc::default(), 1, TARGET, &Options::default());
+        assert_eq!(refused(&unknown(TARGET, None)), None);
+
+        let trusted = Arc::default();
+        let approver = host_key_approver(Arc::clone(&trusted), 2, TARGET, &accepting(true));
+        let jump = approver(&unknown(JUMP, Some("hop"))).expect("jump");
+        assert_eq!(jump.address, HostAddress::new(JUMP, 22));
+        assert!(jump.remember);
+        assert_eq!(approver(&unknown(JUMP, Some("hop"))), None);
+        let changed = Error::new(ErrorKind::HostKeyChanged, SHARED).at_address(TARGET, 22);
+        assert_eq!(approver(&changed), None);
+        assert!(approver(&unknown(TARGET, None)).is_some());
+        assert_eq!(approver(&unknown("third.test", None)), None);
+        assert_eq!(trusted.lock().expect("poisoned").len(), 2);
     }
 
     // Transfers

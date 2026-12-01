@@ -14,7 +14,7 @@ use russh::client::Msg;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 
-use crate::connection::{ConnectionParams, HostKeyTrust};
+use crate::connection::{ConnectionParams, HostKeyApprover, HostKeyTrust};
 use crate::file_system::{Reader, Writer};
 use crate::keyboard_interactive::SharedPrompter;
 use crate::remote_shell::{
@@ -72,9 +72,18 @@ impl ScpFileSystem {
         known_hosts: &Path,
         trusted: &[HostKeyTrust],
         prompter: Option<SharedPrompter>,
+        approver: Option<HostKeyApprover>,
     ) -> Result<Self> {
-        let (target, link) =
-            SshTarget::connect(params, route, options, known_hosts, trusted, prompter).await?;
+        let (target, link) = SshTarget::connect(
+            params,
+            route,
+            options,
+            known_hosts,
+            trusted,
+            prompter,
+            approver,
+        )
+        .await?;
         Ok(Self {
             target,
             connection: AsyncMutex::new(Arc::new(link)),

@@ -71,6 +71,8 @@ impl HostAddress {
     }
 }
 
+pub type HostKeyApprover = Arc<dyn Fn(&Error) -> Option<HostKeyTrust> + Send + Sync>;
+
 impl HostKeyTrust {
     pub fn for_error(error: &Error, remember: bool) -> Option<Self> {
         if !matches!(
