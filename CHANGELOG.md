@@ -4,9 +4,13 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
+## [0.7.3] – 2026-12-01
 
 ### English
+
+#### Changed
+
+- Updated third-party components: suppaftp 13.1.0.
 
 #### Fixed
 
@@ -16,6 +20,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli`: with `--accept-host-key` or `--remember-host-key`, an unknown SSH server key is now checked and accepted in the same connection before signing in. Before, Hoplix dropped the first connection and connected again, so newer OpenSSH servers could block the computer for a while after several calls.
 
 ### Deutsch
+
+#### Geändert
+
+- Fremdkomponenten aktualisiert: suppaftp 13.1.0.
 
 #### Behoben
 
