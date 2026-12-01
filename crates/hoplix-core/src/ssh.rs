@@ -9,7 +9,9 @@ use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertific
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Instant;
 
-use crate::connection::{Authentication, ConnectionParams, HostAddress, HostKeyTrust};
+use crate::connection::{
+    Authentication, ConnectionParams, HostAddress, HostKeyApprover, HostKeyTrust,
+};
 use crate::keyboard_interactive::{
     self, AuthChannel, Methods, Outcome, PromptField, PromptRequest, Prompter, SharedPrompter,
     SignIn, Step,
@@ -58,6 +60,8 @@ pub(crate) struct HostKeyCheck {
     port: u16,
     known_hosts: PathBuf,
     trusted: Vec<HostKeyTrust>,
+    hop: Option<String>,
+    approver: Option<HostKeyApprover>,
     rejection: Arc<Mutex<Option<Error>>>,
     accepted: Arc<Mutex<Option<String>>>,
 }
@@ -90,6 +94,26 @@ pub fn fingerprint(key: &PublicKey) -> String {
 }
 
 impl HostKeyCheck {
+    fn check(&mut self, key: &PublicKey) -> std::result::Result<(), Error> {
+        let approver = self.approver.take();
+        let error = match self.verify(key) {
+            Err(error) if error.kind() == ErrorKind::UnknownHostKey => error,
+            result => return result,
+        };
+        let error = match &self.hop {
+            Some(label) => error.at_hop(label.clone()),
+            None => error,
+        };
+        let Some(trust) = approver
+            .and_then(|approve| approve(&error))
+            .filter(|trust| trust.answers(&error))
+        else {
+            return Err(error);
+        };
+        self.trusted.push(trust);
+        self.verify(key)
+    }
+
     fn verify(&self, key: &PublicKey) -> std::result::Result<(), Error> {
         let fingerprint = fingerprint(key);
         match russh::keys::check_known_hosts_path(&self.host, self.port, key, &self.known_hosts) {
@@ -136,7 +160,7 @@ impl client::Handler for HostKeyCheck {
                 PublicKey::from(certificate.public_key().clone())
             }
         };
-        match self.verify(&key) {
+        match self.check(&key) {
             Ok(()) => {
                 if let Ok(mut accepted) = self.accepted.lock() {
                     *accepted = Some(fingerprint(&key));
@@ -163,6 +187,7 @@ impl SshTarget {
         known_hosts: &Path,
         trusted: &[HostKeyTrust],
         prompter: Option<SharedPrompter>,
+        approver: Option<HostKeyApprover>,
     ) -> Result<(Self, SshLink)> {
         let (link, accepted_keys) = establish(
             params,
@@ -171,6 +196,7 @@ impl SshTarget {
             known_hosts,
             trusted.to_vec(),
             prompter.clone(),
+            approver,
         )
         .await?;
         let target = Self {
@@ -192,6 +218,7 @@ impl SshTarget {
             &self.known_hosts,
             self.accepted_keys.clone(),
             self.prompter.clone(),
+            None,
         )
         .await
         .map(|(link, _)| link)
@@ -251,6 +278,7 @@ async fn establish(
     known_hosts: &Path,
     trusted: Vec<HostKeyTrust>,
     prompter: Option<SharedPrompter>,
+    approver: Option<HostKeyApprover>,
 ) -> Result<(SshLink, Vec<HostKeyTrust>)> {
     let deadline = Arc::new(Mutex::new(
         Instant::now() + options.timeout_or(CONNECT_TIMEOUT),
@@ -267,7 +295,8 @@ async fn establish(
         options,
         known_hosts,
         trusted,
-        prompter.as_ref()
+        prompter.as_ref(),
+        approver
     ));
     loop {
         let until = deadline
@@ -317,6 +346,7 @@ async fn open_connection(
     known_hosts: &Path,
     trusted: Vec<HostKeyTrust>,
     prompter: Option<&SharedPrompter>,
+    approver: Option<HostKeyApprover>,
 ) -> Result<(SshLink, Vec<HostKeyTrust>)> {
     let config = Arc::new(client::Config {
         inactivity_timeout: Some(INACTIVITY_TIMEOUT),
@@ -327,7 +357,8 @@ async fn open_connection(
     let mut jumps: Vec<Handle<HostKeyCheck>> = Vec::new();
     let mut target = None;
     for hop in hops(params, route) {
-        let (check, rejection, accepted) = host_key_check(&hop, known_hosts, &trusted);
+        let (check, rejection, accepted) =
+            host_key_check(&hop, known_hosts, &trusted, approver.clone());
         let connected = match jumps.last() {
             None => {
                 let stream = proxy::open_tcp(route.proxy.as_ref(), hop.host, hop.port)
@@ -374,6 +405,7 @@ pub(crate) fn host_key_check(
     hop: &Hop<'_>,
     known_hosts: &Path,
     trusted: &[HostKeyTrust],
+    approver: Option<HostKeyApprover>,
 ) -> (HostKeyCheck, Slot<Error>, Slot<String>) {
     let rejection = Arc::new(Mutex::new(None));
     let accepted = Arc::new(Mutex::new(None));
@@ -382,6 +414,8 @@ pub(crate) fn host_key_check(
         port: hop.port,
         known_hosts: known_hosts.to_path_buf(),
         trusted: trusted.to_vec(),
+        hop: (!hop.is_target).then(|| hop.label.clone()),
+        approver,
         rejection: Arc::clone(&rejection),
         accepted: Arc::clone(&accepted),
     };
@@ -636,7 +670,7 @@ mod tests {
         hops(&params, &route)
             .iter()
             .map(|hop| {
-                host_key_check(hop, known_hosts, trusted)
+                host_key_check(hop, known_hosts, trusted, None)
                     .0
                     .verify(&shared_key())
             })
@@ -713,6 +747,124 @@ mod tests {
         let results = verify_hops(&known_hosts, &accepted[..1]);
         assert!(results[0].is_ok() && results[1].is_err());
         assert!(!known_hosts.exists());
+    }
+
+    // Approval
+
+    const OTHER_KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMFXGfub7DVPOlNqMOh39/orRG1ZSnX+Lia1VA2q19H";
+
+    fn other_key() -> PublicKey {
+        PublicKey::from_openssh(OTHER_KEY).expect("invalid test key")
+    }
+
+    fn approving(
+        answer: impl Fn(&Error) -> Option<HostKeyTrust> + Send + Sync + 'static,
+    ) -> (HostKeyApprover, Arc<Mutex<Vec<Error>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&asked);
+        let approver: HostKeyApprover = Arc::new(move |error: &Error| {
+            log.lock().expect("poisoned").push(error.clone());
+            answer(error)
+        });
+        (approver, asked)
+    }
+
+    #[test]
+    fn approvals_count_once_and_only_for_the_shown_key() {
+        let known_hosts = known_hosts("approve");
+        let (params, route) = routed();
+        let hops = hops(&params, &route);
+        let (approver, asked) = approving(|error| HostKeyTrust::for_error(error, false));
+        for hop in &hops {
+            let (mut check, _, _) =
+                host_key_check(hop, &known_hosts, &[], Some(Arc::clone(&approver)));
+            assert_eq!(check.check(&shared_key()), Ok(()));
+            assert_eq!(check.check(&shared_key()), Ok(()));
+            let error = check
+                .check(&other_key())
+                .expect_err("another key was accepted");
+            assert_eq!(error.kind(), ErrorKind::UnknownHostKey);
+        }
+        let asked = asked.lock().expect("poisoned");
+        assert_eq!(
+            asked
+                .iter()
+                .map(|error| (error.hop(), error.address().cloned()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    Some("hop@bastion.example.test"),
+                    Some(HostAddress::new(JUMP, 22))
+                ),
+                (None, Some(HostAddress::new(TARGET, 22))),
+            ]
+        );
+        assert!(!known_hosts.exists());
+    }
+
+    #[test]
+    fn a_declined_key_is_not_asked_about_again() {
+        let known_hosts = known_hosts("decline");
+        let (params, route) = routed();
+        let hops = hops(&params, &route);
+        let (approver, asked) = approving(|_| None);
+        let (mut check, _, _) = host_key_check(&hops[1], &known_hosts, &[], Some(approver));
+        for _ in 0..2 {
+            let error = check.check(&shared_key()).expect_err("accepted");
+            assert_eq!(error.kind(), ErrorKind::UnknownHostKey);
+        }
+        assert_eq!(asked.lock().expect("poisoned").len(), 1);
+    }
+
+    #[test]
+    fn approvals_for_another_address_or_key_are_ignored() {
+        let known_hosts = known_hosts("mismatch");
+        let (params, route) = routed();
+        let hops = hops(&params, &route);
+        let wrong = [
+            jump_trust(true),
+            HostKeyTrust {
+                address: HostAddress::new(TARGET, 22),
+                fingerprint: fingerprint(&other_key()),
+                remember: true,
+            },
+            HostKeyTrust {
+                address: HostAddress::new(TARGET, 23),
+                fingerprint: fingerprint(&shared_key()),
+                remember: true,
+            },
+        ];
+        for trust in wrong {
+            let (approver, _) = approving(move |_| Some(trust.clone()));
+            let (mut check, _, _) = host_key_check(&hops[1], &known_hosts, &[], Some(approver));
+            let error = check.check(&shared_key()).expect_err("accepted");
+            assert_eq!(error.kind(), ErrorKind::UnknownHostKey);
+        }
+        assert!(!known_hosts.exists());
+    }
+
+    #[test]
+    fn approved_keys_can_be_remembered_but_changed_keys_are_never_asked_about() {
+        let known_hosts = known_hosts("approve-remember");
+        let (params, route) = routed();
+        let hops = hops(&params, &route);
+        let (approver, asked) = approving(|error| HostKeyTrust::for_error(error, true));
+        let check = |key: &PublicKey| {
+            let (mut check, _, _) =
+                host_key_check(&hops[1], &known_hosts, &[], Some(Arc::clone(&approver)));
+            check.check(key)
+        };
+        assert_eq!(check(&shared_key()), Ok(()));
+        assert!(is_known(&known_hosts, TARGET));
+        assert!(!is_known(&known_hosts, JUMP));
+        let error = check(&other_key()).expect_err("a changed key was accepted");
+        assert_eq!(error.kind(), ErrorKind::HostKeyChanged);
+        assert_eq!(check(&shared_key()), Ok(()));
+        assert_eq!(asked.lock().expect("poisoned").len(), 1);
+        if let Some(directory) = known_hosts.parent() {
+            std::fs::remove_dir_all(directory).expect("cleaning up failed");
+        }
     }
 
     // Methods

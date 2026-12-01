@@ -280,6 +280,7 @@ async fn scp_trees_copy_recursively() {
         &trust_store.known_hosts,
         &[trust],
         None,
+        None,
     )
     .await
     .expect("connecting failed");

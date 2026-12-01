@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol};
+use crate::connection::{
+    Authentication, ConnectionParams, HostKeyApprover, HostKeyTrust, Protocol,
+};
 use crate::keyboard_interactive::SharedPrompter;
 use crate::proxy::Proxy;
 use crate::scp::ScpFileSystem;
@@ -88,6 +90,18 @@ pub async fn connect_via_prompting(
     trusted: &[HostKeyTrust],
     prompter: Option<SharedPrompter>,
 ) -> Result<Arc<dyn FileSystem>> {
+    connect_via_approving(params, route, options, trust_store, trusted, prompter, None).await
+}
+
+pub async fn connect_via_approving(
+    params: &ConnectionParams,
+    route: &Route,
+    options: &ConnectionOptions,
+    trust_store: &TrustStore,
+    trusted: &[HostKeyTrust],
+    prompter: Option<SharedPrompter>,
+    approver: Option<HostKeyApprover>,
+) -> Result<Arc<dyn FileSystem>> {
     match params.protocol {
         Protocol::Sftp => {
             let file_system = SftpFileSystem::connect_prompting(
@@ -97,6 +111,7 @@ pub async fn connect_via_prompting(
                 &trust_store.known_hosts,
                 trusted,
                 prompter,
+                approver,
             )
             .await?;
             Ok(Arc::new(file_system))
@@ -109,6 +124,7 @@ pub async fn connect_via_prompting(
                 &trust_store.known_hosts,
                 trusted,
                 prompter,
+                approver,
             )
             .await?;
             Ok(Arc::new(file_system))

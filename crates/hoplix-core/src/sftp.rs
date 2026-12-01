@@ -12,7 +12,7 @@ use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
 use tokio::io::AsyncSeekExt;
 use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 
-use crate::connection::{ConnectionParams, HostKeyTrust};
+use crate::connection::{ConnectionParams, HostKeyApprover, HostKeyTrust};
 use crate::file_system::{Reader, Writer};
 use crate::keyboard_interactive::SharedPrompter;
 use crate::route::Route;
@@ -78,7 +78,7 @@ impl SftpFileSystem {
         known_hosts: &Path,
         trusted: &[HostKeyTrust],
     ) -> Result<Self> {
-        Self::connect_prompting(params, route, options, known_hosts, trusted, None).await
+        Self::connect_prompting(params, route, options, known_hosts, trusted, None, None).await
     }
 
     pub async fn connect_prompting(
@@ -88,9 +88,18 @@ impl SftpFileSystem {
         known_hosts: &Path,
         trusted: &[HostKeyTrust],
         prompter: Option<SharedPrompter>,
+        approver: Option<HostKeyApprover>,
     ) -> Result<Self> {
-        let (target, link) =
-            SshTarget::connect(params, route, options, known_hosts, trusted, prompter).await?;
+        let (target, link) = SshTarget::connect(
+            params,
+            route,
+            options,
+            known_hosts,
+            trusted,
+            prompter,
+            approver,
+        )
+        .await?;
         let connection = open_sftp(link, &params.host).await?;
         Ok(Self {
             target,
