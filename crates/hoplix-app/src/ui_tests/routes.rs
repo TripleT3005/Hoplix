@@ -202,6 +202,7 @@ fn jump_host_keys_are_confirmed_before_the_target() {
             host: format!("hop@{JUMP}"),
             jump: true,
             address: HostAddress::new(JUMP, 22),
+            upload: None,
         })
     );
     assert!(harness.has("Unknown jump host"));
@@ -215,6 +216,7 @@ fn jump_host_keys_are_confirmed_before_the_target() {
             host: HOST.to_string(),
             jump: false,
             address: HostAddress::new(HOST, 22),
+            upload: None,
         })
     );
     assert!(harness.has("Unknown server"));
@@ -272,6 +274,7 @@ fn a_jump_host_and_target_with_the_same_key_are_confirmed_separately() {
             host: format!("hop@{jump}"),
             jump: true,
             address: HostAddress::new(&jump, 22),
+            upload: None,
         })
     );
     assert!(harness.has("Unknown jump host"));
@@ -284,6 +287,7 @@ fn a_jump_host_and_target_with_the_same_key_are_confirmed_separately() {
             host: target.clone(),
             jump: false,
             address: HostAddress::new(&target, 22),
+            upload: None,
         })
     );
     assert!(harness.has("Unknown server"));

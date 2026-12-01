@@ -12,6 +12,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - WebDAV on Apache: when a path or the base path of a site is a file instead of a folder, Hoplix now says that it is not a folder instead of showing *HTTP 400*.
 - *Copy to…* and the context menu no longer offer another tab that shows the current folder over the same connection. For search results, it stays available.
+- *Put public key on server…* now asks whether to trust an unknown server key and then continues. Before, you had to connect first, and after *Trust once* the same message appeared again.
 
 ### Deutsch
 
@@ -19,6 +20,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - WebDAV mit Apache: Ist ein Pfad oder der Basispfad eines Servers eine Datei statt eines Ordners, meldet Hoplix jetzt, dass es kein Ordner ist, statt *HTTP 400* anzuzeigen.
 - *Kopieren nach …* und das Kontextmenü bieten keinen anderen Tab mehr an, der über dieselbe Verbindung den aktuellen Ordner zeigt. Für Suchergebnisse bleibt er verfügbar.
+- *Öffentlichen Schlüssel auf den Server übertragen …* fragt jetzt bei einem unbekannten Serverschlüssel, ob du ihm vertraust, und macht danach weiter. Bisher musstest du dich zuerst verbinden, und nach *Einmal vertrauen* erschien dieselbe Meldung erneut.
 
 ## [0.7.2] – 2026-11-30
 

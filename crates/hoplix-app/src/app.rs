@@ -136,6 +136,7 @@ pub enum Dialog {
         host: String,
         jump: bool,
         address: HostAddress,
+        upload: Option<Box<CopyIdDialog>>,
     },
     NewSiteFolder {
         parent: String,
@@ -1200,20 +1201,8 @@ impl Hoplix {
             }
             Err(error) => error,
         };
-        let jumps = usize::from(self.connect_form.uses_jump());
-        let repeated = self.trusted.iter().any(|trust| trust.answers(&error));
-        if let Some(pending) = HostKeyTrust::for_error(&error, false)
-            .filter(|_| !repeated && self.trusted.len() <= jumps)
-        {
-            self.dialog = Some(Dialog::HostKey {
-                fingerprint: pending.fingerprint,
-                certificate: error.kind() == ErrorKind::UntrustedCertificate,
-                host: error
-                    .hop()
-                    .map_or_else(|| self.connect_form.host.trim().to_string(), str::to_string),
-                jump: error.hop().is_some(),
-                address: pending.address,
-            });
+        if let Some(pending) = pending_trust(&error, &self.trusted, &self.connect_form) {
+            self.dialog = Some(host_key_dialog(&error, pending, &self.connect_form, None));
             return Task::none();
         }
         self.trusted.clear();
@@ -1226,17 +1215,22 @@ impl Hoplix {
         let Some(Dialog::HostKey {
             fingerprint,
             address,
+            upload,
             ..
         }) = self.dialog.take()
         else {
             return Task::none();
         };
-        match answer {
-            Some(remember) => self.connect(Some(HostKeyTrust {
-                address,
-                fingerprint,
-                remember,
-            })),
+        let trust = answer.map(|remember| HostKeyTrust {
+            address,
+            fingerprint,
+            remember,
+        });
+        if let Some(upload) = upload {
+            return self.resume_copy(upload, trust);
+        }
+        match trust {
+            Some(trust) => self.connect(Some(trust)),
             None => {
                 self.trusted.clear();
                 Task::none()
@@ -1597,6 +1591,34 @@ impl Operation {
 
 // Helpers
 
+pub(crate) fn pending_trust(
+    error: &Error,
+    trusted: &[HostKeyTrust],
+    form: &ConnectForm,
+) -> Option<HostKeyTrust> {
+    let repeated = trusted.iter().any(|trust| trust.answers(error));
+    HostKeyTrust::for_error(error, false)
+        .filter(|_| !repeated && trusted.len() <= usize::from(form.uses_jump()))
+}
+
+pub(crate) fn host_key_dialog(
+    error: &Error,
+    pending: HostKeyTrust,
+    form: &ConnectForm,
+    upload: Option<Box<CopyIdDialog>>,
+) -> Dialog {
+    Dialog::HostKey {
+        fingerprint: pending.fingerprint,
+        certificate: error.kind() == ErrorKind::UntrustedCertificate,
+        host: error
+            .hop()
+            .map_or_else(|| form.host.trim().to_string(), str::to_string),
+        jump: error.hop().is_some(),
+        address: pending.address,
+        upload,
+    }
+}
+
 pub(crate) fn same_folder(a: &str, b: &str) -> bool {
     let trim = |path: &str| {
         let trimmed = path.trim().trim_end_matches(['/', '\\']);
@@ -1783,6 +1805,7 @@ mod tests {
                 host: String::new(),
                 jump: false,
                 address: HostAddress::new("host.test", 22),
+                upload: None,
             })
         );
         let _ = app.update(Message::DialogCancelled);
@@ -1799,6 +1822,7 @@ mod tests {
                 host: String::new(),
                 jump: false,
                 address: HostAddress::new("host.test", 990),
+                upload: None,
             })
         );
         let _ = app.update(Message::DialogCancelled);

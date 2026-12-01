@@ -3,14 +3,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hoplix_core::{
-    Authentication, ConnectionOptions, Error, ErrorKind, GeneratedKey, KeyInstall, SSH_FOLDER,
-    SecretBackend, SiteAuth, TrustStore, existing_key_files, generate_key, install_public_key,
-    is_safe_local_name, key_file_name, private_key_path, public_key_path, read_public_key,
-    secret_name,
+    Authentication, ConnectionOptions, Error, ErrorKind, GeneratedKey, HostKeyTrust, KeyInstall,
+    SSH_FOLDER, SecretBackend, SiteAuth, TrustStore, existing_key_files, generate_key,
+    install_public_key, is_safe_local_name, key_file_name, private_key_path, public_key_path,
+    read_public_key, secret_name,
 };
 use iced::Task;
 
-use crate::app::{Dialog, Hoplix, Message};
+use crate::app::{Dialog, Hoplix, Message, host_key_dialog, pending_trust};
 use crate::connect_form::{AuthMethod, ConnectForm, Field};
 use crate::folder_chooser::ChooserTarget;
 use crate::site_form::SiteField;
@@ -68,6 +68,7 @@ pub struct CopyIdDialog {
     pub error: Option<Error>,
     pub installed: Option<KeyInstall>,
     pub uses_key: bool,
+    pub trusted: Vec<HostKeyTrust>,
 }
 
 #[derive(Debug, Clone)]
@@ -514,6 +515,7 @@ impl Hoplix {
             error: None,
             installed: None,
             uses_key,
+            trusted: Vec::new(),
         };
         let needs_home = dialog.public_path.is_empty();
         let needs_password = dialog.needs_password() && dialog.password.is_empty();
@@ -555,6 +557,7 @@ impl Hoplix {
         let public_path = dialog.public_path.clone();
         let sign_in = dialog.sign_in.clone();
         let password = dialog.password.clone();
+        let trusted = dialog.trusted.clone();
         let key = match read_public_key(Path::new(clean(&public_path))) {
             Ok(key) => key,
             Err(error) => {
@@ -603,7 +606,7 @@ impl Hoplix {
             self.fail_copy(Error::new(ErrorKind::Other, "known_hosts"));
             return Task::none();
         };
-        let connecting = (self.services.connector)(params, route, options, trust_store, Vec::new());
+        let connecting = (self.services.connector)(params, route, options, trust_store, trusted);
         if let Some(Dialog::CopyId(dialog)) = &mut self.dialog {
             dialog.busy = true;
             dialog.error = None;
@@ -627,16 +630,45 @@ impl Hoplix {
     }
 
     fn finish_copy(&mut self, result: Result<KeyInstall, Error>) {
-        match result {
-            Ok(installed) => {
-                if let Some(Dialog::CopyId(dialog)) = &mut self.dialog {
-                    dialog.busy = false;
-                    dialog.password.clear();
-                    dialog.installed = Some(installed);
-                }
-            }
-            Err(error) => self.fail_copy(error),
+        let Some(Dialog::CopyId(dialog)) = &mut self.dialog else {
+            return;
+        };
+        if !dialog.busy {
+            return;
         }
+        dialog.busy = false;
+        let error = match result {
+            Ok(installed) => {
+                dialog.password.clear();
+                dialog.installed = Some(installed);
+                return;
+            }
+            Err(error) => error,
+        };
+        let upload = dialog.clone();
+        let question = self.key_form(upload.target).and_then(|form| {
+            pending_trust(&error, &upload.trusted, form)
+                .map(|pending| host_key_dialog(&error, pending, form, Some(upload)))
+        });
+        match question {
+            Some(question) => self.dialog = Some(question),
+            None => self.fail_copy(error),
+        }
+    }
+
+    pub(crate) fn resume_copy(
+        &mut self,
+        mut upload: Box<CopyIdDialog>,
+        trust: Option<HostKeyTrust>,
+    ) -> Task<Message> {
+        let Some(trust) = trust else {
+            upload.trusted.clear();
+            self.dialog = Some(Dialog::CopyId(upload));
+            return ui::focus_id(KEY_PASSWORD_INPUT);
+        };
+        upload.trusted.push(trust);
+        self.dialog = Some(Dialog::CopyId(upload));
+        self.start_copy()
     }
 }
 

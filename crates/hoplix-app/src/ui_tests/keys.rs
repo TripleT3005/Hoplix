@@ -251,18 +251,19 @@ fn uploads_report_unknown_servers_and_wrong_passwords() {
     assert!(!copy_id(&harness).can_confirm());
     fill_id(&mut harness, KEY_PASSWORD_INPUT, &test_password());
     harness.click("Put key on server");
-    assert!(harness.has(
-        "Hoplix does not know the key of this server yet. Connect once and confirm the server key, then try again."
-    ));
-    fs::write(
-        harness.root.config().join("known_hosts"),
-        format!("{HOST}:22 {}\n", fingerprint(HOST)),
-    )
-    .expect("writing failed");
-    harness.click("Put key on server");
-    assert!(copy_id(&harness).installed.is_none());
-    assert!(copy_id(&harness).error.is_some());
+    assert!(harness.has("Unknown server"));
+    assert!(harness.has(&fingerprint(HOST)));
+    harness.key(iced::keyboard::key::Named::Escape);
+    assert!(copy_id(&harness).error.is_none());
+    assert!(copy_id(&harness).can_confirm());
     assert!(authorized_keys(&harness).is_empty());
+
+    harness.click("Put key on server");
+    harness.click("Trust once");
+    assert!(copy_id(&harness).installed.is_none());
+    assert!(harness.contains("Sign-in failed for demo@files.example.test"));
+    assert!(authorized_keys(&harness).is_empty());
+    assert!(!harness.root.config().join("known_hosts").exists());
     fill_id(&mut harness, KEY_PASSWORD_INPUT, password());
     harness.click("Put key on server");
     assert_eq!(copy_id(&harness).installed, Some(KeyInstall::Added));
@@ -275,6 +276,42 @@ fn uploads_report_unknown_servers_and_wrong_passwords() {
             .key_path
             .ends_with("hoplix_files_example_test_ed25519")
     );
+}
+
+#[test]
+fn always_trusting_during_an_upload_remembers_the_server() {
+    let mut harness = Harness::start("keys-always", Layout::Modern, |root| {
+        write_files(&root.data(), &[".ssh/"]);
+    });
+    harness.click("Connect");
+    harness.fill("Server", HOST);
+    harness.fill("User name", "demo");
+    harness.click("Generate…");
+    harness.click("Generate key");
+    click_last(&mut harness, "Put public key on server…");
+    fill_id(&mut harness, KEY_PASSWORD_INPUT, password());
+    harness.click("Put key on server");
+    harness.click("Always trust");
+    assert_eq!(copy_id(&harness).installed, Some(KeyInstall::Added));
+    assert!(copy_id(&harness).password.is_empty());
+    let known = fs::read_to_string(harness.root.config().join("known_hosts"))
+        .expect("the server key was not saved");
+    assert!(known.contains(&fingerprint(HOST)));
+    assert_eq!(harness.app.page, Page::Connect);
+    assert!(!harness.app.connect_form.connecting);
+}
+
+#[test]
+fn late_upload_results_do_not_open_a_question() {
+    use crate::key_tools::{KeyMessage, KeyTarget};
+
+    let mut harness = site_editor("keys-late");
+    harness.send(Message::Key(KeyMessage::OpenCopy(KeyTarget::Site)));
+    assert!(!copy_id(&harness).busy);
+    let error = hoplix_core::Error::new(hoplix_core::ErrorKind::UnknownHostKey, fingerprint(HOST))
+        .at_address(HOST, 22);
+    harness.send(Message::Key(KeyMessage::Copied(Err(error))));
+    assert!(copy_id(&harness).error.is_none());
 }
 
 #[test]
@@ -316,20 +353,6 @@ fn server_params(authentication: hoplix_core::Authentication) -> hoplix_core::Co
 
 fn server_password() -> hoplix_core::Authentication {
     hoplix_core::Authentication::Password(server_variable("HOPLIX_TEST_SFTP_PASSWORD"))
-}
-
-async fn trust_server(config: std::path::PathBuf) {
-    let trust_store = hoplix_core::TrustStore::in_directory(&config);
-    let params = server_params(server_password());
-    let error = hoplix_core::connect(&params, &trust_store, None)
-        .await
-        .expect_err("the server key was already known");
-    let trust = hoplix_core::HostKeyTrust::for_error(&error, true).expect("no trust");
-    hoplix_core::connect(&params, &trust_store, Some(trust))
-        .await
-        .expect("connecting failed")
-        .close()
-        .await;
 }
 
 async fn remove_server_key(config: std::path::PathBuf, data: String) {
@@ -384,7 +407,6 @@ fn a_generated_key_signs_in_to_a_real_server() {
             list.save(&root.config()).expect("saving the sites failed");
         });
         harness.app.services.connector = crate::app::Services::default().connector;
-        harness.wait_for(trust_server(harness.root.config()));
         harness.click("Sites");
         harness.click("Web");
 
@@ -409,6 +431,7 @@ fn a_generated_key_signs_in_to_a_real_server() {
             &server_variable("HOPLIX_TEST_SFTP_PASSWORD"),
         );
         harness.click("Put key on server");
+        harness.click("Always trust");
         let installed = copy_id(&harness).installed;
         let error = copy_id(&harness).error.clone();
         if installed == Some(KeyInstall::Added) {
