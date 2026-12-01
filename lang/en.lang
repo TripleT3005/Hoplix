@@ -712,7 +712,6 @@ keys.copy.with_key = Hoplix signs in with the key file {file}.
 keys.copy.hint = The password is only used for this sign-in and not saved.
 keys.copy.working = Connecting and adding the key …
 keys.copy.confirm = Put key on server
-keys.copy.unknown_host = Hoplix does not know the key of this server yet. Connect once and confirm the server key, then try again.
 keys.copy.added = The public key was added on {target}.
 keys.copy.present = The public key is already on {target}. Nothing was changed.
 keys.copy.switch = Sign in with this key

@@ -126,6 +126,7 @@ fn unknown_host_keys_can_be_trusted_once() {
             host: HOST.to_string(),
             jump: false,
             address: HostAddress::new(HOST, 22),
+            upload: None,
         })
     );
     assert!(harness.has("Unknown server"));

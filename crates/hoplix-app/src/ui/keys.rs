@@ -1,4 +1,4 @@
-use hoplix_core::{ErrorKind, KeyInstall};
+use hoplix_core::KeyInstall;
 use iced::widget::{Column, button, checkbox, column, container, row, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 
@@ -244,12 +244,7 @@ pub fn copy_body<'a>(
         body = body.push(hint(strings.get("keys.copy.working")));
     }
     if let Some(error) = &dialog.error {
-        let message = if error.kind() == ErrorKind::UnknownHostKey {
-            strings.get("keys.copy.unknown_host").to_string()
-        } else {
-            ui::connect_error_text(strings, error, false)
-        };
-        body = body.push(ui::notice(message));
+        body = body.push(ui::notice(ui::connect_error_text(strings, error, false)));
     }
     (title, body.into(), "keys.copy.confirm", false)
 }

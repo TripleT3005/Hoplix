@@ -713,7 +713,6 @@ keys.copy.with_key = Hoplix meldet sich mit der Schlüsseldatei {file} an.
 keys.copy.hint = Das Passwort wird nur für diese Anmeldung verwendet und nicht gespeichert.
 keys.copy.working = Verbinde und trage den Schlüssel ein …
 keys.copy.confirm = Schlüssel übertragen
-keys.copy.unknown_host = Hoplix kennt den Schlüssel dieses Servers noch nicht. Verbinde dich einmal und bestätige den Serverschlüssel, dann versuche es erneut.
 keys.copy.added = Der öffentliche Schlüssel wurde auf {target} eingetragen.
 keys.copy.present = Der öffentliche Schlüssel ist auf {target} schon eingetragen. Es wurde nichts geändert.
 keys.copy.switch = Mit diesem Schlüssel anmelden
