@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,8 +14,8 @@ use crate::connection::{
     Authentication, ConnectionParams, HostAddress, HostKeyApprover, HostKeyTrust,
 };
 use crate::keyboard_interactive::{
-    self, AuthChannel, Methods, Outcome, PromptField, PromptRequest, Prompter, SharedPrompter,
-    SignIn, Step,
+    self, AuthChannel, Methods, NextSignIn, Outcome, PromptField, PromptRequest, Prompter,
+    SharedPrompter, SignIn, Step,
 };
 use crate::route::Route;
 use crate::{BoxFuture, ConnectionOptions, Error, ErrorKind, Result, proxy, ssh_agent};
@@ -72,10 +73,16 @@ pub(crate) struct HostKeyCheck {
 pub(crate) struct Hop<'a> {
     host: &'a str,
     port: u16,
-    username: &'a str,
+    username: Cow<'a, str>,
     authentication: &'a Authentication,
     label: String,
     is_target: bool,
+    next: Option<NextHop<'a>>,
+}
+
+struct NextHop<'a> {
+    label: String,
+    password: Option<&'a str>,
 }
 
 struct PausingPrompter {
@@ -342,19 +349,38 @@ pub(crate) fn hops<'a>(params: &'a ConnectionParams, route: &'a Route) -> Vec<Ho
         .map(|jump| Hop {
             host: &jump.host,
             port: jump.port,
-            username: &jump.username,
+            username: Cow::Borrowed(&jump.username),
             authentication: &jump.authentication,
             label: jump.label(),
             is_target: false,
+            next: None,
         })
         .collect();
-    hops.push(Hop {
-        host: &params.host,
-        port: params.port,
-        username: &params.username,
-        authentication: &params.authentication,
-        label: params.label(),
-        is_target: true,
+    hops.push(match &route.relay {
+        Some(relay) => Hop {
+            host: &relay.host,
+            port: relay.port,
+            username: Cow::Owned(relay.login(params)),
+            authentication: &relay.authentication,
+            label: relay.label(),
+            is_target: true,
+            next: Some(NextHop {
+                label: params.label(),
+                password: match &params.authentication {
+                    Authentication::Password(password) => Some(password),
+                    Authentication::KeyFile { .. } | Authentication::Agent => None,
+                },
+            }),
+        },
+        None => Hop {
+            host: &params.host,
+            port: params.port,
+            username: Cow::Borrowed(&params.username),
+            authentication: &params.authentication,
+            label: params.label(),
+            is_target: true,
+            next: None,
+        },
     });
     hops
 }
@@ -496,6 +522,10 @@ async fn authenticate(
         jump: !hop.is_target,
         password,
         prompter,
+        next: hop.next.as_ref().map(|next| NextSignIn {
+            label: &next.label,
+            password: next.password,
+        }),
     };
     let mut channel = HandleAuth { handle, hop };
     keyboard_interactive::sign_in(&mut channel, &context).await
@@ -738,6 +768,7 @@ mod tests {
                 username: "hop".to_string(),
                 authentication: Authentication::Agent,
             }],
+            relay: None,
         };
         (params, route)
     }
@@ -977,6 +1008,7 @@ mod tests {
         first: String,
         second: String,
         passed_first: bool,
+        users: Arc<Mutex<Vec<String>>>,
     }
 
     impl russh::server::Handler for TwoPasswords {
@@ -984,9 +1016,10 @@ mod tests {
 
         async fn auth_password(
             &mut self,
-            _user: &str,
+            user: &str,
             password: &str,
         ) -> std::result::Result<russh::server::Auth, Self::Error> {
+            self.users.lock().expect("poisoned").push(user.to_string());
             if !self.passed_first && password == self.first {
                 self.passed_first = true;
                 return Ok(russh::server::Auth::Reject {
@@ -1014,12 +1047,19 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_relay_with_two_passwords_signs_in() {
+    fn typed(answer: String) -> Arc<Typed> {
+        Arc::new(Typed {
+            answer,
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+
+    async fn two_password_server(
+        first: &str,
+        second: &str,
+    ) -> (u16, HostKeyTrust, Arc<Mutex<Vec<String>>>) {
         let key = server_key();
         let trusted_fingerprint = fingerprint(key.public_key());
-        let first = crate::test_support::test_password();
-        let second = crate::test_support::test_password();
         let config = Arc::new(russh::server::Config {
             keys: vec![key],
             methods: russh::MethodSet::from(&[MethodKind::Password][..]),
@@ -1031,10 +1071,12 @@ mod tests {
             .await
             .expect("binding failed");
         let port = listener.local_addr().expect("no address").port();
+        let users = Arc::new(Mutex::new(Vec::new()));
         let server = TwoPasswords {
-            first: first.clone(),
-            second: second.clone(),
+            first: first.to_string(),
+            second: second.to_string(),
             passed_first: false,
+            users: Arc::clone(&users),
         };
         tokio::spawn(async move {
             let (stream, _) = listener.accept().await.expect("accepting failed");
@@ -1043,6 +1085,19 @@ mod tests {
                 .expect("the server did not start");
             let _ = session.await;
         });
+        let trust = HostKeyTrust {
+            address: HostAddress::new(TARGET, port),
+            fingerprint: trusted_fingerprint,
+            remember: false,
+        };
+        (port, trust, users)
+    }
+
+    #[tokio::test]
+    async fn a_relay_with_two_passwords_signs_in() {
+        let first = crate::test_support::test_password();
+        let second = crate::test_support::test_password();
+        let (port, trust, _) = two_password_server(&first, &second).await;
         let params = ConnectionParams {
             protocol: Protocol::Sftp,
             host: TARGET.to_string(),
@@ -1050,15 +1105,7 @@ mod tests {
             username: "relay,demo@files.example.test".to_string(),
             authentication: Authentication::Password(first),
         };
-        let trust = HostKeyTrust {
-            address: HostAddress::new(TARGET, port),
-            fingerprint: trusted_fingerprint,
-            remember: false,
-        };
-        let typed = Arc::new(Typed {
-            answer: second,
-            asked: Mutex::new(Vec::new()),
-        });
+        let typed = typed(second);
         let prompter: SharedPrompter = Arc::clone(&typed) as SharedPrompter;
         let result = SshTarget::connect(
             &params,
@@ -1077,6 +1124,66 @@ mod tests {
             asked[0].fields[0].text,
             format!("relay,demo@files.example.test@{TARGET}:{port}'s password:")
         );
+    }
+
+    #[tokio::test]
+    async fn relays_get_both_passwords_and_the_target_in_the_user_name() {
+        let relay_password = crate::test_support::test_password();
+        let target_password = crate::test_support::test_password();
+        for saved in [true, false] {
+            let (port, trust, users) = two_password_server(&relay_password, &target_password).await;
+            let params = ConnectionParams {
+                protocol: Protocol::Sftp,
+                host: "files.example.test".to_string(),
+                port: 22,
+                username: "demo".to_string(),
+                authentication: Authentication::Password(if saved {
+                    target_password.clone()
+                } else {
+                    String::new()
+                }),
+            };
+            let route = Route {
+                relay: Some(crate::Relay {
+                    host: TARGET.to_string(),
+                    port,
+                    username: "gate".to_string(),
+                    authentication: Authentication::Password(relay_password.clone()),
+                }),
+                ..Route::default()
+            };
+            let typed = typed(target_password.clone());
+            let prompter: SharedPrompter = Arc::clone(&typed) as SharedPrompter;
+            let result = SshTarget::connect(
+                &params,
+                &route,
+                &ConnectionOptions::default(),
+                &known_hosts("relay"),
+                &[trust],
+                Some(prompter),
+                None,
+            )
+            .await;
+            assert!(result.is_ok(), "{:?}", result.err());
+            let users = users.lock().expect("poisoned");
+            assert_eq!(users.len(), 2);
+            assert!(
+                users
+                    .iter()
+                    .all(|user| user == "gate,demo@files.example.test")
+            );
+            let asked = typed.asked.lock().expect("poisoned");
+            if saved {
+                assert!(asked.is_empty());
+            } else {
+                assert_eq!(asked.len(), 1);
+                assert_eq!(asked[0].host, format!("gate@{TARGET}:{port}"));
+                assert_eq!(
+                    asked[0].fields[0].text,
+                    "demo@files.example.test's password:"
+                );
+            }
+        }
     }
 
     fn server_key() -> russh::keys::PrivateKey {

@@ -110,6 +110,7 @@ pub struct Options {
     pub jump_passphrase_env: Option<String>,
     pub jump_password_env: Option<String>,
     pub jump_agent: bool,
+    pub jump_relay: bool,
     pub proxy: Option<Proxy>,
     pub proxy_user: Option<String>,
     pub proxy_password_env: Option<String>,
@@ -206,6 +207,7 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
                 options.jump_password_env = Some(value("--jump-password-env")?);
             }
             "--jump-agent" => options.jump_agent = true,
+            "--jump-relay" => options.jump_relay = true,
             "--proxy" => options.proxy = Some(proxy_url(&value("--proxy")?)?),
             "--proxy-user" => options.proxy_user = Some(value("--proxy-user")?),
             "--proxy-password-env" => {
@@ -460,6 +462,9 @@ fn check_route(options: &Options) -> Result<(), String> {
                     .to_string(),
             );
         }
+    }
+    if options.jump_relay && options.jump.is_none() {
+        return Err("--jump-relay only works with --jump".to_string());
     }
     if options.jump_passphrase_env.is_some() && options.jump_key.is_none() {
         return Err("--jump-passphrase-env only works with --jump-key".to_string());
@@ -873,6 +878,9 @@ the jump host and proxy saved with a site):
   --jump-password-env <name>
                             Read the jump host password from this variable
   --jump-agent              Sign in to the jump host with the SSH agent
+  --jump-relay              Treat --jump as an SSH relay: Hoplix signs in to it as
+                            user,target-user@target-host[:port], first with the
+                            relay sign-in, then with the password of the server
   --proxy <url>             Connect through a proxy: socks5://host[:port] (default
                             port 1080, host names are resolved by the proxy) or
                             http://host[:port] (HTTP CONNECT, default port 8080).
@@ -1348,6 +1356,21 @@ mod tests {
         let jump = options.jump.expect("jump");
         assert_eq!((jump.host.as_str(), jump.port), ("bastion", 22));
         assert!(options.jump_agent);
+        assert!(!options.jump_relay);
+
+        let options = run(&[
+            "ls",
+            "sftp://demo@target/",
+            "--jump",
+            "gate@relay.test",
+            "--jump-password-env",
+            "RELAY_PASS",
+            "--jump-relay",
+        ])
+        .expect("valid")
+        .options;
+        assert!(options.jump_relay);
+        assert_eq!(options.jump_password_env.as_deref(), Some("RELAY_PASS"));
     }
 
     #[test]
@@ -1367,6 +1390,7 @@ mod tests {
                 "P",
             ],
             &["ls", "x", "--jump-agent"],
+            &["ls", "x", "--jump-relay"],
             &["ls", "x", "--jump-passphrase-env", "P"],
             &[
                 "ls",
@@ -1415,6 +1439,7 @@ mod tests {
             "--jump-passphrase-env",
             "--jump-password-env",
             "--jump-agent",
+            "--jump-relay",
             "--proxy ",
             "--proxy-user",
             "--proxy-password-env",

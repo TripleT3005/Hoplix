@@ -18,7 +18,7 @@ Hoplix is a file transfer client for Windows and Linux, written in Rust with [ic
 </p>
 
 ### Features
-- SFTP, SCP, FTP, FTPS (explicit and implicit TLS), WebDAV and S3 (Amazon S3 and compatible), with SSH agent, one-time codes and other SSH sign-in questions, jump host and SOCKS5 or HTTP proxy
+- SFTP, SCP, FTP, FTPS (explicit and implicit TLS), WebDAV and S3 (Amazon S3 and compatible), with SSH agent, one-time codes and other SSH sign-in questions, jump host or SSH relay and SOCKS5 or HTTP proxy
 - Site manager with folders, export and import; passwords in the system keyring or a file encrypted with a master password
 - Transfer queue with resume, parallel and speed limits, a history and optional checksum checks
 - Compare and synchronise folders, locally and on servers
@@ -153,6 +153,7 @@ Hoplix has no telemetry: it connects only to the servers you enter and, for the 
 - **S3:** HTTPS requests to your endpoint or `s3.<region>.amazonaws.com`, signed with AWS Signature Version 4; the access key ID is sent, the secret access key never.
 - **Proxy:** Hoplix connects only to the proxy, which sees your IP address, the target server and the amount of data; the proxy sign-in is readable, encrypted protocols stay encrypted.
 - **Jump host:** gets your sign-in for it and sees the target's host name and port, but cannot read your files or your sign-in at the target.
+- **SSH relay:** ends the encryption itself, gets both passwords and can read the files you transfer; use one only if you trust its operator.
 - **SSH agent:** Hoplix asks the local agent only for its public keys and a signature for the sign-in.
 - **Keeping a server folder up to date:** reads only the chosen local folder and uploads changes to the server of that tab; there are no other network accesses.
 - **Stored locally:** settings, sites, bookmarks, known hosts and trusted certificates, and, if turned on, recent connections, unfinished transfers and the transfer history, all without passwords. Passwords are saved only with *Save password*, in the Windows Credential Manager, the Linux system keyring or the encrypted `secrets.vault`. Nothing of this is sent anywhere.
@@ -198,7 +199,7 @@ Hoplix ist ein Client zur Dateiübertragung für Windows und Linux, geschrieben 
 </p>
 
 ### Funktionen
-- SFTP, SCP, FTP, FTPS (explizites und implizites TLS), WebDAV und S3 (Amazon S3 und kompatible), mit SSH-Agent, Einmalcodes und anderen SSH-Anmeldefragen, Jump-Host und SOCKS5- oder HTTP-Proxy
+- SFTP, SCP, FTP, FTPS (explizites und implizites TLS), WebDAV und S3 (Amazon S3 und kompatible), mit SSH-Agent, Einmalcodes und anderen SSH-Anmeldefragen, Jump-Host oder SSH-Relay und SOCKS5- oder HTTP-Proxy
 - Serververwaltung mit Ordnern, Export und Import; Passwörter im Schlüsselbund des Systems oder in einer mit einem Master-Passwort verschlüsselten Datei
 - Übertragungswarteschlange mit Fortsetzen, Parallel- und Tempolimits, Verlauf und optionaler Prüfsummenprüfung
 - Ordner vergleichen und synchronisieren, lokal und auf Servern
@@ -334,6 +335,7 @@ Hoplix hat keine Telemetrie: Es verbindet sich nur mit den Servern, die du eingi
 - **S3:** HTTPS-Anfragen an deinen Endpunkt oder `s3.<Region>.amazonaws.com`, signiert mit AWS Signature Version 4; die Zugriffsschlüssel-ID wird gesendet, der geheime Zugriffsschlüssel nie.
 - **Proxy:** Hoplix verbindet sich nur mit dem Proxy, der deine IP-Adresse, den Zielserver und die Datenmenge sieht; die Proxy-Anmeldung ist lesbar, verschlüsselte Protokolle bleiben verschlüsselt.
 - **Jump-Host:** bekommt deine Anmeldung für ihn und sieht Hostnamen und Port des Ziels, kann aber weder deine Dateien noch deine Anmeldung am Ziel lesen.
+- **SSH-Relay:** beendet die Verschlüsselung selbst, bekommt beide Passwörter und kann die übertragenen Dateien lesen; nutze eines nur, wenn du seinem Betreiber vertraust.
 - **SSH-Agent:** Hoplix fragt den lokalen Agenten nur nach seinen öffentlichen Schlüsseln und einer Signatur für die Anmeldung.
 - **Server-Ordner aktuell halten:** liest nur den gewählten lokalen Ordner und lädt Änderungen auf den Server dieses Tabs hoch; weitere Netzwerkzugriffe gibt es dabei nicht.
 - **Lokal gespeichert:** Einstellungen, Server, Lesezeichen, bekannte Hosts und vertraute Zertifikate sowie, falls eingeschaltet, letzte Verbindungen, unfertige Übertragungen und der Übertragungsverlauf, alles ohne Passwörter. Passwörter werden nur mit *Passwort speichern* gespeichert, in der Windows-Anmeldeinformationsverwaltung, im Schlüsselbund des Systems unter Linux oder in der verschlüsselten `secrets.vault`. Nichts davon wird irgendwohin gesendet.

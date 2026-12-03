@@ -43,6 +43,7 @@ fn routed_site(name: &str) -> Site {
             auth: SiteAuth::Password,
             key_path: String::new(),
             save_secret: true,
+            relay: false,
         }),
         proxy: Some(SiteProxy {
             kind: ProxyKind::Socks5,
@@ -189,7 +190,7 @@ fn jump_host_keys_are_confirmed_before_the_target() {
     open_connect_page(&mut harness);
     harness.fill("Password", password());
     open_route_area(&mut harness);
-    harness.click("Connect through an SSH jump host");
+    harness.click("Connect through an SSH jump host or relay");
     harness.fill("Jump host", JUMP);
     harness.fill("Jump host user", "hop");
     harness.fill("Jump host password", password());
@@ -261,7 +262,7 @@ fn a_jump_host_and_target_with_the_same_key_are_confirmed_separately() {
     harness.fill("User name", "demo");
     harness.fill("Password", password());
     open_route_area(&mut harness);
-    harness.click("Connect through an SSH jump host");
+    harness.click("Connect through an SSH jump host or relay");
     harness.fill("Jump host", &jump);
     harness.fill("Jump host user", "hop");
     harness.fill("Jump host password", password());
@@ -317,7 +318,7 @@ fn jump_host_fields_are_checked_and_failures_name_the_hop() {
     open_connect_page(&mut harness);
     harness.fill("Password", password());
     open_route_area(&mut harness);
-    harness.click("Connect through an SSH jump host");
+    harness.click("Connect through an SSH jump host or relay");
     submit(&mut harness);
     assert!(harness.has("Enter the address of the jump host."));
     harness.fill("Jump host", JUMP);
@@ -346,7 +347,7 @@ fn jump_host_fields_are_checked_and_failures_name_the_hop() {
     ));
 
     harness.pick("Protocol", 1);
-    assert!(!harness.has("Connect through an SSH jump host"));
+    assert!(!harness.has("Connect through an SSH jump host or relay"));
     harness.fill("Password", password());
     harness.key(Named::Enter);
     assert_eq!(harness.app.page, Page::Browser);
@@ -358,6 +359,35 @@ fn jump_host_fields_are_checked_and_failures_name_the_hop() {
 }
 
 // Proxies
+
+#[test]
+fn relays_are_chosen_on_the_connect_page_and_get_their_own_password() {
+    let mut harness = start("relay", &[JUMP], Vec::new());
+    open_connect_page(&mut harness);
+    harness.fill("Password", password());
+    open_route_area(&mut harness);
+    harness.click("Connect through an SSH jump host or relay");
+    harness.pick_of("Type", 1, 2);
+    assert!(harness.app.connect_form.jump.relay);
+    fill_revealed(&mut harness, "Relay", JUMP);
+    fill_revealed(&mut harness, "Relay user", "gate");
+    fill_revealed(&mut harness, "Relay password", password());
+    assert!(harness.contains("signs in to the relay as gate,demo@inner.example.test."));
+    submit(&mut harness);
+    assert_eq!(harness.app.page, Page::Browser);
+    let route = route_used_by(&harness.root.remote()).expect("no connection was made");
+    assert!(route.jump_hosts.is_empty());
+    let relay = route.relay.expect("no relay");
+    assert_eq!(relay.host, JUMP);
+    assert_eq!(relay.username, "gate");
+    assert_eq!(
+        relay.authentication,
+        Authentication::Password(password().to_string())
+    );
+    let recent = fs::read_to_string(harness.root.config().join(RECENT_FILE)).expect("recent");
+    assert!(recent.contains("jump_relay = true"));
+    assert!(!recent.contains(password()));
+}
 
 #[test]
 fn proxy_errors_and_sign_in_are_shown() {
@@ -489,7 +519,7 @@ fn jump_hosts_and_proxies_are_saved_with_the_site_and_removed_with_it() {
     harness.scroll(EDITOR_SCROLL_ID, 0.0);
     harness.fill("Password", password());
     harness.click("Save password");
-    click_revealed(&mut harness, "Connect through an SSH jump host");
+    click_revealed(&mut harness, "Connect through an SSH jump host or relay");
     fill_revealed(&mut harness, "Jump host", JUMP);
     fill_revealed(&mut harness, "Jump host user", "hop");
     fill_revealed(&mut harness, "Jump host password", password());
@@ -512,6 +542,7 @@ fn jump_hosts_and_proxies_are_saved_with_the_site_and_removed_with_it() {
             auth: SiteAuth::Password,
             key_path: String::new(),
             save_secret: true,
+            relay: false,
         })
     );
     assert_eq!(
@@ -579,8 +610,7 @@ fn unticking_save_password_forgets_the_route_secrets() {
             .as_ref()
             .is_some_and(|form| form.had_jump_secret)
     );
-    let checkboxes = harness.find_all("Save password");
-    harness.click_at(checkboxes.last().expect("save checkbox").center());
+    click_save_below(&mut harness, "Jump host password");
     click_revealed(&mut harness, "Save");
     let saved = stored(&harness).get(&id).cloned().expect("site");
     assert!(!saved.jump.expect("jump").save_secret);

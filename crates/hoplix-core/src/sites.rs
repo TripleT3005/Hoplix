@@ -138,17 +138,19 @@ impl Site {
     }
 
     pub fn route(&self, jump_secret: Option<String>, proxy_secret: Option<String>) -> Route {
-        Route {
+        let mut route = Route {
             proxy: self
                 .proxy
                 .as_ref()
                 .map(|proxy| proxy.to_proxy(proxy_secret)),
-            jump_hosts: self
-                .active_jump()
-                .map(|jump| jump.to_jump_host(jump_secret))
-                .into_iter()
-                .collect(),
+            ..Route::default()
+        };
+        match self.active_jump() {
+            Some(jump) if jump.relay => route.relay = Some(jump.to_relay(jump_secret)),
+            Some(jump) => route.jump_hosts.push(jump.to_jump_host(jump_secret)),
+            None => {}
         }
+        route
     }
 
     pub fn saved_secret_names(&self) -> Vec<String> {
@@ -648,6 +650,7 @@ max_transfers = 0
             auth: SiteAuth::KeyFile,
             key_path: "C:\\keys\\hop".to_string(),
             save_secret: true,
+            relay: false,
         });
         inner.proxy = Some(SiteProxy {
             kind: ProxyKind::Http,
@@ -698,6 +701,44 @@ max_transfers = 0
 
         list.upsert(inner.clone());
         let copy = list.duplicate(&inner.id, "Copy").expect("copied");
+        assert!(copy.saved_secret_names().is_empty());
+    }
+
+    #[test]
+    fn relays_round_trip_and_become_the_relay_of_the_route() {
+        let mut list = SiteList::default();
+        let mut inner = site("Relayed", "");
+        inner.jump = Some(SiteJump {
+            host: "relay.test".to_string(),
+            port: 22,
+            username: "gate".to_string(),
+            auth: SiteAuth::Password,
+            key_path: String::new(),
+            save_secret: true,
+            relay: true,
+        });
+        list.upsert(inner.clone());
+        let text = list.to_text();
+        assert!(text.contains("jump_relay = true"));
+        assert_eq!(SiteList::parse(&text).get(&inner.id), Some(&inner));
+        assert!(
+            inner
+                .saved_secret_names()
+                .contains(&jump_secret_name(&inner.id, 0))
+        );
+
+        let secret = test_password();
+        let route = inner.route(Some(secret.clone()), None);
+        assert!(route.jump_hosts.is_empty());
+        let relay = route.relay.expect("no relay");
+        assert_eq!(relay.label(), "gate@relay.test");
+        assert_eq!(relay.authentication, Authentication::Password(secret));
+
+        inner.protocol = Protocol::Ftp;
+        assert!(inner.route(None, None).is_direct());
+
+        let copy = list.duplicate(&inner.id, "Copy").expect("copied");
+        assert!(copy.jump.as_ref().is_some_and(|jump| jump.relay));
         assert!(copy.saved_secret_names().is_empty());
     }
 

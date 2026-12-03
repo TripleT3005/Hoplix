@@ -14,8 +14,8 @@ use hoplix_core::{
     ComparedEntry, ConflictPolicy, ConnectionOptions, ConnectionParams, DEFAULT_PARALLELISM, Entry,
     Error, ErrorKind, ExportError, ExportFile, ExportScope, FileSystem, HostKeyApprover,
     HostKeyTrust, JobId, JobOptions, JobSnapshot, JobStatus, JumpHost, Keyring, LocalFileSystem,
-    PROMPT_UNAVAILABLE, Pattern, PermissionChange, ProxyCredentials, Reader, RetryPolicy, Route,
-    SERVER_CLOSED, Search, SecretBackend, SharedPrompter, Side, Site, SiteExport, SiteList,
+    PROMPT_UNAVAILABLE, Pattern, PermissionChange, ProxyCredentials, Reader, Relay, RetryPolicy,
+    Route, SERVER_CLOSED, Search, SecretBackend, SharedPrompter, Side, Site, SiteExport, SiteList,
     SortKey, SortOrder, SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode,
     SyncOptions, SyncPlan, TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault,
     Verification, WatchChange, WatchOptions, Watcher, Writer, can_resume, config_dir,
@@ -1477,16 +1477,29 @@ fn route(options: &Options) -> Result<Route, String> {
         }
         None => None,
     };
-    let jump_hosts = match &options.jump {
-        Some(jump) => vec![JumpHost {
-            host: jump.host.clone(),
-            port: jump.port,
-            username: jump.username.clone(),
-            authentication: jump_authentication(options)?,
-        }],
-        None => Vec::new(),
+    let mut route = Route {
+        proxy,
+        ..Route::default()
     };
-    Ok(Route { proxy, jump_hosts })
+    if let Some(jump) = &options.jump {
+        let authentication = jump_authentication(options)?;
+        if options.jump_relay {
+            route.relay = Some(Relay {
+                host: jump.host.clone(),
+                port: jump.port,
+                username: jump.username.clone(),
+                authentication,
+            });
+        } else {
+            route.jump_hosts.push(JumpHost {
+                host: jump.host.clone(),
+                port: jump.port,
+                username: jump.username.clone(),
+                authentication,
+            });
+        }
+    }
+    Ok(route)
 }
 
 fn jump_authentication(options: &Options) -> Result<Authentication, String> {

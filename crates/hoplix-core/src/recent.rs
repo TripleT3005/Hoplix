@@ -396,6 +396,7 @@ mod tests {
             auth: SiteAuth::KeyFile,
             key_path: "C:\\keys\\hop".to_string(),
             save_secret: true,
+            relay: false,
         };
         let proxy = SiteProxy {
             kind: crate::ProxyKind::Http,

@@ -285,6 +285,7 @@ mod tests {
                 auth: crate::SiteAuth::Password,
                 key_path: String::new(),
                 save_secret: true,
+                relay: false,
             }),
             Some(SiteProxy {
                 kind: crate::ProxyKind::Socks5,

@@ -537,6 +537,31 @@ fn jump_fields<'a>(
     if !jump.enabled {
         return fields;
     }
+    let kinds: Vec<Choice<bool>> = [false, true]
+        .into_iter()
+        .map(|value| Choice {
+            value,
+            label: strings
+                .get(if value {
+                    "connect.jump.kind.relay"
+                } else {
+                    "connect.jump.kind.jump"
+                })
+                .to_string(),
+        })
+        .collect();
+    let selected_kind = kinds.iter().find(|c| c.value == jump.relay).cloned();
+    fields.push(setting(
+        strings.get("connect.jump.kind"),
+        pick_list(kinds, selected_kind, move |choice| {
+            wrap(Field::Jump(JumpField::Relay(choice.value)))
+        })
+        .width(Length::Fill)
+        .into(),
+    ));
+    let label = |jump_key: &'a str, relay_key: &'a str| {
+        strings.get(if jump.relay { relay_key } else { jump_key })
+    };
     let input = |placeholder: &str, value: &str, build: fn(String) -> JumpField| {
         text_input(placeholder, value)
             .on_input_maybe(enabled.then_some(move |value| wrap(Field::Jump(build(value)))))
@@ -554,7 +579,7 @@ fn jump_fields<'a>(
     let selected = methods.iter().find(|c| c.value == jump.method).cloned();
     let default_port = JumpHost::DEFAULT_PORT.to_string();
     fields.push(setting(
-        strings.get("connect.jump.host"),
+        label("connect.jump.host", "connect.relay.host"),
         row![
             input(
                 strings.get("connect.jump.host"),
@@ -567,7 +592,7 @@ fn jump_fields<'a>(
         .into(),
     ));
     fields.push(setting(
-        strings.get("connect.jump.username"),
+        label("connect.jump.username", "connect.relay.username"),
         input(
             strings.get("connect.username"),
             &jump.username,
@@ -575,8 +600,14 @@ fn jump_fields<'a>(
         )
         .into(),
     ));
+    if jump.relay {
+        let login = relay_login(form);
+        fields.push(hint(
+            strings.format("connect.relay.hint", &[("login", &login)]),
+        ));
+    }
     fields.push(setting(
-        strings.get("connect.jump.method"),
+        label("connect.jump.method", "connect.relay.method"),
         pick_list(methods, selected, move |choice| {
             wrap(Field::Jump(JumpField::Method(choice.value)))
         })
@@ -586,7 +617,7 @@ fn jump_fields<'a>(
     let save_label = match jump.method {
         AuthMethod::Password => {
             fields.push(setting(
-                strings.get("connect.jump.password"),
+                label("connect.jump.password", "connect.relay.password"),
                 input(
                     secret_placeholder("connect.password"),
                     &jump.password,
@@ -599,7 +630,7 @@ fn jump_fields<'a>(
         }
         AuthMethod::KeyFile => {
             fields.push(setting(
-                strings.get("connect.jump.key_path"),
+                label("connect.jump.key_path", "connect.relay.key_path"),
                 input(
                     strings.get("connect.key_path"),
                     &jump.key_path,
@@ -608,7 +639,7 @@ fn jump_fields<'a>(
                 .into(),
             ));
             fields.push(setting(
-                strings.get("connect.jump.passphrase"),
+                label("connect.jump.passphrase", "connect.relay.passphrase"),
                 input(
                     secret_placeholder("connect.passphrase"),
                     &jump.passphrase,
@@ -745,7 +776,27 @@ fn indented_checkbox<'a>(
     .into()
 }
 
-pub fn hint(content: &str) -> Element<'_, Message> {
+fn relay_login(form: &ConnectForm) -> String {
+    let host = form.host.trim();
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    let port = form.port.trim();
+    let port = if port.is_empty() || port == JumpHost::DEFAULT_PORT.to_string() {
+        String::new()
+    } else {
+        format!(":{port}")
+    };
+    format!(
+        "{},{}@{host}{port}",
+        form.jump.username.trim(),
+        form.username.trim()
+    )
+}
+
+pub fn hint<'a>(content: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     row![
         Space::new().width(LABEL_WIDTH),
         text(content).size(HINT_SIZE).width(Length::Fill),
