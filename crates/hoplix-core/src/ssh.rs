@@ -468,7 +468,7 @@ pub(crate) fn host_key_check(
         port: hop.port,
         known_hosts: known_hosts.to_path_buf(),
         trusted: trusted.to_vec(),
-        hop: (!hop.is_target).then(|| hop.label.clone()),
+        hop: (!hop.is_target || hop.next.is_some()).then(|| hop.label.clone()),
         approver,
         rejection: Arc::clone(&rejection),
         accepted: Arc::clone(&accepted),
@@ -1184,6 +1184,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn unknown_relay_keys_name_the_relay() {
+        let (params, _) = routed();
+        let route = Route {
+            relay: Some(crate::Relay {
+                host: JUMP.to_string(),
+                port: 22,
+                username: "gate".to_string(),
+                authentication: Authentication::Agent,
+            }),
+            ..Route::default()
+        };
+        let hops = hops(&params, &route);
+        assert_eq!(hops.len(), 1);
+        let (mut check, ..) = host_key_check(&hops[0], &known_hosts("relay-key"), &[], None);
+        let error = check.check(&shared_key()).expect_err("trusted");
+        assert_eq!(error.kind(), ErrorKind::UnknownHostKey);
+        assert_eq!(error.hop(), Some(format!("gate@{JUMP}").as_str()));
     }
 
     fn server_key() -> russh::keys::PrivateKey {

@@ -57,11 +57,13 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             certificate,
             host,
             jump,
+            relay,
             ..
         } => (
             strings
                 .get(match (*certificate, *jump) {
                     (true, _) => "certificate.title",
+                    (false, true) if *relay => "hostkey.relay_title",
                     (false, true) => "hostkey.jump_title",
                     (false, false) => "hostkey.title",
                 })
@@ -70,6 +72,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
                 text(strings.format(
                     match (*certificate, *jump) {
                         (true, _) => "certificate.text",
+                        (false, true) if *relay => "hostkey.relay_text",
                         (false, true) => "hostkey.jump_text",
                         (false, false) => "hostkey.text",
                     },

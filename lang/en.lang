@@ -189,6 +189,8 @@ hostkey.always = Always trust
 hostkey.cancel = Cancel
 hostkey.jump_title = Unknown jump host
 hostkey.jump_text = Hoplix has not connected to the jump host {host} before. Only continue if this fingerprint matches the jump host's key:
+hostkey.relay_title = Unknown relay
+hostkey.relay_text = Hoplix has not connected to the relay {host} before. Only continue if this fingerprint matches the relay's key:
 
 # Sign-in prompts
 prompt.title = {host} asks for sign-in details

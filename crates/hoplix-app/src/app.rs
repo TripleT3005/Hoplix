@@ -135,6 +135,7 @@ pub enum Dialog {
         certificate: bool,
         host: String,
         jump: bool,
+        relay: bool,
         address: HostAddress,
         upload: Option<Box<CopyIdDialog>>,
     },
@@ -1614,6 +1615,7 @@ pub(crate) fn host_key_dialog(
             .hop()
             .map_or_else(|| form.host.trim().to_string(), str::to_string),
         jump: error.hop().is_some(),
+        relay: error.hop().is_some() && form.uses_jump() && form.jump.relay,
         address: pending.address,
         upload,
     }
@@ -1804,6 +1806,7 @@ mod tests {
                 certificate: false,
                 host: String::new(),
                 jump: false,
+                relay: false,
                 address: HostAddress::new("host.test", 22),
                 upload: None,
             })
@@ -1821,6 +1824,7 @@ mod tests {
                 certificate: true,
                 host: String::new(),
                 jump: false,
+                relay: false,
                 address: HostAddress::new("host.test", 990),
                 upload: None,
             })

@@ -125,6 +125,7 @@ fn unknown_host_keys_can_be_trusted_once() {
             certificate: false,
             host: HOST.to_string(),
             jump: false,
+            relay: false,
             address: HostAddress::new(HOST, 22),
             upload: None,
         })

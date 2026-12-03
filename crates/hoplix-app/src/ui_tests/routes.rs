@@ -202,6 +202,7 @@ fn jump_host_keys_are_confirmed_before_the_target() {
             certificate: false,
             host: format!("hop@{JUMP}"),
             jump: true,
+            relay: false,
             address: HostAddress::new(JUMP, 22),
             upload: None,
         })
@@ -216,6 +217,7 @@ fn jump_host_keys_are_confirmed_before_the_target() {
             certificate: false,
             host: HOST.to_string(),
             jump: false,
+            relay: false,
             address: HostAddress::new(HOST, 22),
             upload: None,
         })
@@ -274,6 +276,7 @@ fn a_jump_host_and_target_with_the_same_key_are_confirmed_separately() {
             certificate: false,
             host: format!("hop@{jump}"),
             jump: true,
+            relay: false,
             address: HostAddress::new(&jump, 22),
             upload: None,
         })
@@ -287,6 +290,7 @@ fn a_jump_host_and_target_with_the_same_key_are_confirmed_separately() {
             certificate: false,
             host: target.clone(),
             jump: false,
+            relay: false,
             address: HostAddress::new(&target, 22),
             upload: None,
         })
@@ -362,7 +366,7 @@ fn jump_host_fields_are_checked_and_failures_name_the_hop() {
 
 #[test]
 fn relays_are_chosen_on_the_connect_page_and_get_their_own_password() {
-    let mut harness = start("relay", &[JUMP], Vec::new());
+    let mut harness = start("relay", &[], Vec::new());
     open_connect_page(&mut harness);
     harness.fill("Password", password());
     open_route_area(&mut harness);
@@ -374,6 +378,22 @@ fn relays_are_chosen_on_the_connect_page_and_get_their_own_password() {
     fill_revealed(&mut harness, "Relay password", password());
     assert!(harness.contains("signs in to the relay as gate,demo@inner.example.test."));
     submit(&mut harness);
+    assert_eq!(
+        harness.app.dialog,
+        Some(Dialog::HostKey {
+            fingerprint: fingerprint(JUMP),
+            certificate: false,
+            host: format!("gate@{JUMP}"),
+            jump: true,
+            relay: true,
+            address: HostAddress::new(JUMP, 22),
+            upload: None,
+        })
+    );
+    assert!(harness.has("Unknown relay"));
+    assert!(harness.contains(&format!("the relay gate@{JUMP}")));
+    harness.click("Trust once");
+    assert!(harness.app.dialog.is_none());
     assert_eq!(harness.app.page, Page::Browser);
     let route = route_used_by(&harness.root.remote()).expect("no connection was made");
     assert!(route.jump_hosts.is_empty());

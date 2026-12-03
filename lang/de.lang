@@ -190,6 +190,8 @@ hostkey.always = Immer vertrauen
 hostkey.cancel = Abbrechen
 hostkey.jump_title = Unbekannter Jump-Host
 hostkey.jump_text = Hoplix war noch nie mit dem Jump-Host {host} verbunden. Fahre nur fort, wenn dieser Fingerabdruck zum Schlüssel des Jump-Hosts passt:
+hostkey.relay_title = Unbekanntes Relay
+hostkey.relay_text = Hoplix war noch nie mit dem Relay {host} verbunden. Fahre nur fort, wenn dieser Fingerabdruck zum Schlüssel des Relays passt:
 
 # Sign-in prompts
 prompt.title = {host} fragt nach Anmeldedaten

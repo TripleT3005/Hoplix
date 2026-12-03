@@ -389,7 +389,8 @@ fn connect(
             trusted,
             ErrorKind::UnknownHostKey,
             ErrorKind::HostKeyChanged,
-        )?;
+        )
+        .map_err(|error| error.at_hop(relay.label()))?;
         sign_in(&relay.authentication, &relay.username, &relay.label())?;
     }
     if params.host.starts_with("offline.") {
