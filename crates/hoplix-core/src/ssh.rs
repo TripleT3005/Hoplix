@@ -973,6 +973,112 @@ mod tests {
         }
     }
 
+    struct TwoPasswords {
+        first: String,
+        second: String,
+        passed_first: bool,
+    }
+
+    impl russh::server::Handler for TwoPasswords {
+        type Error = russh::Error;
+
+        async fn auth_password(
+            &mut self,
+            _user: &str,
+            password: &str,
+        ) -> std::result::Result<russh::server::Auth, Self::Error> {
+            if !self.passed_first && password == self.first {
+                self.passed_first = true;
+                return Ok(russh::server::Auth::Reject {
+                    proceed_with_methods: Some(russh::MethodSet::from(&[MethodKind::Password][..])),
+                    partial_success: true,
+                });
+            }
+            if self.passed_first && password == self.second {
+                return Ok(russh::server::Auth::Accept);
+            }
+            Ok(russh::server::Auth::reject())
+        }
+    }
+
+    struct Typed {
+        answer: String,
+        asked: Mutex<Vec<crate::PromptRequest>>,
+    }
+
+    impl Prompter for Typed {
+        fn answer(&self, request: PromptRequest) -> BoxFuture<'_, Option<Vec<String>>> {
+            self.asked.lock().expect("poisoned").push(request);
+            let answer = self.answer.clone();
+            Box::pin(async move { Some(vec![answer]) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_relay_with_two_passwords_signs_in() {
+        let key = server_key();
+        let trusted_fingerprint = fingerprint(key.public_key());
+        let first = crate::test_support::test_password();
+        let second = crate::test_support::test_password();
+        let config = Arc::new(russh::server::Config {
+            keys: vec![key],
+            methods: russh::MethodSet::from(&[MethodKind::Password][..]),
+            auth_rejection_time: Duration::ZERO,
+            auth_rejection_time_initial: Some(Duration::ZERO),
+            ..russh::server::Config::default()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binding failed");
+        let port = listener.local_addr().expect("no address").port();
+        let server = TwoPasswords {
+            first: first.clone(),
+            second: second.clone(),
+            passed_first: false,
+        };
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accepting failed");
+            let session = russh::server::run_stream(config, stream, server)
+                .await
+                .expect("the server did not start");
+            let _ = session.await;
+        });
+        let params = ConnectionParams {
+            protocol: Protocol::Sftp,
+            host: TARGET.to_string(),
+            port,
+            username: "relay,demo@files.example.test".to_string(),
+            authentication: Authentication::Password(first),
+        };
+        let trust = HostKeyTrust {
+            address: HostAddress::new(TARGET, port),
+            fingerprint: trusted_fingerprint,
+            remember: false,
+        };
+        let typed = Arc::new(Typed {
+            answer: second,
+            asked: Mutex::new(Vec::new()),
+        });
+        let prompter: SharedPrompter = Arc::clone(&typed) as SharedPrompter;
+        let result = SshTarget::connect(
+            &params,
+            &Route::default(),
+            &ConnectionOptions::default(),
+            &known_hosts("two-passwords"),
+            &[trust],
+            Some(prompter),
+            None,
+        )
+        .await;
+        assert!(result.is_ok(), "{:?}", result.err());
+        let asked = typed.asked.lock().expect("poisoned");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(
+            asked[0].fields[0].text,
+            format!("relay,demo@files.example.test@{TARGET}:{port}'s password:")
+        );
+    }
+
     fn server_key() -> russh::keys::PrivateKey {
         let pair = russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[7; 32]);
         russh::keys::PrivateKey::new(
