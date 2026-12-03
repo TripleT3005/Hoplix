@@ -96,7 +96,8 @@ pub use rename::{
     undo_steps,
 };
 pub use route::{
-    JumpHost, Route, connect_via, connect_via_approving, connect_via_prompting, connect_via_with,
+    JumpHost, Relay, Route, connect_via, connect_via_approving, connect_via_prompting,
+    connect_via_with,
 };
 pub use s3::{S3_DEFAULT_REGION, S3FileSystem, S3Options, is_valid_bucket};
 pub use scp::{SCP_NO_RESUME, ScpFileSystem};

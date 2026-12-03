@@ -381,6 +381,18 @@ fn connect(
         sign_in(&jump.authentication, &jump.username, &label)
             .map_err(|error| error.at_hop(label.clone()))?;
     }
+    if let Some(relay) = &route.relay {
+        check_host_key(
+            &trust_store.known_hosts,
+            &relay.host,
+            relay.port,
+            trusted,
+            ErrorKind::UnknownHostKey,
+            ErrorKind::HostKeyChanged,
+        )
+        .map_err(|error| error.at_hop(relay.label()))?;
+        sign_in(&relay.authentication, &relay.username, &relay.label())?;
+    }
     if params.host.starts_with("offline.") {
         return Err(Error::new(ErrorKind::ConnectionFailed, params.host.clone()));
     }
@@ -394,6 +406,7 @@ fn connect(
             route: route.clone(),
         });
     let known = match params.protocol {
+        Protocol::Sftp | Protocol::Scp if route.relay.is_some() => None,
         Protocol::Sftp | Protocol::Scp => Some((
             &trust_store.known_hosts,
             ErrorKind::UnknownHostKey,

@@ -21,10 +21,19 @@ pub struct JumpHost {
     pub authentication: Authentication,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Relay {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub authentication: Authentication,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Route {
     pub proxy: Option<Proxy>,
     pub jump_hosts: Vec<JumpHost>,
+    pub relay: Option<Relay>,
 }
 
 // Jump hosts
@@ -33,24 +42,50 @@ impl JumpHost {
     pub const DEFAULT_PORT: u16 = 22;
 
     pub fn label(&self) -> String {
-        let host = if self.host.contains(':') {
-            format!("[{}]", self.host)
-        } else {
-            self.host.clone()
-        };
-        if self.port == Self::DEFAULT_PORT {
-            format!("{}@{host}", self.username)
-        } else {
-            format!("{}@{host}:{}", self.username, self.port)
-        }
+        ssh_label(&self.username, &self.host, self.port)
+    }
+}
+
+// Relays
+
+impl Relay {
+    pub fn label(&self) -> String {
+        ssh_label(&self.username, &self.host, self.port)
+    }
+
+    pub fn login(&self, target: &ConnectionParams) -> String {
+        format!(
+            "{},{}",
+            self.username,
+            ssh_label(&target.username, &target.host, target.port)
+        )
+    }
+}
+
+fn ssh_label(username: &str, host: &str, port: u16) -> String {
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    if port == JumpHost::DEFAULT_PORT {
+        format!("{username}@{host}")
+    } else {
+        format!("{username}@{host}:{port}")
     }
 }
 
 // Routes
 
 impl Route {
+    pub const SSH_ONLY: &str = "jump hosts and SSH relays only work with SFTP and SCP";
+
     pub fn is_direct(&self) -> bool {
-        self.proxy.is_none() && self.jump_hosts.is_empty()
+        self.proxy.is_none() && !self.uses_ssh()
+    }
+
+    pub fn uses_ssh(&self) -> bool {
+        !self.jump_hosts.is_empty() || self.relay.is_some()
     }
 }
 
@@ -130,11 +165,8 @@ pub async fn connect_via_approving(
             Ok(Arc::new(file_system))
         }
         Protocol::Ftp | Protocol::FtpsExplicit | Protocol::FtpsImplicit => {
-            if !route.jump_hosts.is_empty() {
-                return Err(Error::new(
-                    ErrorKind::Other,
-                    "jump hosts only work with SFTP and SCP",
-                ));
+            if route.uses_ssh() {
+                return Err(Error::new(ErrorKind::Other, Route::SSH_ONLY));
             }
             let file_system = FtpFileSystem::connect_via_with(
                 params,
@@ -151,11 +183,8 @@ pub async fn connect_via_approving(
             Ok(Arc::new(file_system))
         }
         Protocol::WebDav | Protocol::WebDavs => {
-            if !route.jump_hosts.is_empty() {
-                return Err(Error::new(
-                    ErrorKind::Other,
-                    "jump hosts only work with SFTP",
-                ));
+            if route.uses_ssh() {
+                return Err(Error::new(ErrorKind::Other, Route::SSH_ONLY));
             }
             let file_system = WebDavFileSystem::connect(
                 params,
@@ -172,11 +201,8 @@ pub async fn connect_via_approving(
             Ok(Arc::new(file_system))
         }
         Protocol::S3 => {
-            if !route.jump_hosts.is_empty() {
-                return Err(Error::new(
-                    ErrorKind::Other,
-                    "jump hosts only work with SFTP",
-                ));
+            if route.uses_ssh() {
+                return Err(Error::new(ErrorKind::Other, Route::SSH_ONLY));
             }
             let host = if params.host.trim().is_empty() {
                 options.s3.default_endpoint()
@@ -243,6 +269,7 @@ mod tests {
                 }),
             }),
             jump_hosts: vec![jump(22, Authentication::Password(jump_password.clone()))],
+            relay: None,
         };
         let output = format!("{route:?}");
         assert!(!output.contains(&jump_password));
@@ -264,6 +291,7 @@ mod tests {
         let route = Route {
             proxy: None,
             jump_hosts: vec![jump(22, Authentication::Agent)],
+            relay: None,
         };
         let directory = std::env::temp_dir();
         let trust_store = TrustStore {
@@ -273,6 +301,44 @@ mod tests {
         let error = connect_via(&params, &route, &trust_store, &[])
             .await
             .expect_err("refused");
-        assert_eq!(error.detail(), "jump hosts only work with SFTP and SCP");
+        assert_eq!(error.detail(), Route::SSH_ONLY);
+
+        let route = Route {
+            relay: Some(relay(22)),
+            ..Route::default()
+        };
+        assert!(!route.is_direct());
+        let error = connect_via(&params, &route, &trust_store, &[])
+            .await
+            .expect_err("refused");
+        assert_eq!(error.detail(), Route::SSH_ONLY);
+    }
+
+    fn relay(port: u16) -> Relay {
+        Relay {
+            host: "relay.test".to_string(),
+            port,
+            username: "gate".to_string(),
+            authentication: Authentication::Password(test_password()),
+        }
+    }
+
+    #[test]
+    fn relays_log_in_with_the_target_in_the_user_name() {
+        let mut target = ConnectionParams {
+            protocol: Protocol::Sftp,
+            host: "files.test".to_string(),
+            port: 22,
+            username: "demo".to_string(),
+            authentication: Authentication::Password(test_password()),
+        };
+        assert_eq!(relay(22).login(&target), "gate,demo@files.test");
+        assert_eq!(relay(2200).label(), "gate@relay.test:2200");
+        target.port = 2222;
+        assert_eq!(relay(22).login(&target), "gate,demo@files.test:2222");
+        target.host = "fe80::1".to_string();
+        assert_eq!(relay(22).login(&target), "gate,demo@[fe80::1]:2222");
+        let output = format!("{:?}", relay(22));
+        assert!(output.contains("Password(***)"));
     }
 }

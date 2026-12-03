@@ -632,6 +632,7 @@ mod tests {
             auth: SiteAuth::Password,
             key_path: String::new(),
             save_secret: true,
+            relay: false,
         });
         inner.proxy = Some(SiteProxy {
             kind: ProxyKind::Socks5,

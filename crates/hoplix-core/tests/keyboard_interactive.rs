@@ -266,6 +266,7 @@ async fn jump_hosts_ask_with_their_own_name() {
             username: variable("HOPLIX_TEST_KI_USER"),
             authentication: key(),
         }],
+        relay: None,
     };
     let target = ConnectionParams {
         protocol: Protocol::Scp,

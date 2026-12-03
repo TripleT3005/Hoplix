@@ -7,6 +7,7 @@ use crate::connect_form::{AuthMethod, FormError};
 #[derive(Debug, Clone)]
 pub enum JumpField {
     Enabled(bool),
+    Relay(bool),
     Host(String),
     Port(String),
     Username(String),
@@ -30,6 +31,7 @@ pub enum ProxyField {
 #[derive(Debug, Clone, Default)]
 pub struct JumpForm {
     pub enabled: bool,
+    pub relay: bool,
     pub host: String,
     pub port: String,
     pub username: String,
@@ -58,6 +60,7 @@ impl JumpForm {
     pub fn apply(&mut self, field: JumpField) {
         match field {
             JumpField::Enabled(enabled) => self.enabled = enabled,
+            JumpField::Relay(relay) => self.relay = relay,
             JumpField::Host(host) => self.host = host,
             JumpField::Port(port) => {
                 if port.chars().all(|c| c.is_ascii_digit()) {
@@ -85,6 +88,7 @@ impl JumpForm {
         };
         Self {
             enabled: true,
+            relay: jump.relay,
             host: jump.host.clone(),
             port: if jump.port == JumpHost::DEFAULT_PORT {
                 String::new()
@@ -151,6 +155,7 @@ impl JumpForm {
                 String::new()
             },
             save_secret: self.save_password && self.uses_secret(),
+            relay: self.relay,
         })
     }
 }
@@ -290,6 +295,12 @@ mod tests {
         assert_eq!(jump.auth, SiteAuth::Agent);
         assert!(!jump.save_secret);
         assert_eq!(jump.key_path, "");
+        assert!(!jump.relay);
+
+        form.apply(JumpField::Relay(true));
+        let relay = form.to_site_jump().expect("valid");
+        assert!(relay.relay);
+        assert!(JumpForm::fill(Some(&relay)).relay);
     }
 
     #[test]

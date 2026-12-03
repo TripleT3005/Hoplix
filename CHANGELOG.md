@@ -11,6 +11,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Added
 
 - SFTP and SCP servers that accept the first password only as a first step and then ask for another one, such as some relay servers, now work: Hoplix asks for the second password in a window (`hoplix-cli` in the terminal) instead of giving up.
+- SSH relays: under *Jump host and proxy*, *Type* now offers *SSH relay* next to *SSH jump host* for relay servers that expect a user name such as *relay user,server user@server*. Hoplix builds that name, sends the relay password first and then the server password, and can save the relay password with the site. `hoplix-cli` has `--jump-relay` for the same.
 
 #### Fixed
 
@@ -21,6 +22,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Neu
 
 - SFTP- und SCP-Server, die das erste Passwort nur als ersten Schritt annehmen und danach ein weiteres verlangen, zum Beispiel manche Relay-Server, funktionieren jetzt: Hoplix fragt das zweite Passwort in einem Fenster ab (`hoplix-cli` im Terminal), statt aufzugeben.
+- SSH-Relays: Unter *Jump-Host und Proxy* bietet *Art* jetzt neben *SSH-Jump-Host* auch *SSH-Relay* für Relay-Server, die einen Benutzernamen wie *Relay-Benutzer,Server-Benutzer@Server* erwarten. Hoplix setzt diesen Namen zusammen, sendet zuerst das Relay-Passwort und danach das Serverpasswort und kann das Relay-Passwort mit dem Server speichern. `hoplix-cli` hat dafür `--jump-relay`.
 
 #### Behoben
 

@@ -294,13 +294,17 @@ impl ConnectForm {
     pub fn to_route(&self) -> Result<Route, FormError> {
         let jump = self.jump_settings()?;
         let proxy = self.proxy_settings()?;
-        Ok(Route {
+        let mut route = Route {
             proxy: proxy.map(|proxy| proxy.to_proxy(Some(self.proxy.password.clone()))),
-            jump_hosts: jump
-                .map(|jump| jump.to_jump_host(Some(self.jump.secret().to_string())))
-                .into_iter()
-                .collect(),
-        })
+            ..Route::default()
+        };
+        let secret = Some(self.jump.secret().to_string());
+        match jump {
+            Some(jump) if jump.relay => route.relay = Some(jump.to_relay(secret)),
+            Some(jump) => route.jump_hosts.push(jump.to_jump_host(secret)),
+            None => {}
+        }
+        Ok(route)
     }
 
     pub fn connection_options(&self, base: ConnectionOptions) -> ConnectionOptions {
@@ -556,8 +560,17 @@ mod tests {
                 .proxy
                 .and_then(|proxy| proxy.credentials)
                 .map(|c| c.password),
-            Some(password)
+            Some(password.clone())
         );
+
+        form.apply(Field::Jump(JumpField::Relay(true)));
+        let route = form.to_route().expect("valid");
+        assert!(route.jump_hosts.is_empty());
+        assert_eq!(
+            route.relay.map(|relay| relay.authentication),
+            Some(Authentication::Password(password.clone()))
+        );
+        form.apply(Field::Jump(JumpField::Relay(false)));
 
         form.apply(Field::Protocol(Protocol::Ftp));
         assert_eq!(form.effective_method(), AuthMethod::Password);

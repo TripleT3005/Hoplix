@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use crate::key_value::Section;
-use crate::{Authentication, JumpHost, Protocol, Proxy, ProxyCredentials, ProxyKind, SiteAuth};
+use crate::{
+    Authentication, JumpHost, Protocol, Proxy, ProxyCredentials, ProxyKind, Relay, SiteAuth,
+};
 
 // Types
 
@@ -13,6 +15,7 @@ pub struct SiteJump {
     pub auth: SiteAuth,
     pub key_path: String,
     pub save_secret: bool,
+    pub relay: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -82,6 +85,16 @@ impl SiteJump {
         }
     }
 
+    pub fn to_relay(&self, secret: Option<String>) -> Relay {
+        let jump = self.to_jump_host(secret);
+        Relay {
+            host: jump.host,
+            port: jump.port,
+            username: jump.username,
+            authentication: jump.authentication,
+        }
+    }
+
     pub fn label(&self) -> String {
         self.to_jump_host(None).label()
     }
@@ -101,18 +114,23 @@ impl SiteJump {
                 String::new()
             },
             save_secret: section.get("jump_save_secret") == Some("true"),
+            relay: section.get("jump_relay") == Some("true"),
         })
     }
 
     pub(crate) fn pairs(&self) -> Vec<(&'static str, String)> {
-        vec![
+        let mut pairs = vec![
             ("jump_host", self.host.clone()),
             ("jump_port", self.port.to_string()),
             ("jump_username", self.username.clone()),
             ("jump_auth", self.auth.key().to_string()),
             ("jump_key_path", self.key_path.clone()),
             ("jump_save_secret", self.save_secret.to_string()),
-        ]
+        ];
+        if self.relay {
+            pairs.push(("jump_relay", "true".to_string()));
+        }
+        pairs
     }
 }
 
@@ -197,6 +215,7 @@ mod tests {
             auth: SiteAuth::KeyFile,
             key_path: "C:\\keys\\hop".to_string(),
             save_secret: true,
+            relay: false,
         };
         let passphrase = test_password();
         assert_eq!(

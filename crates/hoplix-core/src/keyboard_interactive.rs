@@ -74,6 +74,13 @@ pub(crate) struct SignIn<'a> {
     pub jump: bool,
     pub password: Option<&'a str>,
     pub prompter: Option<&'a SharedPrompter>,
+    pub next: Option<NextSignIn<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct NextSignIn<'a> {
+    pub label: &'a str,
+    pub password: Option<&'a str>,
 }
 
 struct Rounds<'a> {
@@ -169,6 +176,7 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
         None => (channel.primary().await?, Last::Primary),
     };
     let mut password_used = last == Last::Password;
+    let mut next_used = false;
     for _ in 0..MAX_ROUNDS {
         let Outcome::Failure { methods, partial } = outcome else {
             return Ok(());
@@ -182,9 +190,17 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
             let saved = context
                 .password
                 .filter(|password| !password.is_empty() && !password_used);
-            let password = match saved {
-                Some(password) => password.to_string(),
-                None => ask_password(context).await?,
+            let next = context
+                .next
+                .and_then(|next| next.password)
+                .filter(|password| !password.is_empty() && !next_used);
+            let password = match (saved, next) {
+                (Some(password), _) => password.to_string(),
+                (None, Some(password)) => {
+                    next_used = true;
+                    password.to_string()
+                }
+                (None, None) => ask_password(context).await?,
             };
             password_used = true;
             rounds.autofill = None;
@@ -204,8 +220,9 @@ async fn ask_password(context: &SignIn<'_>) -> Result<String> {
             format!("{}: {PROMPT_UNAVAILABLE}", context.label),
         ));
     };
+    let owner = context.next.map_or(context.label, |next| next.label);
     let field = PromptField {
-        text: format!("{}'s password:", context.label),
+        text: format!("{owner}'s password:"),
         echo: false,
     };
     let request = PromptRequest::new(context, "", "", vec![field], false);
@@ -456,6 +473,7 @@ mod tests {
             jump: false,
             password,
             prompter: Some(prompter),
+            next: None,
         };
         super::sign_in(script, &sign_in).await
     }
@@ -698,6 +716,7 @@ mod tests {
             jump: true,
             password: None,
             prompter: None,
+            next: None,
         };
         let error = super::sign_in(&mut script, &sign_in)
             .await
@@ -724,6 +743,7 @@ mod tests {
             jump: true,
             password: None,
             prompter: Some(&prompter),
+            next: None,
         };
         assert_eq!(super::sign_in(&mut script, &sign_in).await, Ok(()));
         assert_eq!(script.calls[3], Call::Respond(Vec::new()));
@@ -845,6 +865,7 @@ mod tests {
             jump: true,
             password: Some(&first),
             prompter: None,
+            next: None,
         };
         let error = super::sign_in(&mut script, &sign_in)
             .await
