@@ -8,11 +8,19 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Added
+
+- SFTP and SCP servers that accept the first password only as a first step and then ask for another one, such as some relay servers, now work: Hoplix asks for the second password in a window (`hoplix-cli` in the terminal) instead of giving up.
+
 #### Fixed
 
 - When an SSH server or jump host ends the connection during sign-in, Hoplix now shows the server's reason and which server it was, for example the user name format a relay server expects. Before, it showed *Channel send error* or a similar internal message.
 
 ### Deutsch
+
+#### Neu
+
+- SFTP- und SCP-Server, die das erste Passwort nur als ersten Schritt annehmen und danach ein weiteres verlangen, zum Beispiel manche Relay-Server, funktionieren jetzt: Hoplix fragt das zweite Passwort in einem Fenster ab (`hoplix-cli` im Terminal), statt aufzugeben.
 
 #### Behoben
 

@@ -178,19 +178,45 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
             keyboard_attempts += 1;
             outcome = keyboard(channel, context, &mut rounds).await?;
             last = Last::Keyboard;
-        } else if partial && methods.password && !password_used {
-            let Some(password) = context.password.filter(|password| !password.is_empty()) else {
-                return Err(failed(context.label));
+        } else if partial && methods.password {
+            let saved = context
+                .password
+                .filter(|password| !password.is_empty() && !password_used);
+            let password = match saved {
+                Some(password) => password.to_string(),
+                None => ask_password(context).await?,
             };
             password_used = true;
             rounds.autofill = None;
-            outcome = channel.password(password.to_string()).await?;
+            outcome = channel.password(password).await?;
             last = Last::Password;
         } else {
             return Err(failed(context.label));
         }
     }
     Err(failed(context.label))
+}
+
+async fn ask_password(context: &SignIn<'_>) -> Result<String> {
+    let Some(prompter) = context.prompter else {
+        return Err(Error::new(
+            ErrorKind::AuthenticationFailed,
+            format!("{}: {PROMPT_UNAVAILABLE}", context.label),
+        ));
+    };
+    let field = PromptField {
+        text: format!("{}'s password:", context.label),
+        echo: false,
+    };
+    let request = PromptRequest::new(context, "", "", vec![field], false);
+    match prompter.answer(request).await {
+        Some(mut answers) if answers.len() == 1 => Ok(answers.remove(0)),
+        Some(_) => Err(failed(context.label)),
+        None => Err(Error::new(
+            ErrorKind::AuthenticationFailed,
+            format!("{}: {PROMPT_CANCELLED}", context.label),
+        )),
+    }
 }
 
 fn prefers_keyboard(password: &str, offered: Methods) -> bool {
@@ -743,6 +769,90 @@ mod tests {
             .expect_err("signed in");
         assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
         assert_eq!(script.calls, [Call::Probe, Call::Password(password)]);
+    }
+
+    const PASSWORD: Methods = Methods {
+        known: true,
+        password: true,
+        keyboard: false,
+    };
+
+    #[tokio::test]
+    async fn a_second_password_is_asked_for_after_a_partial_success() {
+        let first = test_password();
+        let second = test_password();
+        let mut script = Script::new(PASSWORD);
+        script.password = VecDeque::from([partial(PASSWORD), Outcome::Success]);
+        let answers = Answers::new(vec![Some(vec![second.clone()])]);
+        assert_eq!(
+            run(&mut script, Some(&first), &shared(&answers)).await,
+            Ok(())
+        );
+        assert_eq!(
+            script.calls,
+            [Call::Probe, Call::Password(first), Call::Password(second)]
+        );
+        let requests = answers.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].host, "demo@example.test");
+        assert_eq!(
+            requests[0].fields,
+            [field("demo@example.test's password:", false)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_key_with_a_partial_success_asks_for_the_password() {
+        let typed = test_password();
+        let mut script = Script::new(BOTH);
+        script.primary = partial(PASSWORD);
+        let answers = Answers::new(vec![Some(vec![typed.clone()])]);
+        assert_eq!(run(&mut script, None, &shared(&answers)).await, Ok(()));
+        assert_eq!(
+            script.calls,
+            [Call::Probe, Call::Primary, Call::Password(typed)]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_second_password_can_be_cancelled_or_be_wrong() {
+        let first = test_password();
+        let mut script = Script::new(PASSWORD);
+        script.password = VecDeque::from([partial(PASSWORD)]);
+        let answers = Answers::new(vec![None]);
+        let error = run(&mut script, Some(&first), &shared(&answers))
+            .await
+            .expect_err("signed in");
+        assert!(is_cancelled(&error));
+
+        let mut script = Script::new(PASSWORD);
+        let wrong = Outcome::Failure {
+            methods: PASSWORD,
+            partial: false,
+        };
+        script.password = VecDeque::from([partial(PASSWORD), wrong]);
+        let answers = Answers::new(vec![Some(vec![test_password()])]);
+        let error = run(&mut script, Some(&first), &shared(&answers))
+            .await
+            .expect_err("signed in");
+        assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+        assert_eq!(answers.requests().len(), 1);
+
+        let mut script = Script::new(PASSWORD);
+        script.password = VecDeque::from([partial(PASSWORD)]);
+        let sign_in = SignIn {
+            label: "demo@example.test",
+            jump: true,
+            password: Some(&first),
+            prompter: None,
+        };
+        let error = super::sign_in(&mut script, &sign_in)
+            .await
+            .expect_err("signed in");
+        assert_eq!(
+            error.detail(),
+            format!("demo@example.test: {PROMPT_UNAVAILABLE}")
+        );
     }
 
     // Text
