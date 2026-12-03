@@ -15,13 +15,13 @@ use hoplix_core::{
     Error, ErrorKind, ExportError, ExportFile, ExportScope, FileSystem, HostKeyApprover,
     HostKeyTrust, JobId, JobOptions, JobSnapshot, JobStatus, JumpHost, Keyring, LocalFileSystem,
     PROMPT_UNAVAILABLE, Pattern, PermissionChange, ProxyCredentials, Reader, RetryPolicy, Route,
-    Search, SecretBackend, SharedPrompter, Side, Site, SiteExport, SiteList, SortKey, SortOrder,
-    SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan,
-    TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault, Verification, WatchChange,
-    WatchOptions, Watcher, Writer, can_resume, config_dir, create_directory_all, decrypt_export,
-    encrypt_export, is_safe_name, jump_secret_name, mode_text, permission_text, proxy_secret_name,
-    remove_recursive, secret_name, set_permissions_with, shown_child, sort_entries, unlock_vault,
-    utc_date,
+    SERVER_CLOSED, Search, SecretBackend, SharedPrompter, Side, Site, SiteExport, SiteList,
+    SortKey, SortOrder, SpeedLimits, SyncAction, SyncDirection, SyncEndpoint, SyncMode,
+    SyncOptions, SyncPlan, TransferEvent, TransferQueue, TransferRequest, TrustStore, Vault,
+    Verification, WatchChange, WatchOptions, Watcher, Writer, can_resume, config_dir,
+    create_directory_all, decrypt_export, encrypt_export, is_safe_name, jump_secret_name,
+    mode_text, permission_text, proxy_secret_name, remove_recursive, secret_name,
+    set_permissions_with, shown_child, sort_entries, unlock_vault, utc_date,
 };
 use hoplix_core::{
     AuthorizedKey, KeyInstall, generate_key, install_public_key, public_key_path, read_public_key,
@@ -1903,7 +1903,10 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
         ErrorKind::NotADirectory => format!("not a folder: {detail}"),
         ErrorKind::AlreadyExists => format!("already exists: {detail}"),
         ErrorKind::DirectoryNotEmpty => format!("folder is not empty (use rm -r): {detail}"),
-        ErrorKind::ConnectionFailed => format!("connection failed: {detail}"),
+        ErrorKind::ConnectionFailed => match detail.split_once(&format!(": {SERVER_CLOSED}: ")) {
+            Some((target, message)) => format!("{target} closed the connection: {message}"),
+            None => format!("connection failed: {detail}"),
+        },
         ErrorKind::AuthenticationFailed => match detail.strip_suffix(PROMPT_UNAVAILABLE) {
             Some(host) => format!(
                 "sign-in failed for {host}the server asks for input such as a one-time code, but stdin is not a terminal. Run hoplix-cli in a terminal to answer"

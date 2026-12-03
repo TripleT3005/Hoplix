@@ -90,6 +90,7 @@ error.agent_rejected = {target} hat keinen der Schlüssel aus dem SSH-Agenten an
 error.prompt_cancelled = Die Anmeldung bei {target} wurde abgebrochen.
 error.prompt_unavailable = {target} fragt nach weiteren Anmeldedaten, aber hier kann niemand antworten.
 error.at_hop = Bei {hop}: {detail}
+error.server_closed = {target} hat die Verbindung beendet: „{message}“
 
 # Status
 status.items.one = 1 Eintrag

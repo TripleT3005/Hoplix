@@ -24,7 +24,7 @@ use std::fmt;
 
 use hoplix_core::{
     AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED, ANONYMOUS_USER, Error, ErrorKind, PROMPT_CANCELLED,
-    PROMPT_UNAVAILABLE,
+    PROMPT_UNAVAILABLE, SERVER_CLOSED,
 };
 use iced::widget::{Space, button, column, container, responsive, row, stack, text};
 use iced::{Alignment, Element, Length};
@@ -378,6 +378,14 @@ pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> 
             }
         }
     }
+    if error.kind() == ErrorKind::ConnectionFailed
+        && let Some((target, message)) = detail.split_once(&format!(": {SERVER_CLOSED}: "))
+    {
+        return strings.format(
+            "error.server_closed",
+            &[("target", target), ("message", message)],
+        );
+    }
     let text = error_text(strings, error);
     match error.hop() {
         Some(hop) if !detail.contains(hop) => {
@@ -401,4 +409,27 @@ pub fn warning<'a>(content: String) -> Element<'a, Message> {
         .width(Length::Fill)
         .style(theme::warning)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_connections_show_the_server_and_its_reason() {
+        let detail = format!("relay@bastion.test: {SERVER_CLOSED}: Please login with relay_user");
+        let error = Error::new(ErrorKind::ConnectionFailed, detail).at_hop("relay@bastion.test");
+        assert_eq!(
+            connect_error_text(&crate::i18n::load("en"), &error, false),
+            "relay@bastion.test closed the connection: “Please login with relay_user”"
+        );
+        assert_eq!(
+            connect_error_text(&crate::i18n::load("de"), &error, false),
+            "relay@bastion.test hat die Verbindung beendet: „Please login with relay_user“"
+        );
+        let other = Error::new(ErrorKind::ConnectionFailed, "bastion.test: Disconnected");
+        assert!(
+            connect_error_text(&crate::i18n::load("en"), &other, false).contains("Disconnected")
+        );
+    }
 }

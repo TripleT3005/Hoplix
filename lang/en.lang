@@ -89,6 +89,7 @@ error.agent_rejected = {target} accepted none of the keys in the SSH agent.
 error.prompt_cancelled = The sign-in to {target} was cancelled.
 error.prompt_unavailable = {target} asks for more sign-in details, but nobody can answer here.
 error.at_hop = At {hop}: {detail}
+error.server_closed = {target} closed the connection: “{message}”
 
 # Status
 status.items.one = 1 item

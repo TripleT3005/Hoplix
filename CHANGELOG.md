@@ -4,6 +4,20 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Fixed
+
+- When an SSH server or jump host ends the connection during sign-in, Hoplix now shows the server's reason and which server it was, for example the user name format a relay server expects. Before, it showed *Channel send error* or a similar internal message.
+
+### Deutsch
+
+#### Behoben
+
+- Beendet ein SSH-Server oder Jump-Host die Verbindung während der Anmeldung, zeigt Hoplix jetzt den Grund des Servers und welcher Server es war, zum Beispiel das Format des Benutzernamens, das ein Relay-Server erwartet. Bisher erschien *Channel send error* oder eine ähnliche interne Meldung.
+
 ## [0.7.3] – 2026-12-01
 
 ### English

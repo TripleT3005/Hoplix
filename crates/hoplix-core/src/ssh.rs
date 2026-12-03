@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh::MethodKind;
-use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
+use russh::client::{self, AuthResult, DisconnectReason, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Instant;
@@ -26,6 +26,8 @@ const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(600);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 const PROMPT_PAUSE: Duration = Duration::from_secs(24 * 60 * 60);
 const MIN_REMAINING: Duration = Duration::from_secs(5);
+const MAX_FAREWELL: usize = 300;
+pub const SERVER_CLOSED: &str = "the server closed the connection";
 
 // Reconnecting
 
@@ -64,6 +66,7 @@ pub(crate) struct HostKeyCheck {
     approver: Option<HostKeyApprover>,
     rejection: Arc<Mutex<Option<Error>>>,
     accepted: Arc<Mutex<Option<String>>>,
+    farewell: Slot<String>,
 }
 
 pub(crate) struct Hop<'a> {
@@ -149,6 +152,23 @@ impl HostKeyCheck {
 
 impl client::Handler for HostKeyCheck {
     type Error = russh::Error;
+
+    async fn disconnected(
+        &mut self,
+        reason: DisconnectReason<Self::Error>,
+    ) -> std::result::Result<(), Self::Error> {
+        match reason {
+            DisconnectReason::ReceivedDisconnect(info) => {
+                if let (Some(message), Ok(mut slot)) =
+                    (clean_farewell(&info.message), self.farewell.lock())
+                {
+                    *slot = Some(message);
+                }
+                Ok(())
+            }
+            DisconnectReason::Error(error) => Err(error),
+        }
+    }
 
     async fn check_server_key(
         &mut self,
@@ -356,9 +376,15 @@ async fn open_connection(
     let mut accepted_keys = Vec::new();
     let mut jumps: Vec<Handle<HostKeyCheck>> = Vec::new();
     let mut target = None;
+    let mut farewells: Vec<Farewell> = Vec::new();
     for hop in hops(params, route) {
         let (check, rejection, accepted) =
             host_key_check(&hop, known_hosts, &trusted, approver.clone());
+        farewells.push(Farewell {
+            label: hop.label.clone(),
+            is_target: hop.is_target,
+            message: Arc::clone(&check.farewell),
+        });
         let connected = match jumps.last() {
             None => {
                 let stream = proxy::open_tcp(route.proxy.as_ref(), hop.host, hop.port)
@@ -370,17 +396,19 @@ async fn open_connection(
                 let channel = previous
                     .channel_open_direct_tcpip(hop.host, u32::from(hop.port), "127.0.0.1", 0)
                     .await
-                    .map_err(|error| at_hop(connection_error(hop.host, &error), &hop))?;
+                    .map_err(|error| at_hop(connection_error(hop.host, &error), &hop))
+                    .map_err(|error| explain_closed(error, &farewells))?;
                 start_session(&config, channel.into_stream(), check, &hop, &rejection).await
             }
         };
-        let mut handle = connected?;
+        let mut handle = connected.map_err(|error| explain_closed(error, &farewells))?;
         if let Some(fingerprint) = accepted.lock().ok().and_then(|mut slot| slot.take()) {
             accepted_keys.push(accepted_key(&hop, fingerprint));
         }
         authenticate(&mut handle, &hop, prompter)
             .await
-            .map_err(|error| at_hop(error, &hop))?;
+            .map_err(|error| at_hop(error, &hop))
+            .map_err(|error| explain_closed(error, &farewells))?;
         if hop.is_target {
             target = Some(handle);
         } else {
@@ -418,6 +446,7 @@ pub(crate) fn host_key_check(
         approver,
         rejection: Arc::clone(&rejection),
         accepted: Arc::clone(&accepted),
+        farewell: Arc::new(Mutex::new(None)),
     };
     (check, rejection, accepted)
 }
@@ -620,6 +649,54 @@ impl AuthChannel for HandleAuth<'_> {
     }
 }
 
+// Closed connections
+
+struct Farewell {
+    label: String,
+    is_target: bool,
+    message: Slot<String>,
+}
+
+fn clean_farewell(message: &str) -> Option<String> {
+    let cleaned: String = message
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cleaned: String = cleaned.chars().take(MAX_FAREWELL).collect();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn explain_closed(error: Error, farewells: &[Farewell]) -> Error {
+    if error.kind() != ErrorKind::ConnectionFailed {
+        return error;
+    }
+    let said = farewells.iter().find_map(|farewell| {
+        let message = farewell.message.lock().ok()?.clone()?;
+        Some((farewell, message))
+    });
+    let Some((farewell, message)) = said else {
+        return error;
+    };
+    let explained = Error::new(
+        ErrorKind::ConnectionFailed,
+        format!("{}: {SERVER_CLOSED}: {message}", farewell.label),
+    );
+    if farewell.is_target {
+        explained
+    } else {
+        explained.at_hop(farewell.label.clone())
+    }
+}
+
 pub(crate) fn connection_error(host: &str, error: &russh::Error) -> Error {
     Error::new(ErrorKind::ConnectionFailed, format!("{host}: {error}"))
 }
@@ -777,7 +854,7 @@ mod tests {
         let hops = hops(&params, &route);
         let (approver, asked) = approving(|error| HostKeyTrust::for_error(error, false));
         for hop in &hops {
-            let (mut check, _, _) =
+            let (mut check, ..) =
                 host_key_check(hop, &known_hosts, &[], Some(Arc::clone(&approver)));
             assert_eq!(check.check(&shared_key()), Ok(()));
             assert_eq!(check.check(&shared_key()), Ok(()));
@@ -809,7 +886,7 @@ mod tests {
         let (params, route) = routed();
         let hops = hops(&params, &route);
         let (approver, asked) = approving(|_| None);
-        let (mut check, _, _) = host_key_check(&hops[1], &known_hosts, &[], Some(approver));
+        let (mut check, ..) = host_key_check(&hops[1], &known_hosts, &[], Some(approver));
         for _ in 0..2 {
             let error = check.check(&shared_key()).expect_err("accepted");
             assert_eq!(error.kind(), ErrorKind::UnknownHostKey);
@@ -837,7 +914,7 @@ mod tests {
         ];
         for trust in wrong {
             let (approver, _) = approving(move |_| Some(trust.clone()));
-            let (mut check, _, _) = host_key_check(&hops[1], &known_hosts, &[], Some(approver));
+            let (mut check, ..) = host_key_check(&hops[1], &known_hosts, &[], Some(approver));
             let error = check.check(&shared_key()).expect_err("accepted");
             assert_eq!(error.kind(), ErrorKind::UnknownHostKey);
         }
@@ -851,7 +928,7 @@ mod tests {
         let hops = hops(&params, &route);
         let (approver, asked) = approving(|error| HostKeyTrust::for_error(error, true));
         let check = |key: &PublicKey| {
-            let (mut check, _, _) =
+            let (mut check, ..) =
                 host_key_check(&hops[1], &known_hosts, &[], Some(Arc::clone(&approver)));
             check.check(key)
         };
@@ -865,6 +942,141 @@ mod tests {
         if let Some(directory) = known_hosts.parent() {
             std::fs::remove_dir_all(directory).expect("cleaning up failed");
         }
+    }
+
+    // Closed connections
+
+    const RELAY: &str = "Please login with relay_user[^method][,server_user]@host[:port]";
+
+    struct Relay {
+        handle: Arc<Mutex<Option<russh::server::Handle>>>,
+    }
+
+    impl russh::server::Handler for Relay {
+        type Error = russh::Error;
+
+        async fn auth_none(
+            &mut self,
+            _user: &str,
+        ) -> std::result::Result<russh::server::Auth, Self::Error> {
+            let handle = self.handle.lock().expect("poisoned").take();
+            if let Some(handle) = handle {
+                handle
+                    .disconnect(
+                        russh::Disconnect::IllegalUserName,
+                        format!("{RELAY}\r\n\u{7}"),
+                        String::new(),
+                    )
+                    .await?;
+            }
+            Ok(russh::server::Auth::reject())
+        }
+    }
+
+    fn server_key() -> russh::keys::PrivateKey {
+        let pair = russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[7; 32]);
+        russh::keys::PrivateKey::new(
+            russh::keys::ssh_key::private::KeypairData::Ed25519(pair),
+            "",
+        )
+        .expect("invalid server key")
+    }
+
+    #[tokio::test]
+    async fn the_reason_of_a_closing_server_is_shown() {
+        let key = server_key();
+        let trusted_fingerprint = fingerprint(key.public_key());
+        let config = Arc::new(russh::server::Config {
+            keys: vec![key],
+            auth_rejection_time: Duration::ZERO,
+            auth_rejection_time_initial: Some(Duration::ZERO),
+            ..russh::server::Config::default()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binding failed");
+        let port = listener.local_addr().expect("no address").port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accepting failed");
+            let slot = Arc::new(Mutex::new(None));
+            let relay = Relay {
+                handle: Arc::clone(&slot),
+            };
+            let session = russh::server::run_stream(config, stream, relay)
+                .await
+                .expect("the server did not start");
+            *slot.lock().expect("poisoned") = Some(session.handle());
+            let _ = session.await;
+        });
+        let params = ConnectionParams {
+            protocol: Protocol::Sftp,
+            host: TARGET.to_string(),
+            port,
+            username: "demo".to_string(),
+            authentication: Authentication::Password("x".repeat(8)),
+        };
+        let trust = HostKeyTrust {
+            address: HostAddress::new(TARGET, port),
+            fingerprint: trusted_fingerprint,
+            remember: false,
+        };
+        let known_hosts = known_hosts("closing");
+        let Err(error) = SshTarget::connect(
+            &params,
+            &Route::default(),
+            &ConnectionOptions::default(),
+            &known_hosts,
+            &[trust],
+            None,
+            None,
+        )
+        .await
+        else {
+            panic!("connected to a closing server");
+        };
+        assert_eq!(error.kind(), ErrorKind::ConnectionFailed);
+        assert_eq!(
+            error.detail(),
+            format!("demo@{TARGET}:{port}: {SERVER_CLOSED}: {RELAY}")
+        );
+        assert_eq!(error.hop(), None);
+    }
+
+    #[test]
+    fn closing_jump_hosts_are_named_and_other_errors_stay() {
+        let slot = |message: Option<&str>| Arc::new(Mutex::new(message.map(str::to_string)));
+        let farewells = [
+            Farewell {
+                label: "relay@bastion.test".to_string(),
+                is_target: false,
+                message: slot(Some("go away")),
+            },
+            Farewell {
+                label: "demo@target.test".to_string(),
+                is_target: true,
+                message: slot(None),
+            },
+        ];
+        let failed = Error::new(
+            ErrorKind::ConnectionFailed,
+            "target.test: Channel send error",
+        );
+        let explained = explain_closed(failed, &farewells);
+        assert_eq!(
+            explained.detail(),
+            format!("relay@bastion.test: {SERVER_CLOSED}: go away")
+        );
+        assert_eq!(explained.hop(), Some("relay@bastion.test"));
+        let refused = Error::new(ErrorKind::AuthenticationFailed, "demo@target.test");
+        assert_eq!(explain_closed(refused.clone(), &farewells), refused);
+        let quiet = Error::new(ErrorKind::ConnectionFailed, "target.test: Disconnected");
+        assert_eq!(explain_closed(quiet.clone(), &farewells[1..]), quiet);
+        assert_eq!(clean_farewell(" a\r\n\tb \u{7}"), Some("a b".to_string()));
+        assert_eq!(clean_farewell("\r\n"), None);
+        assert_eq!(
+            clean_farewell(&"x".repeat(400)).map(|text| text.len()),
+            Some(300)
+        );
     }
 
     // Methods
