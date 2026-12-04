@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use rustls_platform_verifier::Verifier;
@@ -23,7 +24,8 @@ enum Decision {
 
 #[derive(Debug)]
 pub(crate) struct CertificateCheck {
-    platform: Verifier,
+    provider: Arc<CryptoProvider>,
+    platform: Option<Verifier>,
     host: String,
     port: u16,
     store: PathBuf,
@@ -53,8 +55,11 @@ pub(crate) fn client_config(
     rejection: Arc<Mutex<Option<Error>>>,
 ) -> Result<Arc<ClientConfig>> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let platform = Verifier::new(Arc::clone(&provider)).map_err(tls_error)?;
+    // On Linux the platform verifier fails without any system CA certificates (no
+    // ca-certificates package); certificates the user trusted must still work then.
+    let platform = Verifier::new(Arc::clone(&provider)).ok();
     let check = CertificateCheck {
+        provider: Arc::clone(&provider),
         platform,
         host: host.to_string(),
         port,
@@ -132,10 +137,11 @@ impl ServerCertVerifier for CertificateCheck {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        let platform_trusted = self
-            .platform
-            .verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
-            .is_ok();
+        let platform_trusted = self.platform.as_ref().is_some_and(|platform| {
+            platform
+                .verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
+                .is_ok()
+        });
         match self.evaluate(end_entity, platform_trusted) {
             Ok(()) => Ok(ServerCertVerified::assertion()),
             Err(error) => {
@@ -153,8 +159,12 @@ impl ServerCertVerifier for CertificateCheck {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        self.platform
-            .verify_tls12_signature(message, certificate, signature)
+        verify_tls12_signature(
+            message,
+            certificate,
+            signature,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn verify_tls13_signature(
@@ -163,12 +173,18 @@ impl ServerCertVerifier for CertificateCheck {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        self.platform
-            .verify_tls13_signature(message, certificate, signature)
+        verify_tls13_signature(
+            message,
+            certificate,
+            signature,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.platform.supported_verify_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
 
@@ -300,6 +316,51 @@ mod tests {
             decide_for("A", false, Some("B"), Some(&trust("A", true))),
             Decision::Changed
         );
+    }
+
+    // Verification
+
+    fn check_without_platform(trust: Option<HostKeyTrust>, store: PathBuf) -> CertificateCheck {
+        CertificateCheck {
+            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            platform: None,
+            host: HOST.to_string(),
+            port: PORT,
+            store,
+            trust,
+            rejection: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn verify(check: &CertificateCheck, der: &[u8]) -> bool {
+        let server_name = ServerName::try_from(HOST).expect("valid host name");
+        check
+            .verify_server_cert(
+                &CertificateDer::from(der.to_vec()),
+                &[],
+                &server_name,
+                &[],
+                UnixTime::now(),
+            )
+            .is_ok()
+    }
+
+    #[test]
+    fn trusted_certificates_work_without_system_certificates() {
+        let store = std::env::temp_dir()
+            .join("hoplix-certificates-none")
+            .join("missing");
+        let fingerprint = certificate_fingerprint(b"certificate");
+        let trusted = check_without_platform(Some(trust(&fingerprint, false)), store.clone());
+        assert!(verify(&trusted, b"certificate"));
+        let untrusted = check_without_platform(None, store);
+        assert!(!verify(&untrusted, b"certificate"));
+        let rejection = untrusted.rejection.lock().expect("lock").take();
+        assert_eq!(
+            rejection.map(|error| error.kind()),
+            Some(ErrorKind::UntrustedCertificate)
+        );
+        assert!(!trusted.supported_verify_schemes().is_empty());
     }
 
     // Storage

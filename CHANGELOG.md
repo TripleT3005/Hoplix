@@ -4,6 +4,28 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Changed
+
+- The Linux packages recommend the CA certificates of the system (`ca-certificates`).
+
+#### Fixed
+
+- Linux: without the CA certificates of the system, connections over TLS (FTPS, WebDAV over HTTPS, S3) failed even for certificates you had trusted. Trusted and remembered certificates now work there too; other certificates are shown for confirmation as unknown.
+
+### Deutsch
+
+#### Geändert
+
+- Die Linux-Pakete empfehlen die CA-Zertifikate des Systems (`ca-certificates`).
+
+#### Behoben
+
+- Linux: Ohne die CA-Zertifikate des Systems scheiterten Verbindungen über TLS (FTPS, WebDAV über HTTPS, S3) auch bei Zertifikaten, die du bestätigt hattest. Bestätigte und gespeicherte Zertifikate funktionieren dort jetzt auch; andere Zertifikate werden wie unbekannte zur Bestätigung angezeigt.
+
 ## [0.7.5] – 2026-12-04
 
 ### English

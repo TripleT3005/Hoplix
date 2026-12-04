@@ -4,7 +4,7 @@ Architecture: amd64
 Maintainer: TripleT3005 <97241354+TripleT3005@users.noreply.github.com>
 Installed-Size: INSTALLED_SIZE
 Depends: LINKED_LIBRARIES, libxkbcommon0, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0
-Recommends: libegl1, libwayland-egl1
+Recommends: ca-certificates, libegl1, libwayland-egl1
 Section: net
 Priority: optional
 Homepage: APP_URL
