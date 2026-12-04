@@ -1,12 +1,11 @@
 mod http;
-mod json;
 mod version;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{Error, ErrorKind, Result};
 
-use json::Json;
+use serde_json::Value;
 pub use version::Version;
 
 // Constants
@@ -37,13 +36,13 @@ pub enum UpdateStatus {
 // Releases
 
 pub fn parse_releases(text: &str) -> Result<Vec<Release>> {
-    let Some(Json::Array(items)) = json::parse(text) else {
+    let Ok(Value::Array(items)) = serde_json::from_str(text) else {
         return Err(Error::new(ErrorKind::Other, "invalid release list"));
     };
     Ok(items.iter().filter_map(release).collect())
 }
 
-fn release(item: &Json) -> Option<Release> {
+fn release(item: &Value) -> Option<Release> {
     let version = Version::parse(item.get("tag_name")?.as_str()?)?;
     let url = item.get("html_url")?.as_str()?;
     if !is_release_page(url) {
@@ -52,10 +51,10 @@ fn release(item: &Json) -> Option<Release> {
     Some(Release {
         version,
         url: url.to_string(),
-        draft: item.get("draft").and_then(Json::as_bool).unwrap_or(true),
+        draft: item.get("draft").and_then(Value::as_bool).unwrap_or(true),
         prerelease: item
             .get("prerelease")
-            .and_then(Json::as_bool)
+            .and_then(Value::as_bool)
             .unwrap_or(true),
     })
 }
@@ -198,6 +197,9 @@ mod tests {
         );
         assert!(parse_releases("{\"message\": \"Not Found\"}").is_err());
         assert!(parse_releases("not json").is_err());
+        assert!(parse_releases("[{\"tag_name\": \"v1.0.0\"},]").is_err());
+        let deep = format!("{}{}", "[".repeat(1000), "]".repeat(1000));
+        assert!(parse_releases(&deep).is_err());
         assert_eq!(parse_releases("[]").expect("parsing failed"), Vec::new());
     }
 
