@@ -143,6 +143,20 @@ async fn saved_secrets(
 
 // Site lists
 
+pub(crate) fn print_sites() -> Result<(), String> {
+    let sites = load_sites()?;
+    let sorted = sites.sorted();
+    let width = sorted
+        .iter()
+        .map(|site| site.display_path().chars().count())
+        .max()
+        .unwrap_or(0);
+    for site in sorted {
+        println!("{:<width$}  {}", site.display_path(), site.address());
+    }
+    Ok(())
+}
+
 pub(crate) async fn export_sites(file: &Path, options: &Options) -> Result<(), String> {
     let sites = load_sites()?;
     let scope = match &options.folder {

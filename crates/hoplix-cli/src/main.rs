@@ -1,5 +1,6 @@
 mod arguments;
 mod connection;
+mod files;
 mod keys;
 mod prompt;
 mod renaming;
@@ -11,21 +12,18 @@ mod watching;
 
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
 
-use hoplix_core::{
-    ErrorKind, FileSystem, PROMPT_UNAVAILABLE, PermissionChange, SERVER_CLOSED, Search, SortKey,
-    SortOrder, is_safe_name, mode_text, permission_text, remove_recursive, set_permissions_with,
-    shown_child, sort_entries,
-};
+use hoplix_core::{ErrorKind, FileSystem, PROMPT_UNAVAILABLE, SERVER_CLOSED};
 
 use crate::arguments::{Command, Invocation, USAGE};
-use crate::connection::{open, resolve};
+use crate::connection::open;
+use crate::files::{
+    change_permissions, find, list, make_directory, move_entry, remove, show_properties,
+};
 use crate::keys::{copy_id, create_key};
 use crate::renaming::rename_entries;
-use crate::sites::{export_sites, import_sites, load_sites};
-use crate::sync::{compare_folders, synchronise, warn_skipped};
-use crate::target::Target;
+use crate::sites::{export_sites, import_sites, print_sites};
+use crate::sync::{compare_folders, synchronise};
 use crate::transfers::transfer;
 use crate::watching::watch;
 
@@ -78,172 +76,27 @@ async fn run(invocation: Invocation) -> Result<(), String> {
     match invocation.command {
         Command::Help => print!("{USAGE}"),
         Command::Version => println!("hoplix-cli {}", env!("CARGO_PKG_VERSION")),
-        Command::Sites => {
-            let sites = load_sites()?;
-            let sorted = sites.sorted();
-            let width = sorted
-                .iter()
-                .map(|site| site.display_path().chars().count())
-                .max()
-                .unwrap_or(0);
-            for site in sorted {
-                println!("{:<width$}  {}", site.display_path(), site.address());
-            }
-        }
+        Command::Sites => print_sites()?,
         Command::ExportSites(file) => export_sites(&file, options).await?,
         Command::KeyGen(file) => create_key(&file, options)?,
         Command::CopyId { key, target } => copy_id(&key, &target, options).await?,
         Command::ImportSites(file) => import_sites(&file, options).await?,
-        Command::List(target) => {
-            let opened = open(&target, options).await?;
-            let mut entries = opened
-                .file_system
-                .list(&opened.path)
-                .await
-                .map_err(describe)?;
-            sort_entries(&mut entries, SortKey::Name, SortOrder::Ascending);
-            let file_system = opened.file_system.as_ref();
-            entries.retain(|entry| {
-                let safe = is_safe_name(&entry.name);
-                if !safe {
-                    warn_skipped(&shown_child(file_system, &opened.path, &entry.name));
-                }
-                safe
-            });
-            for entry in entries {
-                let kind = match (entry.is_directory(), entry.is_link) {
-                    (true, false) => "d",
-                    (true, true) => "D",
-                    (false, false) => "-",
-                    (false, true) => "l",
-                };
-                let size = entry.size.map(|size| size.to_string()).unwrap_or_default();
-                println!("{kind} {size:>14}  {}", entry.name);
-            }
-            opened.file_system.close().await;
-        }
-        Command::Stat(target) => {
-            let opened = open(&target, options).await?;
-            let properties = opened
-                .file_system
-                .properties(&opened.path)
-                .await
-                .map_err(describe)?;
-            let entry = &properties.entry;
-            println!("path: {}", opened.path);
-            println!(
-                "type: {}",
-                if entry.is_directory() {
-                    "directory"
-                } else {
-                    "file"
-                }
-            );
-            println!("link: {}", if entry.is_link { "yes" } else { "no" });
-            if let Some(size) = entry.size {
-                println!("size: {size}");
-            }
-            if let Some(seconds) = entry
-                .modified
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            {
-                println!("modified: {} (Unix time)", seconds.as_secs());
-            }
-            if let Some(mode) = properties.permissions {
-                println!(
-                    "permissions: {} ({})",
-                    mode_text(mode),
-                    permission_text(mode)
-                );
-            }
-            if let Some(owner) = &properties.owner {
-                println!("owner: {owner}");
-            }
-            if let Some(group) = &properties.group {
-                println!("group: {group}");
-            }
-            if let Some(attributes) = properties.attributes {
-                let flag = |value: bool| if value { "yes" } else { "no" };
-                println!("read-only: {}", flag(attributes.read_only));
-                println!("hidden: {}", flag(attributes.hidden));
-            }
-            opened.file_system.close().await;
-        }
+        Command::List(target) => list(&target, options).await?,
+        Command::Stat(target) => show_properties(&target, options).await?,
         Command::Chmod {
             mode,
             target,
             recursive,
-        } => {
-            let opened = open(&target, options).await?;
-            let change = PermissionChange {
-                mode,
-                recursive,
-                files: true,
-                folders: true,
-            };
-            let result =
-                set_permissions_with(Arc::clone(&opened.file_system), &opened.path, change).await;
-            opened.file_system.close().await;
-            let changed = result.map_err(describe)?;
-            if recursive {
-                println!("{changed} changed");
-            }
-        }
-        Command::Find { target, pattern } => {
-            let opened = open(&target, options).await?;
-            let mut search = Search::new(
-                Arc::clone(&opened.file_system),
-                &opened.path,
-                &pattern,
-                options.depth,
-            );
-            let mut unreadable = 0;
-            while let Some(batch) = search.next_batch().await {
-                if let Some(error) = batch.error {
-                    unreadable += 1;
-                    eprintln!("hoplix-cli: {}", describe(error));
-                }
-                for hit in batch.hits {
-                    let marker = if hit.entry.is_directory() { "/" } else { "" };
-                    println!("{}{marker}", hit.path);
-                }
-            }
-            opened.file_system.close().await;
-            if unreadable > 0 {
-                return Err(format!("{unreadable} folder(s) could not be read"));
-            }
-        }
+        } => change_permissions(&target, mode, recursive, options).await?,
+        Command::Find { target, pattern } => find(&target, &pattern, options).await?,
         Command::Rename { target, pattern } => {
             let opened = open(&target, options).await?;
             let result = rename_entries(&opened, pattern.unwrap_or_default(), options).await;
             opened.file_system.close().await;
             result?;
         }
-        Command::MakeDirectory(target) => {
-            let opened = open(&target, options).await?;
-            opened
-                .file_system
-                .create_directory(&opened.path)
-                .await
-                .map_err(describe)?;
-            opened.file_system.close().await;
-        }
-        Command::Remove { target, recursive } => {
-            let opened = open(&target, options).await?;
-            let file_system = opened.file_system.as_ref();
-            let entry = file_system.metadata(&opened.path).await.map_err(describe)?;
-            let result = if entry.is_directory() && !entry.is_link {
-                if recursive {
-                    remove_recursive(file_system, &opened.path).await
-                } else {
-                    file_system.remove_directory(&opened.path).await
-                }
-            } else {
-                file_system.remove_file(&opened.path).await
-            };
-            result.map_err(describe)?;
-            file_system.close().await;
-        }
+        Command::MakeDirectory(target) => make_directory(&target, options).await?,
+        Command::Remove { target, recursive } => remove(&target, recursive, options).await?,
         Command::Copy {
             from,
             to,
@@ -293,35 +146,7 @@ async fn run(invocation: Invocation) -> Result<(), String> {
             target.file_system.close().await;
             result?;
         }
-        Command::Move { from, to } => {
-            let same = match (&from, &to) {
-                (Target::Local(_), Target::Local(_)) => true,
-                (Target::Remote(a), Target::Remote(b)) => a.same_server(b),
-                (Target::Site(a), Target::Site(b)) => a.reference == b.reference,
-                _ => false,
-            };
-            if !same {
-                return Err("mv only works within the same server".to_string());
-            }
-            let opened = open(&from, options).await?;
-            let destination = match &to {
-                Target::Local(path) => path.clone(),
-                Target::Remote(remote) => resolve(&opened, &remote.path).await?,
-                Target::Site(site) => {
-                    let path = site
-                        .path
-                        .as_ref()
-                        .ok_or("mv needs a path in the destination")?;
-                    resolve(&opened, path).await?
-                }
-            };
-            opened
-                .file_system
-                .rename(&opened.path, &destination)
-                .await
-                .map_err(describe)?;
-            opened.file_system.close().await;
-        }
+        Command::Move { from, to } => move_entry(&from, &to, options).await?,
     }
     Ok(())
 }
