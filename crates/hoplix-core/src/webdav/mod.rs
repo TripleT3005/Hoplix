@@ -1,4 +1,3 @@
-mod date;
 mod xml;
 
 use std::collections::HashSet;

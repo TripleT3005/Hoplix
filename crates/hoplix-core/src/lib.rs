@@ -2,6 +2,7 @@ mod bookmarks;
 mod certificates;
 mod checksum;
 mod connection;
+pub mod date_time;
 mod encoding;
 mod entry;
 mod error;

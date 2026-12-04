@@ -7,7 +7,7 @@ use super::http::{self, Body, Connector, Head, Request, Stream};
 use super::sigv4::{self, CanonicalRequest, Credentials, EMPTY_SHA256, SERVICE, Scope};
 use super::time;
 use super::xml::{self, Element};
-use crate::{Error, ErrorKind, HashAlgorithm, Result};
+use crate::{Error, ErrorKind, HashAlgorithm, Result, date_time};
 
 // Constants
 
@@ -272,7 +272,7 @@ impl Client {
     }
 
     async fn attempt(&self, call: &Call, retried: &mut bool, stream: bool) -> Result<Outcome> {
-        let request = self.prepare(call, time::unix_seconds(SystemTime::now()));
+        let request = self.prepare(call, date_time::unix_seconds(SystemTime::now()));
         let head_only = call.method == "HEAD";
         let (head, mut body) = self.exchange(&request, head_only).await?;
         if head.status < 300 && stream {
@@ -298,12 +298,12 @@ impl Client {
             let server = info
                 .server_time
                 .as_deref()
-                .and_then(time::parse_iso8601)
-                .or_else(|| head.header("date").and_then(time::parse_http_date));
+                .and_then(date_time::parse_iso8601)
+                .or_else(|| head.header("date").and_then(date_time::parse_http_date));
             if let Some(server) = server {
                 *retried = true;
                 self.skew.store(
-                    server - time::unix_seconds(SystemTime::now()),
+                    server - date_time::unix_seconds(SystemTime::now()),
                     Ordering::Relaxed,
                 );
                 return Ok(Outcome::Retry);
@@ -486,8 +486,8 @@ impl Client {
                 modified: response
                     .head
                     .header("last-modified")
-                    .and_then(time::parse_http_date)
-                    .and_then(time::system_time),
+                    .and_then(date_time::parse_http_date)
+                    .and_then(date_time::system_time),
                 etag: response.head.header("etag").map(str::to_string),
             })),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -712,8 +712,8 @@ pub(crate) fn parse_list(data: &[u8]) -> Option<ListPage> {
                     .unwrap_or(0),
                 modified: contents
                     .text_of("LastModified")
-                    .and_then(time::parse_iso8601)
-                    .and_then(time::system_time),
+                    .and_then(date_time::parse_iso8601)
+                    .and_then(date_time::system_time),
                 etag: contents.text_of("ETag").map(str::to_string),
                 comparable: None,
             })

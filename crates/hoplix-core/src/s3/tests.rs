@@ -320,7 +320,7 @@ fn handle(request: &Received, store: &Arc<Mutex<Store>>, secret: &str) -> Vec<u8
         );
     }
     if let Some(offset) = store.skew_once.take() {
-        let server = time::timestamp(time::unix_seconds(SystemTime::now()) + offset);
+        let server = time::timestamp(crate::date_time::unix_seconds(SystemTime::now()) + offset);
         let iso = format!(
             "{}-{}-{}T{}:{}:{}Z",
             &server.full[..4],
@@ -763,7 +763,10 @@ fn list_responses_become_pages() {
     assert_eq!(page.objects[0].key, "a & b.txt");
     assert_eq!(page.objects[0].size, 12);
     assert_eq!(page.objects[0].etag.as_deref(), Some("\"x\""));
-    assert_eq!(page.objects[0].modified, time::system_time(1_773_579_600));
+    assert_eq!(
+        page.objects[0].modified,
+        crate::date_time::system_time(1_773_579_600)
+    );
     assert_eq!(page.prefixes, ["docs/"]);
     assert_eq!(page.next.as_deref(), Some("next+token"));
     assert_eq!(
@@ -847,7 +850,7 @@ async fn small_files_are_uploaded_read_and_verified() {
         .await
         .expect("metadata failed");
     assert_eq!(entry.size, Some(300_000));
-    assert_eq!(entry.modified, time::system_time(1_773_579_600));
+    assert_eq!(entry.modified, crate::date_time::system_time(1_773_579_600));
     assert_eq!(
         read_object(&file_system, "/docs/report.pdf", 0).await,
         content
@@ -1051,7 +1054,7 @@ async fn folders_come_from_prefixes_and_markers() {
         .find(|entry| entry.name == "a.txt")
         .expect("file");
     assert_eq!(file.size, Some(5));
-    assert_eq!(file.modified, time::system_time(1_773_579_600));
+    assert_eq!(file.modified, crate::date_time::system_time(1_773_579_600));
     assert_eq!(
         names(&file_system.list("/docs").await.expect("listing failed")),
         ["b.txt", "sub/"]

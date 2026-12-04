@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use super::date::parse_http_date;
+use crate::date_time::{parse_http_date, system_time};
 use crate::{Error, ErrorKind, Result};
 
 // Constants
@@ -303,7 +303,9 @@ fn resource(response: &Element) -> Option<Resource> {
             let value = property.text.trim();
             match (property.namespace.as_str(), property.name.as_str()) {
                 (DAV, "getcontentlength") => resource.length = value.parse().ok(),
-                (DAV, "getlastmodified") => resource.modified = parse_http_date(value),
+                (DAV, "getlastmodified") => {
+                    resource.modified = parse_http_date(value).and_then(system_time)
+                }
                 (DAV, "resourcetype") => {
                     resource.collection = property.child(DAV, "collection").is_some();
                 }

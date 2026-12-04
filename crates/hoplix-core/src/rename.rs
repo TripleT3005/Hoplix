@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
-use crate::{Error, ErrorKind, FileSystem, Result};
+use crate::{Error, ErrorKind, FileSystem, Result, date_time};
 
 // Constants
 
@@ -108,32 +108,15 @@ impl Default for Counter {
 
 impl Timestamp {
     pub fn utc(time: SystemTime) -> Self {
-        let seconds = match time.duration_since(UNIX_EPOCH) {
-            Ok(elapsed) => i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX),
-            Err(error) => -i64::try_from(error.duration().as_secs()).unwrap_or(i64::MAX),
-        };
-        let days = seconds.div_euclid(86_400) + 719_468;
-        let remainder = seconds.rem_euclid(86_400);
-        let era = days.div_euclid(146_097);
-        let day_of_era = days.rem_euclid(146_097);
-        let year_of_era =
-            (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-        let month_index = (5 * day_of_year + 2) / 153;
-        let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-        let month = if month_index < 10 {
-            month_index + 3
-        } else {
-            month_index - 9
-        };
-        let part = |value: i64| u32::try_from(value).unwrap_or_default();
+        let time = date_time::utc(date_time::unix_seconds(time)).unwrap_or_default();
+        let part = |value: i8| u32::try_from(value).unwrap_or_default();
         Self {
-            year: year_of_era + era * 400 + i64::from(month <= 2),
-            month: part(month),
-            day: part(day),
-            hour: part(remainder / 3600),
-            minute: part(remainder % 3600 / 60),
-            second: part(remainder % 60),
+            year: i64::from(time.year()),
+            month: part(time.month()),
+            day: part(time.day()),
+            hour: part(time.hour()),
+            minute: part(time.minute()),
+            second: part(time.second()),
         }
     }
 }

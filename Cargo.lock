@@ -1765,6 +1765,7 @@ dependencies = [
 name = "hoplix-core"
 version = "0.7.4"
 dependencies = [
+ "jiff",
  "ring",
  "russh",
  "russh-sftp",
