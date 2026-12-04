@@ -47,6 +47,54 @@ fn copied(harness: &Harness) -> PathBuf {
 // Search results
 
 #[test]
+fn many_search_results_build_only_the_rows_in_view() {
+    let names: Vec<String> = (0..300)
+        .map(|index| format!("deep/hit-{index:03}.txt"))
+        .collect();
+    let mut harness = Harness::start("search-many", Layout::Modern, |root| {
+        let files: Vec<&str> = names.iter().map(String::as_str).collect();
+        write_files(&root.data(), &files);
+        write_files(&root.data(), &["top.txt"]);
+    });
+    let top = harness.find_all("top.txt")[0];
+    harness.click_at(top.center());
+    harness.tap(
+        Key::Character("f".into()),
+        Modifiers::CTRL | Modifiers::SHIFT,
+    );
+    harness.type_text("hit-*");
+    harness.key(Named::Enter);
+    harness.redraw();
+    let results = harness.app.panes[0].tabs[0]
+        .search
+        .as_ref()
+        .expect("no results");
+    assert_eq!(results.hits.len(), 300);
+    assert!(harness.has("hit-000.txt"));
+    assert!(!harness.has("hit-299.txt"));
+
+    let first = harness.bounds("hit-000.txt");
+    harness.move_to(first.center());
+    harness.event(Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels {
+            x: 0.0,
+            y: -100_000.0,
+        },
+    }));
+    harness.redraw();
+    assert!(harness.has("hit-299.txt"));
+    assert!(!harness.has("hit-000.txt"));
+    let last = harness.bounds("hit-299.txt");
+    assert!(last.y + last.height <= harness.viewport().height);
+    harness.click("hit-299.txt");
+    let results = harness.app.panes[0].tabs[0]
+        .search
+        .as_ref()
+        .expect("no results");
+    assert_eq!(results.selected, Some(299));
+}
+
+#[test]
 fn a_search_result_is_copied_with_the_copy_button() {
     let mut harness = classic("search-copy", |_| {});
     search_left(&mut harness, "report");

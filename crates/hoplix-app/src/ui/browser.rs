@@ -1,9 +1,7 @@
-use std::ops::Range;
-
 use hoplix_core::{Entry, SortKey, SortOrder};
 use iced::widget::{
-    Column, Row, Space, button, column, container, mouse_area, pick_list, responsive, row,
-    scrollable, text, text_input,
+    Row, Space, button, column, container, mouse_area, pick_list, responsive, row, scrollable,
+    text, text_input,
 };
 use iced::{Alignment, Element, Length};
 
@@ -17,6 +15,7 @@ use crate::preview::PreviewMessage;
 use crate::settings::Layout;
 use crate::transfers::DropTarget;
 use crate::ui::Choice;
+use crate::ui::rows::{self, ROW_PADDING, SCROLLBAR_GAP};
 use crate::watch::WatchMessage;
 use crate::{format, local_time, theme, ui};
 
@@ -27,19 +26,11 @@ const SIZE_WIDTH: f32 = 110.0;
 const MODIFIED_WIDTH: f32 = 130.0;
 const PERMISSIONS_WIDTH: f32 = 90.0;
 const OWNER_WIDTH: f32 = 90.0;
-const ROW_PADDING: [u16; 2] = [3, 8];
-// Every row has the same height so that only the rows in view need to be built.
-const ROW_HEIGHT: f32 = 24.0;
-// Extra rows above and below the view keep fast scrolling from showing gaps.
-const OVERSCAN_ROWS: usize = 10;
-// Window height assumed until the list has reported its viewport.
-const FALLBACK_VIEW_HEIGHT: f32 = 2400.0;
 const DESTINATION_WIDTH: f32 = 220.0;
 const MARK_WIDTH: f32 = 18.0;
 const NAME_MIN_WIDTH: f32 = 160.0;
 const NAME_GAP: f32 = 8.0;
 const MODIFIED_GAP: f32 = 16.0;
-const SCROLLBAR_GAP: f32 = 12.0;
 const PREVIEW_GAP: f32 = 2.0;
 const PATH_MIN_WIDTH: f32 = 220.0;
 const TOOLBAR_SPACING: f32 = 6.0;
@@ -724,13 +715,8 @@ fn entry_list<'a>(
             .center(Length::Fill)
             .into();
     }
-    let view = tab
-        .viewport
-        .map(|viewport| (viewport.absolute_offset().y, viewport.bounds().height));
-    let shown = rows_in_view(view, visible.len());
-    let above = shown.start as f32 * ROW_HEIGHT;
-    let below = (visible.len() - shown.end) as f32 * ROW_HEIGHT;
-    let rows = visible[shown].iter().map(|&(index, entry)| {
+    let content = rows::windowed(visible.len(), tab.viewport.as_ref(), |position| {
+        let (index, entry) = visible[position];
         let mark =
             comparison.map(|comparison| comparison.mark(tab.id, entry).unwrap_or(Mark::Equal));
         entry_row(
@@ -742,27 +728,14 @@ fn entry_list<'a>(
             mark,
             columns,
         )
-    });
+    })
+    .padding(iced::Padding::ZERO.right(SCROLLBAR_GAP));
     let id = tab.id;
-    let content = Column::new()
-        .push(Space::new().height(above))
-        .extend(rows)
-        .push(Space::new().height(below))
-        .padding(iced::Padding::ZERO.right(SCROLLBAR_GAP));
     scrollable(content)
         .id(ui::entry_list_id(id))
         .on_scroll(move |viewport| Message::Tab(id, TabMessage::Scrolled(viewport)))
         .height(Length::Fill)
         .into()
-}
-
-fn rows_in_view(view: Option<(f32, f32)>, count: usize) -> Range<usize> {
-    let (offset, height) = view.unwrap_or((0.0, FALLBACK_VIEW_HEIGHT));
-    let shown = (height / ROW_HEIGHT).ceil() as usize + 2 * OVERSCAN_ROWS;
-    let first = ((offset / ROW_HEIGHT) as usize)
-        .saturating_sub(OVERSCAN_ROWS)
-        .min(count.saturating_sub(shown));
-    first..(first + shown).min(count)
 }
 
 struct RowStyle<'a> {
@@ -860,17 +833,10 @@ fn entry_row<'a>(
         .push(cells.align_y(Alignment::Center))
         .align_y(Alignment::Center);
     let even = index.is_multiple_of(2);
-    mouse_area(
-        container(content)
-            .padding([0, ROW_PADDING[1]])
-            .width(Length::Fill)
-            .height(ROW_HEIGHT)
-            .align_y(Alignment::Center)
-            .style(move |theme| match mark {
-                Some(mark) => theme::compared_row(theme, selected, even, mark),
-                None => theme::row(theme, selected, even),
-            }),
-    )
+    mouse_area(rows::row_box(content).style(move |theme| match mark {
+        Some(mark) => theme::compared_row(theme, selected, even, mark),
+        None => theme::row(theme, selected, even),
+    }))
     .on_press(Message::Tab(id, TabMessage::Select(index)))
     .on_right_press(Message::ContextMenu(ContextMessage::Row(id, index)))
     .on_double_click(Message::Tab(id, TabMessage::Open(index)))
@@ -891,42 +857,5 @@ pub(super) fn kind_label(strings: &Strings, entry: &Entry) -> String {
             &[("extension", &extension.to_uppercase())],
         ),
         None => strings.get("browser.kind.file").to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_rows_in_view_and_a_margin_are_built() {
-        let view_rows = 10;
-        let height = view_rows as f32 * ROW_HEIGHT;
-        let shown = view_rows + 2 * OVERSCAN_ROWS;
-        assert_eq!(rows_in_view(Some((0.0, height)), 1_000), 0..shown);
-        assert_eq!(
-            rows_in_view(Some((500.0 * ROW_HEIGHT, height)), 1_000),
-            490..490 + shown
-        );
-        assert_eq!(
-            rows_in_view(Some((995.0 * ROW_HEIGHT, height)), 1_000),
-            1_000 - shown..1_000
-        );
-        assert_eq!(rows_in_view(Some((0.0, height)), 5), 0..5);
-    }
-
-    #[test]
-    fn stale_offsets_past_the_end_still_show_the_last_rows() {
-        let height = 10.0 * ROW_HEIGHT;
-        let shown = 10 + 2 * OVERSCAN_ROWS;
-        assert_eq!(rows_in_view(Some((1e6, height)), 100), 100 - shown..100);
-        assert_eq!(rows_in_view(Some((1e6, height)), 3), 0..3);
-    }
-
-    #[test]
-    fn without_a_viewport_a_tall_window_is_filled() {
-        let rows = rows_in_view(None, 10_000);
-        assert_eq!(rows.start, 0);
-        assert!(rows.len() as f32 * ROW_HEIGHT >= FALLBACK_VIEW_HEIGHT);
     }
 }

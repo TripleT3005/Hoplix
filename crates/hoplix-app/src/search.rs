@@ -3,6 +3,7 @@ use std::sync::Arc;
 use hoplix_core::{Search, SearchBatch, SearchHit};
 use iced::Task;
 use iced::futures::SinkExt;
+use iced::widget::scrollable::Viewport;
 
 use crate::app::{Dialog, Hoplix, Message, TabId};
 use crate::transfers::Drag;
@@ -22,7 +23,7 @@ pub struct SearchDialog {
     pub depth: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SearchResults {
     pub pattern: String,
     pub root: String,
@@ -31,6 +32,7 @@ pub struct SearchResults {
     pub running: bool,
     pub truncated: bool,
     pub selected: Option<usize>,
+    pub viewport: Option<Viewport>,
     generation: u64,
 }
 
@@ -45,6 +47,7 @@ pub enum SearchMessage {
     Close(TabId),
     Select(TabId, usize),
     Reveal(TabId, usize),
+    Scrolled(TabId, Viewport),
 }
 
 // Dialog
@@ -113,6 +116,11 @@ impl Hoplix {
                 }
             }
             SearchMessage::Reveal(id, index) => return self.reveal_hit(id, index),
+            SearchMessage::Scrolled(id, viewport) => {
+                if let Some(results) = self.tab_mut(id).and_then(|tab| tab.search.as_mut()) {
+                    results.viewport = Some(viewport);
+                }
+            }
         }
         Task::none()
     }
@@ -155,6 +163,7 @@ impl Hoplix {
             running: true,
             truncated: false,
             selected: None,
+            viewport: None,
             generation,
         });
         let file_system = Arc::clone(&tab.file_system);
