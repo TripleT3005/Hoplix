@@ -1765,10 +1765,13 @@ dependencies = [
 name = "hoplix-core"
 version = "0.7.4"
 dependencies = [
+ "crc32fast",
+ "data-encoding",
  "http-body-util",
  "hyper",
  "hyper-util",
  "jiff",
+ "md5",
  "quick-xml",
  "ring",
  "russh",
