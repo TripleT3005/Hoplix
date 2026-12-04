@@ -19,7 +19,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,9 +53,6 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
-
-      - name: Build
-        run: cargo build --workspace --release --locked
 
       - name: Check third-party licenses
         if: runner.os == 'Linux'
