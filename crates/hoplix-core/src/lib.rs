@@ -16,6 +16,7 @@ pub mod language;
 mod local;
 mod options;
 mod paths;
+mod posix_path;
 mod properties;
 mod proxy;
 mod queue_file;
@@ -41,6 +42,7 @@ mod transfer;
 pub mod update;
 mod watch;
 mod webdav;
+mod wildcard;
 mod xml;
 
 #[cfg(test)]

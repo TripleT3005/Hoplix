@@ -15,6 +15,7 @@ use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 use crate::connection::{ConnectionParams, HostKeyApprover, HostKeyTrust};
 use crate::file_system::{Reader, Writer};
 use crate::keyboard_interactive::SharedPrompter;
+use crate::posix_path;
 use crate::route::Route;
 use crate::ssh::{HostKeyCheck, SshLink, SshTarget, auto_reconnect, connection_error};
 use crate::{
@@ -214,7 +215,7 @@ impl FileSystem for SftpFileSystem {
                     link
                 };
                 Ok(entry_from(
-                    file_name_posix(&path).to_string(),
+                    posix_path::file_name(&path).to_string(),
                     &attributes,
                     is_link,
                 ))
@@ -393,7 +394,7 @@ impl FileSystem for SftpFileSystem {
                     link
                 };
                 Ok(properties_from(
-                    file_name_posix(&path).to_string(),
+                    posix_path::file_name(&path).to_string(),
                     &attributes,
                     is_link,
                 ))
@@ -470,15 +471,15 @@ impl FileSystem for SftpFileSystem {
     }
 
     fn join(&self, base: &str, name: &str) -> String {
-        join_posix(base, name)
+        posix_path::join(base, name)
     }
 
     fn parent(&self, path: &str) -> Option<String> {
-        parent_posix(path)
+        posix_path::parent(path)
     }
 
     fn file_name<'a>(&self, path: &'a str) -> &'a str {
-        file_name_posix(path)
+        posix_path::file_name(path)
     }
 }
 
@@ -614,7 +615,7 @@ async fn list_directory(session: &SftpSession, path: &str) -> Result<Vec<Entry>>
         }
         let attributes = item.metadata();
         let (attributes, is_link) = if attributes.is_symlink() {
-            let target = join_posix(path, &name);
+            let target = posix_path::join(path, &name);
             let followed = session.metadata(target.as_str()).await.ok();
             (followed.unwrap_or(attributes), true)
         } else {
@@ -631,32 +632,6 @@ impl fmt::Debug for SftpFileSystem {
             .debug_struct("SftpFileSystem")
             .field("label", &self.label)
             .finish_non_exhaustive()
-    }
-}
-
-// Paths
-
-pub(crate) fn join_posix(base: &str, name: &str) -> String {
-    let base = base.trim_end_matches('/');
-    format!("{base}/{name}")
-}
-
-pub(crate) fn file_name_posix(path: &str) -> &str {
-    path.trim_end_matches('/')
-        .rsplit('/')
-        .find(|part| !part.is_empty())
-        .unwrap_or(path)
-}
-
-pub(crate) fn parent_posix(path: &str) -> Option<String> {
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return None;
-    }
-    match trimmed.rfind('/') {
-        Some(0) => Some("/".to_string()),
-        Some(index) => Some(trimmed[..index].to_string()),
-        None => None,
     }
 }
 
@@ -771,16 +746,6 @@ mod tests {
     }
 
     // Paths
-
-    #[test]
-    fn posix_paths_join_and_split() {
-        assert_eq!(join_posix("/", "etc"), "/etc");
-        assert_eq!(join_posix("/home/demo/", "file"), "/home/demo/file");
-        assert_eq!(parent_posix("/home/demo"), Some("/home".to_string()));
-        assert_eq!(parent_posix("/home/"), Some("/".to_string()));
-        assert_eq!(parent_posix("/"), None);
-        assert_eq!(parent_posix("relative"), None);
-    }
 
     #[test]
     fn attributes_give_permissions_and_owners() {

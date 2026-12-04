@@ -429,6 +429,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::test_support::temporary_directory;
     use crate::{ErrorKind, LocalFileSystem};
 
     // Helpers
@@ -488,14 +489,6 @@ mod tests {
 
     fn always(_: &str) -> bool {
         true
-    }
-
-    fn temporary_directory(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("hoplix-watch-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).expect("creating the test directory failed");
-        directory
     }
 
     // Debouncing
@@ -686,7 +679,7 @@ mod tests {
 
     #[test]
     fn scans_skip_ignored_names_and_optionally_subfolders() {
-        let directory = temporary_directory("scan");
+        let directory = temporary_directory("watch", "scan");
         for name in [
             "a.txt",
             "draft.TMP",
@@ -749,7 +742,7 @@ mod tests {
 
     #[tokio::test]
     async fn structure_changes_stay_inside_the_server_folder() {
-        let directory = temporary_directory("apply");
+        let directory = temporary_directory("watch", "apply");
         let local_root = directory.join("local");
         let remote_root = directory.join("remote");
         fs::create_dir_all(local_root.join("docs")).expect("creating failed");
@@ -797,7 +790,7 @@ mod tests {
     }
     #[tokio::test]
     async fn uploads_into_folders_that_existed_at_the_start_create_them_on_the_server() {
-        let directory = temporary_directory("parents");
+        let directory = temporary_directory("watch", "parents");
         let local_root = directory.join("local");
         let remote_root = directory.join("remote");
         fs::create_dir_all(local_root.join("sub")).expect("creating failed");
@@ -856,7 +849,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_server_folder_is_created_when_watching_starts() {
-        let directory = temporary_directory("target");
+        let directory = temporary_directory("watch", "target");
         let missing = directory.join("remote").join("inner");
         let remote = SyncEndpoint::new(Arc::new(LocalFileSystem), missing.to_string_lossy());
         assert_eq!(prepare_target(&remote).await, Ok(()));

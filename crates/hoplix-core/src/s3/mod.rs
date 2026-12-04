@@ -27,8 +27,8 @@ use sigv4::Credentials;
 use upload::{ObjectWriter, etag_digest};
 
 use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, encode_url_path};
+use crate::posix_path;
 use crate::proxy::{Proxy, open_tcp};
-use crate::sftp::{join_posix, parent_posix};
 use crate::{
     BoxFuture, ConnectionOptions, Entry, EntryKind, Error, ErrorKind, FileSystem, HashAlgorithm,
     Reader, Result, Writer, certificates,
@@ -535,10 +535,10 @@ impl FileSystem for S3FileSystem {
     }
 
     fn join(&self, base: &str, name: &str) -> String {
-        join_posix(base, name)
+        posix_path::join(base, name)
     }
 
     fn parent(&self, path: &str) -> Option<String> {
-        parent_posix(path)
+        posix_path::parent(path)
     }
 }

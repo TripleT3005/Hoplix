@@ -302,15 +302,7 @@ pub fn to_plain_text(entries: &[&HistoryEntry], labels: &ExportLabels<'_>) -> St
 mod tests {
     use super::*;
     use crate::HashAlgorithm;
-    use std::path::PathBuf;
-
-    fn temporary_directory(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("hoplix-history-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).expect("creating failed");
-        directory
-    }
+    use crate::test_support::temporary_directory;
 
     fn entry(index: u64, result: HistoryResult) -> HistoryEntry {
         HistoryEntry {
@@ -374,7 +366,7 @@ mod tests {
 
     #[test]
     fn history_round_trips_and_filters() {
-        let directory = temporary_directory("round-trip");
+        let directory = temporary_directory("history", "round-trip");
         let mut history = History::new(10);
         for (index, result) in HistoryResult::ALL.into_iter().enumerate() {
             history.push(entry(index as u64, result));

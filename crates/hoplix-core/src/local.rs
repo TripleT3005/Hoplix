@@ -309,15 +309,8 @@ fn entry_from(name: String, is_link: bool, metadata: Option<fs::Metadata>) -> En
 mod tests {
     use super::*;
     use crate::remove_recursive;
+    use crate::test_support::temporary_directory;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    fn temporary_directory(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("hoplix-test-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).expect("creating the test directory failed");
-        directory
-    }
 
     fn text(path: &Path) -> String {
         path.to_string_lossy().into_owned()
@@ -327,7 +320,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_files_and_directories() {
-        let directory = temporary_directory("list");
+        let directory = temporary_directory("local", "list");
         fs::create_dir(directory.join("folder")).expect("creating a folder failed");
         fs::write(directory.join("note.txt"), b"hello").expect("writing a file failed");
 
@@ -348,7 +341,7 @@ mod tests {
 
     #[tokio::test]
     async fn reports_missing_paths_and_files() {
-        let directory = temporary_directory("errors");
+        let directory = temporary_directory("local", "errors");
         let missing = text(&directory.join("missing"));
         let error = LocalFileSystem
             .list(&missing)
@@ -371,7 +364,7 @@ mod tests {
     #[tokio::test]
     async fn creates_renames_and_removes() {
         let file_system = LocalFileSystem;
-        let directory = temporary_directory("operations");
+        let directory = temporary_directory("local", "operations");
         let folder = text(&directory.join("folder"));
         file_system
             .create_directory(&folder)
@@ -426,7 +419,7 @@ mod tests {
     #[tokio::test]
     async fn reads_and_writes_with_offsets() {
         let file_system = LocalFileSystem;
-        let directory = temporary_directory("streams");
+        let directory = temporary_directory("local", "streams");
         let path = text(&directory.join("data.bin"));
 
         let mut writer = file_system
@@ -472,7 +465,7 @@ mod tests {
 
     #[tokio::test]
     async fn properties_describe_the_platform_details() {
-        let directory = temporary_directory("properties");
+        let directory = temporary_directory("local", "properties");
         let file = directory.join("file.txt");
         fs::write(&file, b"abc").expect("writing failed");
         let properties = LocalFileSystem

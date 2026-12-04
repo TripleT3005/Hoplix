@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
-use crate::{Error, ErrorKind, FileSystem, Result, date_time};
+use crate::{Error, ErrorKind, FileSystem, Result, date_time, wildcard};
 
 // Constants
 
@@ -343,10 +343,6 @@ pub fn replace(
     output
 }
 
-fn same(a: char, b: char, case_sensitive: bool) -> bool {
-    a == b || (!case_sensitive && a.to_lowercase().eq(b.to_lowercase()))
-}
-
 fn find_literal(
     text: &[char],
     pattern: &[char],
@@ -359,7 +355,7 @@ fn find_literal(
             pattern
                 .iter()
                 .zip(&text[start..])
-                .all(|(&a, &b)| same(a, b, case_sensitive))
+                .all(|(&a, &b)| wildcard::same(a, b, case_sensitive))
         })
         .map(|start| (start, start + pattern.len()))
 }
@@ -373,39 +369,9 @@ fn find_wildcard(
     (from..=text.len()).find_map(|start| {
         (start..=text.len())
             .rev()
-            .find(|&end| glob(pattern, &text[start..end], case_sensitive))
+            .find(|&end| wildcard::matches(pattern, &text[start..end], case_sensitive))
             .map(|end| (start, end))
     })
-}
-
-fn glob(pattern: &[char], text: &[char], case_sensitive: bool) -> bool {
-    let (mut p, mut t) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while t < text.len() {
-        match pattern.get(p) {
-            Some('*') => {
-                star = Some((p, t));
-                p += 1;
-            }
-            Some('?') => {
-                p += 1;
-                t += 1;
-            }
-            Some(&c) if same(c, text[t], case_sensitive) => {
-                p += 1;
-                t += 1;
-            }
-            _ => match star {
-                Some((star_p, star_t)) => {
-                    p = star_p + 1;
-                    t = star_t + 1;
-                    star = Some((star_p, star_t + 1));
-                }
-                None => return false,
-            },
-        }
-    }
-    pattern[p..].iter().all(|&c| c == '*')
 }
 
 // Case
