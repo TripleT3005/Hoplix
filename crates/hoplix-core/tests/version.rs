@@ -189,11 +189,11 @@ fn installer_takes_the_version_from_the_release_workflow() {
 fn release_workflow_uses_the_workspace_version() {
     let workflow = read(RELEASE_WORKFLOW);
     for expected in [
-        r#"sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml"#,
-        r#"echo "tag=v$version""#,
+        "uses: TripleT3005/TripleT3005/actions/release-version@main",
+        "VERSION: ${{ needs.version.outputs.version }}",
         r#""/DAppVersion=$env:VERSION" installer\Hoplix.iss"#,
         "VersionInfo.ProductVersion",
-        "heading=\"## [$VERSION]\"",
+        "uses: TripleT3005/TripleT3005/actions/publish-release@main",
     ] {
         assert!(
             workflow.contains(expected),
