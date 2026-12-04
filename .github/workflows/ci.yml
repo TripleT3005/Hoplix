@@ -69,7 +69,6 @@ jobs:
           notice-files: |
             ring=LICENSE
             ring=src/polyfill/once_cell/LICENSE-MIT
-            uds_windows=THIRDPARTYNOTICES
 
   minimum-rust:
     runs-on: ubuntu-latest
