@@ -110,23 +110,9 @@ jobs:
       - name: Build
         run: cargo build --workspace --release --locked
 
-      - name: Check program versions
-        shell: bash
+      - name: Check the version of the command-line tool
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            for exe in hoplix.exe hoplix-cli.exe; do
-              product=$(powershell -NoProfile -Command "(Get-Item 'target/release/$exe').VersionInfo.ProductVersion")
-              product=${product%$'\r'}
-              if [ "$product" != "$VERSION" ]; then
-                echo "::error::$exe has the product version '$product', expected $VERSION"
-                exit 1
-              fi
-            done
-            cli=target/release/hoplix-cli.exe
-          else
-            cli=target/release/hoplix-cli
-          fi
-          if ! "$cli" --version | grep -qF "$VERSION"; then
+          if ! target/release/hoplix-cli --version | grep -qF "$VERSION"; then
             echo "::error::hoplix-cli --version does not report $VERSION"
             exit 1
           fi
@@ -136,12 +122,14 @@ jobs:
         with:
           title: Hoplix
           rust-std: "true"
+          project-license: GPL-3.0-or-later
           platforms: |
             x86_64-pc-windows-msvc
             x86_64-unknown-linux-gnu
           notice-files: |
             ring=LICENSE
             ring=src/polyfill/once_cell/LICENSE-MIT
+            uds_windows=THIRDPARTYNOTICES
           output: THIRD-PARTY-LICENSES.txt
 
       - name: Package
@@ -328,7 +316,7 @@ jobs:
           fi
           apt-get purge -y hoplix
 
-      - name: Build installer
+      - name: Check installer contents
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -336,25 +324,18 @@ jobs:
             Write-Output "::error::installer\Hoplix.iss does not install THIRD-PARTY-LICENSES.txt"
             exit 1
           }
-          $compiler = @(
-            (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe"),
-            (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe")
-          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $compiler) {
-            choco install innosetup --no-progress -y
-            $compiler = @(
-              (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe"),
-              (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe")
-            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          }
-          & $compiler /Qp "/DAppVersion=$env:VERSION" "/DAppUrl=$env:REPOSITORY_URL" installer\Hoplix.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $setup = "dist\Hoplix-$env:VERSION-windows-x64-setup.exe"
-          $product = (Get-Item $setup).VersionInfo.ProductVersion.Trim()
-          if ($product -ne $env:VERSION) {
-            Write-Output "::error::$setup has the product version '$product', expected $env:VERSION"
-            exit 1
-          }
+
+      - name: Build installer
+        if: runner.os == 'Windows'
+        uses: TripleT3005/TripleT3005/actions/inno-setup@main
+        with:
+          script: installer/Hoplix.iss
+          version: ${{ needs.version.outputs.version }}
+          defines: AppUrl=${{ env.REPOSITORY_URL }}
+          check-files: |
+            dist/Hoplix-${{ needs.version.outputs.version }}-windows-x64-setup.exe
+            target/release/hoplix.exe
+            target/release/hoplix-cli.exe
 
       - uses: actions/upload-artifact@v7
         with:

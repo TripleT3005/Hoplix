@@ -192,8 +192,11 @@ fn release_workflow_uses_the_workspace_version() {
     for expected in [
         "uses: TripleT3005/TripleT3005/actions/release-version@main",
         "VERSION: ${{ needs.version.outputs.version }}",
-        r#""/DAppVersion=$env:VERSION" "/DAppUrl=$env:REPOSITORY_URL" installer\Hoplix.iss"#,
-        "VersionInfo.ProductVersion",
+        "uses: TripleT3005/TripleT3005/actions/inno-setup@main",
+        "script: installer/Hoplix.iss",
+        "version: ${{ needs.version.outputs.version }}",
+        "defines: AppUrl=${{ env.REPOSITORY_URL }}",
+        "target/release/hoplix.exe",
         "uses: TripleT3005/TripleT3005/actions/publish-release@main",
     ] {
         assert!(
