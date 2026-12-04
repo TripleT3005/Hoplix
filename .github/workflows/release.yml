@@ -7,7 +7,6 @@ on:
     paths:
       - .github/workflows/release.yml
       - installer/**
-      - scripts/**
       - build/**
       - assets/icons/**
   workflow_dispatch:
@@ -27,68 +26,29 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
-      exists: ${{ steps.check.outputs.exists }}
+      exists: ${{ steps.version.outputs.exists }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Read version
+      - name: Read version and check changelog
         id: version
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
-            echo "::error::Cargo.toml has no valid workspace version: '$version'"
-            exit 1
-          fi
-          section=$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | grep -vx Unreleased | head -n 1)
-          if [ "$section" != "$version" ]; then
-            echo "::error::The newest section of CHANGELOG.md is '$section', but Cargo.toml has $version"
-            exit 1
-          fi
-          for crate in hoplix-core hoplix-app hoplix-cli; do
-            locked=$(awk -v name="name = \"$crate\"" '$0 == name { getline; print; exit }' Cargo.lock)
-            if [ "$locked" != "version = \"$version\"" ]; then
-              echo "::error::Cargo.lock has '$locked' for $crate, expected $version"
-              exit 1
-            fi
-          done
-          if grep -nE '^[[:space:]]*#define[[:space:]]+AppVersion' installer/Hoplix.iss; then
-            echo "::error::installer/Hoplix.iss must not define its own version; it is passed with /DAppVersion"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+        uses: TripleT3005/TripleT3005/actions/release-version@main
 
-      - name: Check for existing release
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          exists=false
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            exists=true
-          fi
-          if [ "$exists" = false ] && awk '/^## \[Unreleased\]/ { found = 1; next } /^## \[/ { found = 0 } found && NF' CHANGELOG.md | grep -q .; then
-            echo "::error::CHANGELOG.md still has entries under [Unreleased]; move them into the section for $VERSION"
-            exit 1
-          fi
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+      - name: Install Rust
+        if: steps.version.outputs.exists == 'false'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Check dependency updates in changelog
-        if: steps.check.outputs.exists == 'false'
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          rustup toolchain install stable --profile minimal && rustup default stable
-          if ! python3 scripts/dependency_updates.py --check "$VERSION" \
-            --platform x86_64-pc-windows-msvc --platform x86_64-unknown-linux-gnu; then
-            echo "::error::CHANGELOG.md does not mention every Dependabot update since the last release; add them to the section for $VERSION"
-            exit 1
-          fi
+        if: steps.version.outputs.exists == 'false'
+        uses: TripleT3005/TripleT3005/actions/dependency-updates@main
+        with:
+          version: ${{ steps.version.outputs.version }}
+          platforms: |
+            x86_64-pc-windows-msvc
+            x86_64-unknown-linux-gnu
 
   build:
     needs: version
@@ -165,14 +125,17 @@ jobs:
           fi
 
       - name: Collect third-party licenses
-        shell: bash
-        run: |
-          python=python3
-          command -v python3 > /dev/null || python=python
-          "$python" scripts/third_party_licenses.py --title Hoplix --rust-std \
-            --platform x86_64-pc-windows-msvc --platform x86_64-unknown-linux-gnu \
-            --notice-file ring=LICENSE --notice-file ring=src/polyfill/once_cell/LICENSE-MIT \
-            --output THIRD-PARTY-LICENSES.txt
+        uses: TripleT3005/TripleT3005/actions/third-party-licenses@main
+        with:
+          title: Hoplix
+          rust-std: "true"
+          platforms: |
+            x86_64-pc-windows-msvc
+            x86_64-unknown-linux-gnu
+          notice-files: |
+            ring=LICENSE
+            ring=src/polyfill/once_cell/LICENSE-MIT
+          output: THIRD-PARTY-LICENSES.txt
 
       - name: Package
         shell: bash
@@ -209,7 +172,6 @@ jobs:
               exit 1
             fi
           done
-          sha256sum "$archive" > "$archive.sha256"
           rm -r "$name"
 
       - name: Package Linux packages
@@ -250,10 +212,6 @@ jobs:
           rpmbuild -bb --quiet --define "_topdir $rpm_top" --define "_sourcedir $RUNNER_TEMP/package" "$RUNNER_TEMP/package/hoplix.spec"
           cp "$rpm_top"/RPMS/x86_64/*.rpm dist/
 
-          cd dist
-          for package in *.deb *.rpm; do
-            sha256sum "$package" > "$package.sha256"
-          done
 
       - name: Check glibc versions
         if: runner.os == 'Linux'
@@ -382,15 +340,12 @@ jobs:
           }
           & $compiler /Qp "/DAppVersion=$env:VERSION" installer\Hoplix.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Set-Location dist
-          $setup = "Hoplix-$env:VERSION-windows-x64-setup.exe"
+          $setup = "dist\Hoplix-$env:VERSION-windows-x64-setup.exe"
           $product = (Get-Item $setup).VersionInfo.ProductVersion.Trim()
           if ($product -ne $env:VERSION) {
             Write-Output "::error::$setup has the product version '$product', expected $env:VERSION"
             exit 1
           }
-          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash *$setup" | Out-File -Encoding ascii -NoNewline "$setup.sha256"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -401,16 +356,17 @@ jobs:
             dist/*.exe
             dist/*.deb
             dist/*.rpm
-            dist/*.sha256
           if-no-files-found: error
 
   release:
     needs: [version, build]
-    if: github.event_name != 'pull_request' && needs.version.outputs.exists == 'false'
+    if: needs.version.outputs.exists == 'false' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -423,85 +379,31 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VT_API_KEY: ${{ secrets.VT_API_KEY }}
-          TAG: ${{ needs.version.outputs.tag }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          notes="$RUNNER_TEMP/notes.md"
-          awk -v heading="## [$VERSION]" '
-            index($0, heading) == 1 { found = 1; next }
-            found && /^## \[/ { exit }
-            found { print }
-          ' CHANGELOG.md | sed '/./,$!d' > "$notes"
-          if [ ! -s "$notes" ]; then
-            echo "::error::CHANGELOG.md has no text for version $VERSION"
-            exit 1
-          fi
-
-          cd dist
-          for file in *; do
-            case "$file" in *.sha256) continue ;; esac
-            if [ ! -s "$file.sha256" ]; then
-              echo "::error::$file has no .sha256 file"
-              exit 1
-            fi
-          done
-
-          prerelease=()
-          case "$VERSION" in 0.*|*-*) prerelease=(--prerelease) ;; esac
-
-          gh release create "$TAG" ./* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Hoplix $VERSION" \
-            --notes-file "$notes" \
-            "${prerelease[@]}"
-
-          if [ -z "$VT_API_KEY" ]; then
-            echo "::warning::The repository secret VT_API_KEY is not set, so $TAG has no VirusTotal scan"
-            exit 0
-          fi
-
-          {
-            cat "$notes"
-            echo
-            echo "---"
-            echo
-            echo "### VirusTotal Scan Report"
-            echo "Scanned on: $(date -u +%Y-%m-%d)"
-            echo
-            for file in *; do
-              case "$file" in *.sha256) continue ;; esac
-              upload=https://www.virustotal.com/api/v3/files
-              if [ "$(stat -c %s "$file")" -gt 33554432 ]; then
-                upload=$(curl --fail --silent --show-error \
-                  --header "x-apikey: $VT_API_KEY" \
-                  https://www.virustotal.com/api/v3/files/upload_url | jq -r .data)
-              fi
-              curl --fail --silent --show-error \
-                --header "x-apikey: $VT_API_KEY" \
-                --form "file=@$file" \
-                "$upload" > /dev/null
-              hash=$(cut -d ' ' -f 1 "$file.sha256")
-              echo "- **$file:** [Scan Report](https://www.virustotal.com/gui/file/$hash)"
-            done
-          } > "$notes.scanned"
-
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes.scanned"
+      - name: Publish release
+        uses: TripleT3005/TripleT3005/actions/publish-release@main
+        with:
+          version: ${{ needs.version.outputs.version }}
+          tag: ${{ needs.version.outputs.tag }}
+          title: Hoplix ${{ needs.version.outputs.version }}
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.exe
+            dist/*.deb
+            dist/*.rpm
+          vt-api-key: ${{ secrets.VT_API_KEY }}
+          dry-run: ${{ github.event_name == 'pull_request' }}
 
   discord:
     needs: [version, release]
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.release.result == 'success' }}
     permissions:
       contents: read
     uses: TripleT3005/TripleT3005/.github/workflows/discord-release.yml@main
     with:
       title: Hoplix ${{ needs.version.outputs.version }}
       version: ${{ needs.version.outputs.version }}
-      tag: v${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}
       page: hoplix
     secrets:
       DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
