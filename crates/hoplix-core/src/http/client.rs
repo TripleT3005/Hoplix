@@ -6,14 +6,19 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{HeaderName, HeaderValue};
+use hyper::{Method, StatusCode};
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
+use tokio::task::JoinHandle;
 use tokio_rustls::TlsConnector;
 
 use super::auth::{self, Challenge, Credentials, State};
-use super::{BUFFER_SIZE, Body, Connection, Head, Stream, io_error};
+use super::transport::{self, BodyReader, BodySender, Connection, ReadError, RequestBody};
+use super::{Head, io_error};
 use crate::file_system::{Reader, Writer};
 use crate::proxy::{self, Proxy};
 use crate::{Error, ErrorKind, Result};
@@ -27,12 +32,19 @@ const MAX_DRAIN: usize = 256 * 1024;
 const CONTINUE_WAIT: Duration = Duration::from_secs(2);
 const FINISH_TIMEOUT: Duration = Duration::from_secs(600);
 const PIPE_SIZE: usize = 256 * 1024;
+const BUFFER_SIZE: usize = 64 * 1024;
 const HTTPS_PORT: u16 = 443;
 const HTTP_PORT: u16 = 80;
 
 // Types
 
+trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
+
 type Pool = Arc<StdMutex<Vec<Connection>>>;
+
+type Answer = JoinHandle<(Connection, io::Result<hyper::Response<Incoming>>)>;
 
 pub(crate) struct Endpoint {
     pub host: String,
@@ -64,25 +76,26 @@ pub(crate) struct Request<'a> {
 pub(crate) struct Response {
     pub head: Head,
     connection: Connection,
-    body: Body,
+    body: BodyReader,
     idle: Pool,
     timeout: Duration,
 }
 
 pub(crate) struct Upload {
-    connection: Connection,
+    sender: BodySender,
+    answer: Answer,
     idle: Pool,
     timeout: Duration,
     length: Option<u64>,
     sent: u64,
 }
 
-struct BodyReader {
+struct DownloadReader {
     pipe: DuplexStream,
     result: Option<oneshot::Receiver<io::Result<()>>>,
 }
 
-struct BodyWriter {
+struct UploadWriter {
     pipe: Option<DuplexStream>,
     committed: Arc<AtomicBool>,
     result: Option<oneshot::Receiver<io::Result<()>>>,
@@ -157,7 +170,7 @@ impl Client {
         let connect = async {
             let tcp = proxy::open_tcp(endpoint.proxy.as_ref(), host, endpoint.port).await?;
             let _ = tcp.set_nodelay(true);
-            let stream: Box<dyn Stream> = match &endpoint.tls {
+            let stream: Box<dyn Duplex> = match &endpoint.tls {
                 Some(config) => {
                     let name = ServerName::try_from(host.to_string()).map_err(|_| {
                         Error::new(ErrorKind::ConnectionFailed, format!("{host}: invalid name"))
@@ -170,7 +183,9 @@ impl Client {
                 }
                 None => Box::new(tcp),
             };
-            Ok(Connection::new(stream))
+            Connection::open(stream)
+                .await
+                .map_err(|error| io_error(&error))
         };
         tokio::time::timeout(self.timeout, connect)
             .await
@@ -202,10 +217,10 @@ impl Client {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .pop();
-            let Some(mut connection) = pooled else {
+            let Some(connection) = pooled else {
                 return Ok((self.open().await?, false));
             };
-            if connection.is_alive().await {
+            if !connection.is_closed() {
                 return Ok((connection, true));
             }
         }
@@ -249,36 +264,39 @@ impl Client {
 
     // Requests
 
-    fn head_text(
+    fn build(
         &self,
         method: &str,
         target: &str,
         headers: &[(&'static str, String)],
         authorization: Option<&str>,
-    ) -> Result<String> {
-        let mut text = format!(
-            "{method} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\n",
-            self.authority(),
-            self.user_agent
-        );
+        body: RequestBody,
+    ) -> Result<hyper::Request<RequestBody>> {
+        let invalid = || Error::new(ErrorKind::Other, format!("invalid request {target}"));
+        if target.bytes().any(|byte| !byte.is_ascii_graphic()) {
+            return Err(invalid());
+        }
+        let method = Method::from_bytes(method.as_bytes()).map_err(|_| invalid())?;
+        let mut request = hyper::Request::builder()
+            .method(method)
+            .uri(target)
+            .body(body)
+            .map_err(|_| invalid())?;
+        let mut fields = vec![
+            ("Host", self.authority()),
+            ("User-Agent", self.user_agent.clone()),
+        ];
         if let Some(authorization) = authorization {
-            text.push_str(&format!("Authorization: {authorization}\r\n"));
+            fields.push(("Authorization", authorization.to_string()));
         }
-        for (name, value) in headers {
-            text.push_str(&format!("{name}: {value}\r\n"));
+        fields.extend(headers.iter().cloned());
+        let map = request.headers_mut();
+        for (name, value) in fields {
+            let value = HeaderValue::from_str(&value).map_err(|_| invalid())?;
+            let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
+            map.append(name, value);
         }
-        text.push_str("\r\n");
-        let invalid = target.bytes().any(|byte| !byte.is_ascii_graphic())
-            || headers
-                .iter()
-                .any(|(_, value)| value.contains(['\r', '\n']));
-        if invalid {
-            return Err(Error::new(
-                ErrorKind::Other,
-                format!("invalid request {target}"),
-            ));
-        }
-        Ok(text)
+        Ok(request)
     }
 
     pub async fn send(&self, request: Request<'_>) -> Result<Response> {
@@ -318,19 +336,23 @@ impl Client {
             let (mut connection, reused) = self.connection(fresh).await?;
             let authorization = self.authorization(request.method, target)?;
             let authorized = authorization.is_some();
-            let text =
-                self.head_text(request.method, target, &headers, authorization.as_deref())?;
-            let exchange = exchange(&mut connection, &text, request.body);
-            match tokio::time::timeout(self.timeout, exchange).await {
+            let built = self.build(
+                request.method,
+                target,
+                &headers,
+                authorization.as_deref(),
+                transport::full_body(request.body.to_vec()),
+            )?;
+            match tokio::time::timeout(self.timeout, connection.send(built)).await {
                 Err(_) => return Err(self.timed_out()),
                 Ok(Err(_)) if reused => fresh = true,
-                Ok(Err(error)) => return Err(error),
-                Ok(Ok(head)) => {
-                    let body = Body::new(head.framing(request.method == "HEAD")?);
+                Ok(Err(error)) => return Err(io_error(&error)),
+                Ok(Ok(answer)) => {
+                    let head = Head::of(&answer);
                     let response = Response {
                         head,
                         connection,
-                        body,
+                        body: BodyReader::new(answer.into_body()),
                         idle: Arc::clone(&self.idle),
                         timeout: self.timeout,
                     };
@@ -407,34 +429,53 @@ impl Client {
         let mut rounds = 0;
         let mut fresh = false;
         loop {
-            let (mut connection, reused) = self.connection(fresh).await?;
+            let (connection, reused) = self.connection(fresh).await?;
             let authorization = self.authorization("PUT", &target)?;
             let authorized = authorization.is_some();
-            let text = self.head_text("PUT", &target, &headers, authorization.as_deref())?;
-            let started = tokio::time::timeout(self.timeout, async {
-                start_upload(&mut connection, &text).await
-            })
-            .await
-            .map_err(|_| self.timed_out())?;
-            let head = match started {
-                Err(_) if reused => {
-                    fresh = true;
-                    continue;
+            let (sender, body) = transport::channel_body();
+            let mut request =
+                self.build("PUT", &target, &headers, authorization.as_deref(), body)?;
+            let continued = Arc::new(Notify::new());
+            let signal = Arc::clone(&continued);
+            hyper::ext::on_informational(&mut request, move |interim| {
+                if interim.status() == StatusCode::CONTINUE {
+                    signal.notify_one();
                 }
-                Err(error) => return Err(error),
-                Ok(None) => None,
-                Ok(Some(head)) => Some(head),
-            };
-            fresh = false;
-            let Some(head) = head.filter(|head| head.status != 100) else {
+            });
+            let mut answer: Answer = tokio::spawn(async move {
+                let mut connection = connection;
+                let result = connection.send(request).await;
+                (connection, result)
+            });
+            // The server may answer before the body, e.g. to ask for credentials or to refuse it.
+            let early = tokio::time::timeout(CONTINUE_WAIT, async {
+                tokio::select! {
+                    () = continued.notified() => None,
+                    joined = &mut answer => Some(joined),
+                }
+            })
+            .await;
+            let Ok(Some(joined)) = early else {
                 return Ok(Ok(Upload {
-                    connection,
+                    sender,
+                    answer,
                     idle: Arc::clone(&self.idle),
                     timeout: self.timeout,
                     length,
                     sent: 0,
                 }));
             };
+            drop(sender);
+            let head = match joined.map(|(_, result)| result) {
+                Ok(Ok(response)) => Head::of(&response),
+                Ok(Err(_)) if reused => {
+                    fresh = true;
+                    continue;
+                }
+                Ok(Err(error)) => return Err(io_error(&error)),
+                Err(_) => return Err(Error::new(ErrorKind::Other, "the upload was aborted")),
+            };
+            fresh = false;
             if head.status == 401 {
                 let challenges = auth::parse_challenges(head.values("www-authenticate"));
                 if rounds < MAX_AUTH_ROUNDS && self.answer(&challenges, authorized) {
@@ -449,34 +490,6 @@ impl Client {
             target = self.same_origin(head.header("location").unwrap_or_default())?;
             redirects += 1;
         }
-    }
-}
-
-async fn exchange(connection: &mut Connection, head: &str, body: &[u8]) -> Result<Head> {
-    connection
-        .send(head.as_bytes())
-        .await
-        .map_err(|error| io_error(&error))?;
-    if !body.is_empty() {
-        connection
-            .send(body)
-            .await
-            .map_err(|error| io_error(&error))?;
-    }
-    connection.flush().await.map_err(|error| io_error(&error))?;
-    connection.read_head().await
-}
-
-async fn start_upload(connection: &mut Connection, head: &str) -> Result<Option<Head>> {
-    connection
-        .send(head.as_bytes())
-        .await
-        .map_err(|error| io_error(&error))?;
-    connection.flush().await.map_err(|error| io_error(&error))?;
-    if connection.answered_within(CONTINUE_WAIT).await {
-        connection.read_any_head().await.map(Some)
-    } else {
-        Ok(None)
     }
 }
 
@@ -503,28 +516,30 @@ fn split_authority(authority: &str, default_port: u16) -> Option<(String, u16)> 
 // Responses
 
 impl Response {
-    pub async fn bytes(mut self, limit: usize) -> Result<Vec<u8>> {
-        let read = self.connection.read_to_end(&mut self.body, limit);
-        let data = tokio::time::timeout(self.timeout, read)
+    pub async fn bytes(self, limit: usize) -> Result<Vec<u8>> {
+        let Self {
+            head,
+            connection,
+            body,
+            idle,
+            timeout,
+        } = self;
+        let data = tokio::time::timeout(timeout, body.read_limited(limit))
             .await
-            .map_err(|_| Error::new(ErrorKind::ConnectionFailed, "timed out"))??;
-        self.release();
+            .map_err(|_| Error::new(ErrorKind::ConnectionFailed, "timed out"))?
+            .map_err(|error| match error {
+                ReadError::TooLarge => Error::new(ErrorKind::Other, "response too large"),
+                ReadError::Failed(error) => io_error(&error),
+            })?;
+        drop(head);
+        release(&idle, connection);
         Ok(data)
     }
 
-    pub async fn discard(mut self) {
-        let read = self.connection.read_to_end(&mut self.body, MAX_DRAIN);
+    pub async fn discard(self) {
+        let read = self.body.read_limited(MAX_DRAIN);
         if let Ok(Ok(_)) = tokio::time::timeout(self.timeout, read).await {
-            self.release();
-        }
-    }
-
-    fn release(self) {
-        if self.head.persistent && self.body.is_reusable() {
-            let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
-            if idle.len() < MAX_IDLE {
-                idle.push(self.connection);
-            }
+            release(&self.idle, self.connection);
         }
     }
 
@@ -535,7 +550,7 @@ impl Response {
             let result = self.pump(&mut writer, skip).await;
             let _ = sender.send(result);
         });
-        Box::new(BodyReader {
+        Box::new(DownloadReader {
             pipe,
             result: Some(receiver),
         })
@@ -544,8 +559,7 @@ impl Response {
     async fn pump(mut self, writer: &mut DuplexStream, mut skip: u64) -> io::Result<()> {
         let mut buffer = vec![0; BUFFER_SIZE];
         loop {
-            let read = self.connection.read_body(&mut self.body, &mut buffer);
-            let read = tokio::time::timeout(self.timeout, read)
+            let read = tokio::time::timeout(self.timeout, self.body.read(&mut buffer))
                 .await
                 .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "timed out"))??;
             if read == 0 {
@@ -558,12 +572,22 @@ impl Response {
         if skip > 0 {
             return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
         }
-        self.release();
+        release(&self.idle, self.connection);
         Ok(())
     }
 }
 
-impl AsyncRead for BodyReader {
+fn release(idle: &Pool, connection: Connection) {
+    if connection.is_closed() {
+        return;
+    }
+    let mut idle = idle.lock().unwrap_or_else(PoisonError::into_inner);
+    if idle.len() < MAX_IDLE {
+        idle.push(connection);
+    }
+}
+
+impl AsyncRead for DownloadReader {
     fn poll_read(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -590,57 +614,50 @@ impl AsyncRead for BodyReader {
 
 impl Upload {
     async fn write(&mut self, data: &[u8]) -> io::Result<()> {
-        let timeout = self.timeout;
-        let connection = &mut self.connection;
-        let send = async {
-            match self.length {
-                Some(_) => connection.send(data).await,
-                None => connection.send_chunk(data).await,
-            }
-        };
-        tokio::time::timeout(timeout, send)
+        let send = self.sender.send(Bytes::copy_from_slice(data));
+        tokio::time::timeout(self.timeout, send)
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "timed out"))?
     }
 
     async fn interim_answer(&mut self) -> Option<Head> {
-        if !self.connection.answered_within(Duration::ZERO).await {
+        if !self.answer.is_finished() {
             return None;
         }
-        tokio::time::timeout(CONTINUE_WAIT, self.connection.read_any_head())
-            .await
-            .ok()?
-            .ok()
-            .filter(|head| !(100..200).contains(&head.status))
+        self.early_answer().await
     }
 
     async fn early_answer(&mut self) -> Option<Head> {
-        tokio::time::timeout(CONTINUE_WAIT, self.connection.read_head())
+        let (_, result) = tokio::time::timeout(CONTINUE_WAIT, &mut self.answer)
             .await
             .ok()?
-            .ok()
+            .ok()?;
+        result.ok().map(|response| Head::of(&response))
     }
 
-    async fn finish(mut self) -> Result<Head> {
+    async fn finish(self) -> Result<Head> {
+        let Self {
+            sender,
+            answer,
+            idle,
+            ..
+        } = self;
         let finish = async {
-            let ended = match self.length {
-                Some(_) => self.connection.flush().await,
-                None => self.connection.finish_chunks().await,
-            };
-            ended.map_err(|error| io_error(&error))?;
-            let head = self.connection.read_head().await?;
-            let mut body = Body::new(head.framing(false)?);
-            let drained = self.connection.read_to_end(&mut body, MAX_DRAIN).await;
-            Ok::<_, Error>((head, body, drained.is_ok()))
+            // With a known length hyper ends the body itself after the last byte.
+            let _ = sender.finish().await;
+            let (connection, result) = answer
+                .await
+                .map_err(|_| Error::new(ErrorKind::Other, "the upload was aborted"))?;
+            let response = result.map_err(|error| io_error(&error))?;
+            let head = Head::of(&response);
+            let drained = transport::read_limited(response.into_body(), MAX_DRAIN).await;
+            Ok::<_, Error>((head, connection, drained.is_ok()))
         };
-        let (head, body, drained) = tokio::time::timeout(FINISH_TIMEOUT, finish)
+        let (head, connection, drained) = tokio::time::timeout(FINISH_TIMEOUT, finish)
             .await
             .map_err(|_| Error::new(ErrorKind::ConnectionFailed, "timed out"))??;
-        if drained && head.persistent && body.is_reusable() {
-            let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
-            if idle.len() < MAX_IDLE {
-                idle.push(self.connection);
-            }
+        if drained {
+            release(&idle, connection);
         }
         Ok(head)
     }
@@ -654,7 +671,7 @@ impl Upload {
             let result = self.pump(&mut reader, &flag, check).await;
             let _ = sender.send(result);
         });
-        Box::new(BodyWriter {
+        Box::new(UploadWriter {
             pipe: Some(pipe),
             committed,
             result: Some(receiver),
@@ -711,7 +728,7 @@ impl Upload {
     }
 }
 
-impl BodyWriter {
+impl UploadWriter {
     fn failure(&mut self) -> Option<io::Error> {
         let outcome = self.result.as_mut()?.try_recv().ok()?;
         self.result = None;
@@ -719,7 +736,7 @@ impl BodyWriter {
     }
 }
 
-impl AsyncWrite for BodyWriter {
+impl AsyncWrite for UploadWriter {
     fn poll_write(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,

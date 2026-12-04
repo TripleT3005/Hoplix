@@ -10,7 +10,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Changed
 
-- Hoplix now reads server data with established, widely used libraries instead of its own code: HTTP for S3 and the update check with *hyper*, XML from S3 and WebDAV servers with *quick-xml*, and the release list of the update check with *serde_json*. Date calculations use *jiff*.
+- Hoplix now reads server data with established, widely used libraries instead of its own code: HTTP for WebDAV, S3 and the update check with *hyper*, XML from S3 and WebDAV servers with *quick-xml*, and the release list of the update check with *serde_json*. Date calculations use *jiff*.
 - WebDAV: responses that contain entities XML does not define, such as `&nbsp;`, are now refused as invalid, as for S3. Apache and Nextcloud do not send such entities.
 - Updated third-party components: windows-sys 0.101.0.
 
@@ -24,7 +24,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Geändert
 
-- Hoplix liest Daten von Servern jetzt mit bewährten, weit verbreiteten Bibliotheken statt mit eigenem Code: HTTP für S3 und die Update-Prüfung mit *hyper*, XML von S3- und WebDAV-Servern mit *quick-xml* und die Release-Liste der Update-Prüfung mit *serde_json*. Datumsberechnungen übernimmt *jiff*.
+- Hoplix liest Daten von Servern jetzt mit bewährten, weit verbreiteten Bibliotheken statt mit eigenem Code: HTTP für WebDAV, S3 und die Update-Prüfung mit *hyper*, XML von S3- und WebDAV-Servern mit *quick-xml* und die Release-Liste der Update-Prüfung mit *serde_json*. Datumsberechnungen übernimmt *jiff*.
 - WebDAV: Antworten mit Entitäten, die XML nicht kennt, etwa `&nbsp;`, werden jetzt wie bei S3 als ungültig abgelehnt. Apache und Nextcloud senden solche Entitäten nicht.
 - Fremdkomponenten aktualisiert: windows-sys 0.101.0.
 
