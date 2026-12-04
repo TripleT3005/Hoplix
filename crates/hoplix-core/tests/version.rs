@@ -11,6 +11,7 @@ const RELEASE_WORKFLOW: &str = ".github/workflows/release.yml";
 const RESOURCES: &str = "build/resources.rs";
 const DEBIAN_CONTROL: &str = "installer/linux/control";
 const RPM_SPEC: &str = "installer/linux/hoplix.spec";
+const LINUX_COPYRIGHT: &str = "installer/linux/copyright";
 const PORTABLE_MARKER: &str = "installer/hoplix.portable";
 
 // Helpers
@@ -191,7 +192,7 @@ fn release_workflow_uses_the_workspace_version() {
     for expected in [
         "uses: TripleT3005/TripleT3005/actions/release-version@main",
         "VERSION: ${{ needs.version.outputs.version }}",
-        r#""/DAppVersion=$env:VERSION" installer\Hoplix.iss"#,
+        r#""/DAppVersion=$env:VERSION" "/DAppUrl=$env:REPOSITORY_URL" installer\Hoplix.iss"#,
         "VersionInfo.ProductVersion",
         "uses: TripleT3005/TripleT3005/actions/publish-release@main",
     ] {
@@ -225,9 +226,43 @@ Version: APP_VERSION
     for expected in [
         r#"package_version="${VERSION//-/\~}""#,
         r#"sed -e "s/APP_VERSION/$package_version/""#,
-        r#"sed "s/APP_VERSION/$package_version/" installer/linux/hoplix.spec"#,
+        r#"sed -e "s/APP_VERSION/$package_version/" -e "s|APP_URL|$REPOSITORY_URL|" installer/linux/hoplix.spec"#,
         r#"dpkg-deb --field "$deb" Version"#,
         "rpm -qp --queryformat '%{VERSION}'",
+    ] {
+        assert!(
+            workflow.contains(expected),
+            "{RELEASE_WORKFLOW} lacks {expected}"
+        );
+    }
+}
+
+#[test]
+fn packages_take_the_repository_address_from_the_manifest() {
+    let address = env!("CARGO_PKG_REPOSITORY");
+    assert!(!address.is_empty(), "Cargo.toml has no repository");
+    let installer = read(INSTALLER);
+    assert!(
+        installer.contains(
+            "#ifndef AppUrl
+  #error"
+        ),
+        "{INSTALLER} must fail without /DAppUrl"
+    );
+    for path in [INSTALLER, DEBIAN_CONTROL, RPM_SPEC, LINUX_COPYRIGHT] {
+        assert!(
+            !read(path).contains(address),
+            "{path} hard-codes the repository address"
+        );
+    }
+    for path in [DEBIAN_CONTROL, RPM_SPEC, LINUX_COPYRIGHT] {
+        assert!(read(path).contains("APP_URL"), "{path} lacks APP_URL");
+    }
+    let workflow = read(RELEASE_WORKFLOW);
+    for expected in [
+        "echo \"REPOSITORY_URL=$address\" >> \"$GITHUB_ENV\"",
+        r#"sed "s|APP_URL|$REPOSITORY_URL|" installer/linux/copyright"#,
+        r#"-e "s|APP_URL|$REPOSITORY_URL|" installer/linux/control"#,
     ] {
         assert!(
             workflow.contains(expected),

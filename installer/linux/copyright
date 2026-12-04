@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Hoplix
-Source: https://github.com/TripleT3005/Hoplix
+Source: APP_URL
 Comment: Licenses of the third-party components built into Hoplix:
  /usr/share/doc/hoplix/THIRD-PARTY-LICENSES.txt
 
