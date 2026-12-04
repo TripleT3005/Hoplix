@@ -62,12 +62,14 @@ jobs:
         uses: TripleT3005/TripleT3005/actions/third-party-licenses@main
         with:
           rust-std: "true"
+          project-license: GPL-3.0-or-later
           platforms: |
             x86_64-pc-windows-msvc
             x86_64-unknown-linux-gnu
           notice-files: |
             ring=LICENSE
             ring=src/polyfill/once_cell/LICENSE-MIT
+            uds_windows=THIRDPARTYNOTICES
 
   minimum-rust:
     runs-on: ubuntu-latest
