@@ -24,7 +24,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Geändert
 
-- Hoplix liest Daten von Servern jetzt mit bewährten, weit verbreiteten Bibliotheken statt mit eigenem Code: HTTP für WebDAV, S3 und die Update-Prüfung mit *hyper*, XML von S3- und WebDAV-Servern mit *quick-xml* und die Release-Liste der Update-Prüfung mit *serde_json*. Datumsberechnungen übernimmt *jiff*. MD5- und CRC32-Prüfsummen berechnen *md5* und *crc32fast*, Base64- und Hex-Kodierung *data-encoding* und die Prozent-Kodierung von Adressen und Pfaden *percent-encoding*.
+- Hoplix liest Daten von Servern jetzt mit bewährten, weit verbreiteten Bibliotheken statt mit eigenem Code: HTTP für WebDAV, S3 und die Update-Prüfung mit *hyper*, XML von S3- und WebDAV-Servern mit *quick-xml* und die Release-Liste der Update-Prüfung mit *serde_json*. Datumsberechnungen übernimmt *jiff*. MD5- und CRC32-Prüfsummen berechnen *md5* und *crc32fast*, Base64- und Hex-Kodierung übernimmt *data-encoding*, die Prozent-Kodierung von Adressen und Pfaden *percent-encoding*.
 - WebDAV: Antworten mit Entitäten, die XML nicht kennt, etwa `&nbsp;`, werden jetzt wie bei S3 als ungültig abgelehnt. Apache und Nextcloud senden solche Entitäten nicht.
 - Fremdkomponenten aktualisiert: windows-sys 0.101.0.
 
