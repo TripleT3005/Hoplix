@@ -118,6 +118,32 @@ fn keys_select_navigate_and_refresh() {
 }
 
 #[test]
+fn large_folders_build_only_the_rows_in_view() {
+    let names: Vec<String> = (0..500)
+        .map(|index| format!("file-{index:03}.txt"))
+        .collect();
+    let files: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut harness = with_files("large", &files);
+    harness.redraw();
+    assert!(harness.has("file-000.txt"));
+    assert!(!harness.has("file-499.txt"));
+
+    harness.click("file-000.txt");
+    harness.key(Named::End);
+    harness.redraw();
+    assert_eq!(harness.selected(), ["file-499.txt"]);
+    assert!(harness.has("file-499.txt"));
+    assert!(!harness.has("file-000.txt"));
+    let last = harness.bounds("file-499.txt");
+    assert!(last.y + last.height <= harness.viewport().height);
+
+    harness.key(Named::Home);
+    harness.redraw();
+    assert_eq!(harness.selected(), ["file-000.txt"]);
+    assert!(harness.has("file-000.txt"));
+}
+
+#[test]
 fn typing_in_the_path_field_does_not_trigger_shortcuts() {
     let mut harness = with_files("path", &["docs/inner.txt", "a.txt"]);
     let id = harness.tab().id;
