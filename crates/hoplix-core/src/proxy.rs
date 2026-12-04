@@ -1,6 +1,7 @@
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use data_encoding::BASE64;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -289,7 +290,8 @@ where
                 "the user name may not contain a colon or control characters",
             ));
         }
-        let token = base64(format!("{}:{}", credentials.username, credentials.password).as_bytes());
+        let token =
+            BASE64.encode(format!("{}:{}", credentials.username, credentials.password).as_bytes());
         request.push_str(&format!("Proxy-Authorization: Basic {token}\r\n"));
     }
     request.push_str("\r\n");
@@ -350,28 +352,6 @@ fn http_status(header: &[u8]) -> Result<u16> {
         .ok_or_else(|| protocol_error("invalid response"))
 }
 
-pub(crate) fn base64(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut output = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let bytes = [
-            chunk[0],
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-        ];
-        let value = u32::from(bytes[0]) << 16 | u32::from(bytes[1]) << 8 | u32::from(bytes[2]);
-        for index in 0..4 {
-            if index <= chunk.len() {
-                let sextet = (value >> (18 - 6 * index)) & 0x3f;
-                output.push(char::from(ALPHABET[sextet as usize]));
-            } else {
-                output.push('=');
-            }
-        }
-    }
-    output
-}
-
 // Errors
 
 fn io_error(error: std::io::Error) -> Error {
@@ -410,19 +390,6 @@ mod tests {
             .write_all(&[SOCKS_VERSION, code, 0, SOCKS_IPV4, 10, 0, 0, 1, 0x1f, 0x90])
             .await
             .expect("writable");
-    }
-
-    #[test]
-    fn base64_matches_known_values() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-        assert_eq!(
-            base64(b"Aladdin:open sesame"),
-            "QWxhZGRpbjpvcGVuIHNlc2FtZQ=="
-        );
     }
 
     #[test]
@@ -609,7 +576,7 @@ mod tests {
     #[tokio::test]
     async fn http_connect_sends_basic_credentials_and_brackets_ipv6() {
         let credentials = credentials();
-        let token = base64(format!("tester:{}", credentials.password).as_bytes());
+        let token = BASE64.encode(format!("tester:{}", credentials.password).as_bytes());
         let (mut client, mut server) = duplex(4096);
         let serve = async {
             let request = read_request(&mut server).await;

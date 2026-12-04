@@ -1,3 +1,5 @@
+use data_encoding::{HEXLOWER, HEXLOWER_PERMISSIVE};
+
 // Types
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -67,17 +69,11 @@ pub fn write(pairs: &[(&str, String)]) -> String {
 // Hex
 
 pub fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    HEXLOWER.encode(bytes)
 }
 
 pub fn from_hex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(text.get(index..index + 2)?, 16).ok())
-        .collect()
+    HEXLOWER_PERMISSIVE.decode(text.as_bytes()).ok()
 }
 
 // Helpers
@@ -149,6 +145,7 @@ mod tests {
     fn hex_round_trips_and_rejects_garbage() {
         assert_eq!(to_hex(&[0, 15, 255]), "000fff");
         assert_eq!(from_hex("000fff"), Some(vec![0, 15, 255]));
+        assert_eq!(from_hex("00FF"), Some(vec![0, 255]));
         assert_eq!(from_hex("abc"), None);
         assert_eq!(from_hex("zz"), None);
         assert_eq!(from_hex(""), Some(Vec::new()));

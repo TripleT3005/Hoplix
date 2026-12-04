@@ -332,7 +332,7 @@ async fn basic_is_used_when_it_is_the_only_offer() {
     let password = test_password();
     let expected = format!(
         "Basic {}",
-        crate::proxy::base64(format!("demo:{password}").as_bytes())
+        data_encoding::BASE64.encode(format!("demo:{password}").as_bytes())
     );
     let server = mock(move |request| {
         if request.header("authorization") == Some(expected.as_str()) {
@@ -388,7 +388,7 @@ fn signed_in_for(realm: &str, authorization: Option<&str>) -> bool {
 async fn mixed_server(password: String) -> Mock {
     let basic = format!(
         "Basic {}",
-        crate::proxy::base64(format!("demo:{password}").as_bytes())
+        data_encoding::BASE64.encode(format!("demo:{password}").as_bytes())
     );
     mock(move |request| {
         let authorization = request.header("authorization");

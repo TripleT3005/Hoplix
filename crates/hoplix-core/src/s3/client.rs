@@ -516,7 +516,7 @@ impl Client {
             return Ok(());
         }
         let body = delete_document(keys).into_bytes();
-        let md5 = crate::proxy::base64(&HashAlgorithm::Md5.digest(&body));
+        let md5 = data_encoding::BASE64.encode(&HashAlgorithm::Md5.digest(&body));
         let call = Call::new("POST", None)
             .query("delete", "")
             .header("Content-MD5", &md5)

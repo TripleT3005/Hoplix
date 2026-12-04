@@ -1,9 +1,9 @@
 use std::fmt;
 
+use data_encoding::BASE64;
 use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::key_value::to_hex;
-use crate::proxy::base64;
 use crate::{Error, ErrorKind, HashAlgorithm, Result};
 
 // Types
@@ -232,7 +232,7 @@ fn basic(credentials: &Credentials) -> Result<String> {
         ));
     }
     let pair = format!("{}:{}", credentials.username, credentials.password);
-    Ok(format!("Basic {}", base64(pair.as_bytes())))
+    Ok(format!("Basic {}", BASE64.encode(pair.as_bytes())))
 }
 
 // Digest
@@ -534,7 +534,7 @@ mod tests {
             .header(&credentials, "GET", "/")
             .expect("header")
             .expect("some header");
-        let expected = base64(format!("demo:{}", credentials.password).as_bytes());
+        let expected = BASE64.encode(format!("demo:{}", credentials.password).as_bytes());
         assert_eq!(header, format!("Basic {expected}"));
         let colon = Credentials {
             username: "a:b".to_string(),

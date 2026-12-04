@@ -549,7 +549,7 @@ fn complete(store: &mut Store, request: &Received, key: &str) -> Vec<u8> {
 
 fn delete_many(store: &mut Store, request: &Received) -> Vec<u8> {
     assert!(request.query_value("delete").is_some());
-    let md5 = crate::proxy::base64(&HashAlgorithm::Md5.digest(&request.body));
+    let md5 = data_encoding::BASE64.encode(&HashAlgorithm::Md5.digest(&request.body));
     assert_eq!(request.header("Content-MD5"), Some(md5.as_str()));
     let document = xml::parse(&String::from_utf8_lossy(&request.body)).expect("document");
     for object in document.children_named("Object") {
