@@ -13,6 +13,7 @@ Requires: libX11-xcb.so.1()(64bit)
 Requires: libXcursor.so.1()(64bit)
 Requires: libXi.so.6()(64bit)
 Requires: libxkbcommon-x11.so.0()(64bit)
+Recommends: ca-certificates
 Recommends: libEGL.so.1()(64bit)
 Recommends: libwayland-egl.so.1()(64bit)
 
