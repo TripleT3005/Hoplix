@@ -3,13 +3,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use hyper::body::{Body as _, Bytes, Incoming};
+use hyper::body::Incoming;
 use hyper::header::{CONTENT_LENGTH, HeaderName, HeaderValue};
 use hyper::{Method, Response};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::BoxFuture;
-use crate::http::transport::{self, Connection, ReadError};
+use crate::http::transport::{self, BodyReader, Connection, ReadError};
 
 // Types
 
@@ -37,8 +37,7 @@ pub(crate) struct Head {
 }
 
 pub(crate) struct Body {
-    incoming: Incoming,
-    pending: Bytes,
+    reader: BodyReader,
     connection: Connection,
 }
 
@@ -104,8 +103,7 @@ fn split(response: Response<Incoming>, connection: Connection) -> (Head, Body) {
         headers,
     };
     let body = Body {
-        incoming,
-        pending: Bytes::new(),
+        reader: BodyReader::new(incoming),
         connection,
     };
     (head, body)
@@ -115,17 +113,14 @@ fn split(response: Response<Incoming>, connection: Connection) -> (Head, Body) {
 
 impl Body {
     pub(crate) async fn read_all(self, limit: usize) -> io::Result<(Vec<u8>, Connection)> {
-        let mut data = self.pending.to_vec();
-        let limit = limit
-            .checked_sub(data.len())
-            .ok_or_else(|| invalid("response too large"))?;
-        let rest = transport::read_limited(self.incoming, limit)
+        let data = self
+            .reader
+            .read_limited(limit)
             .await
             .map_err(|error| match error {
                 ReadError::TooLarge => invalid("response too large"),
                 ReadError::Failed(error) => error,
             })?;
-        data.extend_from_slice(&rest);
         Ok((data, self.connection))
     }
 }
@@ -136,22 +131,7 @@ impl AsyncRead for Body {
         context: &mut Context<'_>,
         output: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        while this.pending.is_empty() {
-            match Pin::new(&mut this.incoming).poll_frame(context) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(None) => return Poll::Ready(Ok(())),
-                Poll::Ready(Some(Err(error))) => return Poll::Ready(Err(io::Error::other(error))),
-                Poll::Ready(Some(Ok(frame))) => {
-                    if let Ok(data) = frame.into_data() {
-                        this.pending = data;
-                    }
-                }
-            }
-        }
-        let count = this.pending.len().min(output.remaining());
-        output.put_slice(&this.pending.split_to(count));
-        Poll::Ready(Ok(()))
+        Pin::new(&mut self.get_mut().reader).poll_read(context, output)
     }
 }
 
