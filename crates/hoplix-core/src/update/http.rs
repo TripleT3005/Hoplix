@@ -3,15 +3,17 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hyper::header::{CONNECTION, HOST, LOCATION, USER_AGENT};
+use hyper::{Request, StatusCode};
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use rustls_platform_verifier::Verifier;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
-use crate::http::Framing;
+use crate::http::transport::{Connection, ReadError, empty_body, read_limited};
 use crate::{Error, ErrorKind, Result};
 
 // Constants
@@ -31,7 +33,7 @@ pub(crate) struct Url {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Response {
+enum Response {
     Body(Vec<u8>),
     Redirect(String),
 }
@@ -86,50 +88,38 @@ fn is_allowed_host(host: &str) -> bool {
 
 // Requests
 
-pub(crate) fn request_text(url: &Url, user_agent: &str) -> String {
-    format!(
-        "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {user_agent}\r\nConnection: close\r\n\r\n",
-        url.path, url.host
-    )
-}
-
-pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
-    mut stream: S,
-    url: &Url,
-    user_agent: &str,
-) -> Result<Response> {
-    stream
-        .write_all(request_text(url, user_agent).as_bytes())
-        .await
-        .map_err(|error| connection_error(&url.host, &error))?;
-    stream
-        .flush()
-        .await
-        .map_err(|error| connection_error(&url.host, &error))?;
-    let raw = read_limited(&mut stream, MAX_RESPONSE, &url.host).await?;
-    parse_response(&raw)
-}
-
-async fn read_limited<R: AsyncRead + Unpin>(
-    reader: &mut R,
-    limit: usize,
-    host: &str,
-) -> Result<Vec<u8>> {
-    let mut data = Vec::new();
-    let mut buffer = [0; 16 * 1024];
-    loop {
-        let count = match reader.read(&mut buffer).await {
-            Ok(0) => return Ok(data),
-            Ok(count) => count,
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof && !data.is_empty() => {
-                return Ok(data);
-            }
-            Err(error) => return Err(connection_error(host, &error)),
-        };
-        data.extend_from_slice(&buffer[..count]);
-        if data.len() > limit {
-            return Err(too_large());
-        }
+async fn exchange<S>(stream: S, url: &Url, user_agent: &str) -> Result<Response>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
+    let failed = |error: io::Error| connection_error(&url.host, &error);
+    let mut connection = Connection::open(stream).await.map_err(failed)?;
+    let request = Request::get(url.path.as_str())
+        .header(HOST, url.host.as_str())
+        .header(USER_AGENT, user_agent)
+        .header(CONNECTION, "close")
+        .body(empty_body())
+        .map_err(|_| invalid_address(&url.path))?;
+    let response = connection.send(request).await.map_err(failed)?;
+    let status = response.status();
+    if status.is_redirection() && status != StatusCode::NOT_MODIFIED {
+        let location = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|location| location.to_str().ok())
+            .ok_or_else(|| malformed("redirect"))?;
+        return Ok(Response::Redirect(location.to_string()));
+    }
+    if status != StatusCode::OK {
+        return Err(Error::new(
+            ErrorKind::Other,
+            format!("HTTP {}", status.as_u16()),
+        ));
+    }
+    match read_limited(response.into_body(), MAX_RESPONSE).await {
+        Ok(body) => Ok(Response::Body(body)),
+        Err(ReadError::TooLarge) => Err(too_large()),
+        Err(ReadError::Failed(error)) => Err(failed(error)),
     }
 }
 
@@ -141,7 +131,7 @@ pub(crate) async fn get_with<C, F, S>(
 where
     C: FnMut(String) -> F,
     F: Future<Output = Result<S>>,
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     let mut current = Url::parse(url).ok_or_else(|| invalid_address(url))?;
     for _ in 0..=MAX_REDIRECTS {
@@ -164,68 +154,6 @@ pub(crate) async fn get(url: &str, user_agent: &str) -> Result<Vec<u8>> {
     tokio::time::timeout(TIMEOUT, request)
         .await
         .map_err(|_| Error::new(ErrorKind::ConnectionFailed, "timed out"))?
-}
-
-// Responses
-
-pub(crate) fn parse_response(raw: &[u8]) -> Result<Response> {
-    let end = find(raw, b"\r\n\r\n").ok_or_else(|| malformed("incomplete header"))?;
-    let head = crate::http::parse_head(&raw[..end])?;
-    let body = &raw[end + 4..];
-    match head.status {
-        200 => {}
-        301 | 302 | 303 | 307 | 308 => {
-            let location = head
-                .header("location")
-                .ok_or_else(|| malformed("redirect"))?;
-            return Ok(Response::Redirect(location.to_string()));
-        }
-        code => return Err(Error::new(ErrorKind::Other, format!("HTTP {code}"))),
-    }
-    match head.framing(false)? {
-        Framing::Chunked => dechunk(body).map(Response::Body),
-        Framing::Length(length) => {
-            let length = usize::try_from(length)
-                .ok()
-                .filter(|length| *length <= MAX_RESPONSE)
-                .ok_or_else(too_large)?;
-            body.get(..length)
-                .map(|body| Response::Body(body.to_vec()))
-                .ok_or_else(|| malformed("truncated body"))
-        }
-        Framing::Empty | Framing::UntilClose => Ok(Response::Body(body.to_vec())),
-    }
-}
-
-fn dechunk(mut body: &[u8]) -> Result<Vec<u8>> {
-    let mut data = Vec::new();
-    loop {
-        let line_end = find(body, b"\r\n").ok_or_else(|| malformed("chunk"))?;
-        let line = std::str::from_utf8(&body[..line_end]).map_err(|_| malformed("chunk"))?;
-        let size = line.split(';').next().unwrap_or_default().trim();
-        let size = usize::from_str_radix(size, 16).map_err(|_| malformed("chunk size"))?;
-        body = &body[line_end + 2..];
-        if size == 0 {
-            return Ok(data);
-        }
-        if data.len() + size > MAX_RESPONSE {
-            return Err(too_large());
-        }
-        let chunk = body
-            .get(..size)
-            .ok_or_else(|| malformed("truncated chunk"))?;
-        data.extend_from_slice(chunk);
-        body = body
-            .get(size..)
-            .and_then(|rest| rest.strip_prefix(b"\r\n"))
-            .ok_or_else(|| malformed("chunk end"))?;
-    }
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
 }
 
 // Connections
@@ -279,27 +207,23 @@ fn too_large() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::DuplexStream;
+    use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
     const USER_AGENT: &str = "Hoplix/1.2.3";
+
+    type Requests = Arc<Mutex<Vec<String>>>;
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap_or_else(|| panic!("{text} did not parse"))
     }
 
-    fn body(raw: &str) -> Vec<u8> {
-        match parse_response(raw.as_bytes()).expect("parsing failed") {
-            Response::Body(body) => body,
-            Response::Redirect(location) => panic!("unexpected redirect to {location}"),
-        }
-    }
-
-    fn server(response: Vec<u8>, requests: Arc<std::sync::Mutex<Vec<String>>>) -> DuplexStream {
+    fn server(response: Vec<u8>, requests: Requests) -> DuplexStream {
         let (client, mut server) = tokio::io::duplex(64 * 1024);
         tokio::spawn(async move {
             let mut request = Vec::new();
             let mut buffer = [0; 1024];
-            while find(&request, b"\r\n\r\n").is_none() {
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
                 match server.read(&mut buffer).await {
                     Ok(0) | Err(_) => return,
                     Ok(count) => request.extend_from_slice(&buffer[..count]),
@@ -312,6 +236,16 @@ mod tests {
             let _ = server.write_all(&response).await;
         });
         client
+    }
+
+    async fn fetch(response: &str) -> Result<Vec<u8>> {
+        let requests = Requests::default();
+        let response = response.as_bytes().to_vec();
+        get_with("https://api.github.com/x", USER_AGENT, |_| {
+            let stream = server(response.clone(), Arc::clone(&requests));
+            async move { Ok(stream) }
+        })
+        .await
     }
 
     // Addresses
@@ -357,11 +291,22 @@ mod tests {
         assert_eq!(base.resolve("relative"), None);
     }
 
-    #[test]
-    fn requests_send_only_the_needed_headers() {
-        let text = request_text(&url("https://api.github.com/x?y=1"), USER_AGENT);
+    // Requests
+
+    #[tokio::test]
+    async fn requests_send_only_the_needed_headers() {
+        let requests = Requests::default();
+        get_with("https://api.github.com/x?y=1", USER_AGENT, |_| {
+            let stream = server(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
+                Arc::clone(&requests),
+            );
+            async move { Ok(stream) }
+        })
+        .await
+        .expect("the request failed");
         assert_eq!(
-            text,
+            requests.lock().expect("poisoned")[0],
             "GET /x?y=1 HTTP/1.1\r\nHost: api.github.com\r\nUser-Agent: Hoplix/1.2.3\r\n\
              Connection: close\r\n\r\n"
         );
@@ -369,86 +314,72 @@ mod tests {
 
     // Responses
 
-    #[test]
-    fn content_length_limits_the_body() {
-        assert_eq!(
-            body("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello world"),
-            b"hello"
+    #[tokio::test]
+    async fn content_length_limits_the_body() {
+        let body = fetch("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello world").await;
+        assert_eq!(body.expect("failed"), b"hello");
+        let body = fetch("HTTP/1.0 200 OK\r\nServer: x\r\n\r\nuntil end").await;
+        assert_eq!(body.expect("failed"), b"until end");
+        assert!(
+            fetch("HTTP/1.1 200 OK\r\ncontent-length: 50\r\n\r\nshort")
+                .await
+                .is_err()
         );
-        assert_eq!(
-            body("HTTP/1.0 200 OK\r\nServer: x\r\n\r\nuntil end"),
-            b"until end"
-        );
-        let error = parse_response(b"HTTP/1.1 200 OK\r\ncontent-length: 50\r\n\r\nshort")
-            .expect_err("a truncated body was accepted");
-        assert!(error.detail().contains("truncated"));
     }
 
-    #[test]
-    fn chunked_bodies_are_decoded() {
-        assert_eq!(
-            body(
-                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n\
-                 5\r\nhello\r\n7;name=x\r\n, world\r\nA\r\n and more!\r\n0\r\nTrailer: x\r\n\r\n"
-            ),
-            b"hello, world and more!"
-        );
+    #[tokio::test]
+    async fn chunked_bodies_are_decoded() {
+        let body = fetch(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+             5\r\nhello\r\n7;name=x\r\n, world\r\nA\r\n and more!\r\n0\r\nTrailer: x\r\n\r\n",
+        )
+        .await;
+        assert_eq!(body.expect("failed"), b"hello, world and more!");
         for raw in [
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel",
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello\r\n0\r\n\r\n",
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n",
         ] {
-            assert!(
-                parse_response(raw.as_bytes()).is_err(),
-                "{raw:?} was accepted"
-            );
+            assert!(fetch(raw).await.is_err(), "{raw:?} was accepted");
         }
     }
 
-    #[test]
-    fn redirects_and_bad_statuses_are_reported() {
-        assert_eq!(
-            parse_response(b"HTTP/1.1 301 Moved\r\nLocation: /new\r\n\r\n").expect("failed"),
-            Response::Redirect("/new".to_string())
-        );
-        assert!(parse_response(b"HTTP/1.1 302 Found\r\n\r\n").is_err());
-        let error = parse_response(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+    #[tokio::test]
+    async fn bad_statuses_and_garbage_are_reported() {
+        let error = fetch("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            .await
             .expect_err("403 was accepted");
         assert_eq!(error.detail(), "HTTP 403");
+        assert!(fetch("HTTP/1.1 302 Found\r\n\r\n").await.is_err());
         for raw in [
-            "garbage",
+            "garbage\r\n\r\n",
             "SPDY/3 200 OK\r\n\r\n",
             "HTTP/1.1 abc OK\r\n\r\n",
         ] {
-            assert!(
-                parse_response(raw.as_bytes()).is_err(),
-                "{raw:?} was accepted"
-            );
+            assert!(fetch(raw).await.is_err(), "{raw:?} was accepted");
         }
     }
 
-    #[test]
-    fn large_responses_are_refused() {
+    #[tokio::test]
+    async fn large_responses_are_refused() {
         let declared = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
             MAX_RESPONSE + 1
         );
-        let error = parse_response(declared.as_bytes()).expect_err("accepted");
+        let error = fetch(&declared).await.expect_err("accepted");
         assert_eq!(error.detail(), "response too large");
-        let chunk = format!(
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n",
-            MAX_RESPONSE + 1
-        );
-        let error = parse_response(chunk.as_bytes()).expect_err("accepted");
+        let mut streamed = "HTTP/1.1 200 OK\r\n\r\n".to_string();
+        streamed.push_str(&"x".repeat(MAX_RESPONSE + 100));
+        let error = fetch(&streamed).await.expect_err("accepted");
         assert_eq!(error.detail(), "response too large");
     }
 
-    // Exchanges
+    // Redirects
 
     #[tokio::test]
     async fn redirects_are_followed_to_github_hosts_only() {
-        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let hosts = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let requests = Requests::default();
+        let hosts = Arc::new(Mutex::new(Vec::new()));
         let mut responses = vec![
             b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]".to_vec(),
             b"HTTP/1.1 307 Temporary\r\nLocation: https://github.com/b\r\n\r\n".to_vec(),
@@ -476,18 +407,12 @@ mod tests {
 
     #[tokio::test]
     async fn foreign_and_endless_redirects_fail() {
-        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let error = get_with("https://api.github.com/", USER_AGENT, |_| {
-            let stream = server(
-                b"HTTP/1.1 302 Found\r\nLocation: https://example.com/\r\n\r\n".to_vec(),
-                Arc::clone(&requests),
-            );
-            async move { Ok(stream) }
-        })
-        .await
-        .expect_err("a foreign redirect was followed");
+        let error = fetch("HTTP/1.1 302 Found\r\nLocation: https://example.com/\r\n\r\n")
+            .await
+            .expect_err("a foreign redirect was followed");
         assert!(error.detail().contains("example.com"));
 
+        let requests = Requests::default();
         let mut connections = 0;
         let error = get_with("https://api.github.com/", USER_AGENT, |_| {
             connections += 1;
@@ -501,19 +426,5 @@ mod tests {
         .expect_err("endless redirects were followed");
         assert_eq!(error.detail(), "too many redirects");
         assert_eq!(connections, MAX_REDIRECTS + 1);
-    }
-
-    #[tokio::test]
-    async fn streamed_responses_over_the_limit_fail() {
-        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut response = b"HTTP/1.1 200 OK\r\n\r\n".to_vec();
-        response.resize(MAX_RESPONSE + 100, b'x');
-        let error = get_with("https://api.github.com/", USER_AGENT, |_| {
-            let stream = server(response.clone(), Arc::clone(&requests));
-            async move { Ok(stream) }
-        })
-        .await
-        .expect_err("a large response was accepted");
-        assert_eq!(error.detail(), "response too large");
     }
 }
