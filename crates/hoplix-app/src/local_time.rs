@@ -1,4 +1,6 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
+
+use hoplix_core::date_time;
 
 // Types
 
@@ -15,22 +17,21 @@ pub struct DateTime {
 // Conversion
 
 pub fn local(time: SystemTime) -> Option<DateTime> {
-    let seconds = unix_seconds(time)?;
-    platform_local(seconds).or_else(|| Some(utc(seconds)))
+    let seconds = date_time::unix_seconds(time);
+    platform_local(seconds).or_else(|| utc(seconds))
 }
 
-pub fn utc(seconds: i64) -> DateTime {
-    let days = seconds.div_euclid(86_400);
-    let remainder = seconds.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    DateTime {
-        year,
-        month,
-        day,
-        hour: u32::try_from(remainder / 3600).unwrap_or(0),
-        minute: u32::try_from(remainder % 3600 / 60).unwrap_or(0),
-        second: u32::try_from(remainder % 60).unwrap_or(0),
-    }
+pub fn utc(seconds: i64) -> Option<DateTime> {
+    let time = date_time::utc(seconds)?;
+    let part = |value: i8| u32::try_from(value).unwrap_or_default();
+    Some(DateTime {
+        year: i64::from(time.year()),
+        month: part(time.month()),
+        day: part(time.day()),
+        hour: part(time.hour()),
+        minute: part(time.minute()),
+        second: part(time.second()),
+    })
 }
 
 pub fn format(time: &DateTime, pattern: &str) -> String {
@@ -40,37 +41,6 @@ pub fn format(time: &DateTime, pattern: &str) -> String {
         .replace("{day}", &format!("{:02}", time.day))
         .replace("{hour}", &format!("{:02}", time.hour))
         .replace("{minute}", &format!("{:02}", time.minute))
-}
-
-// Helpers
-
-fn unix_seconds(time: SystemTime) -> Option<i64> {
-    match time.duration_since(UNIX_EPOCH) {
-        Ok(duration) => i64::try_from(duration.as_secs()).ok(),
-        Err(error) => i64::try_from(error.duration().as_secs()).ok().map(|s| -s),
-    }
-}
-
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (
-        year,
-        u32::try_from(month).unwrap_or(1),
-        u32::try_from(day).unwrap_or(1),
-    )
 }
 
 // Platform
@@ -136,7 +106,7 @@ mod tests {
     #[test]
     fn utc_conversion_handles_known_dates() {
         let check = |seconds, expected: (i64, u32, u32, u32, u32)| {
-            let time = utc(seconds);
+            let time = utc(seconds).expect("in range");
             assert_eq!(
                 (time.year, time.month, time.day, time.hour, time.minute),
                 expected,
@@ -174,7 +144,7 @@ mod tests {
     fn local_time_is_close_to_utc() {
         let now = SystemTime::now();
         let local = local(now).expect("local time failed");
-        let universal = utc(unix_seconds(now).expect("time before epoch"));
+        let universal = utc(date_time::unix_seconds(now)).expect("in range");
         let difference = (local.year * 372 + i64::from(local.month) * 31 + i64::from(local.day))
             - (universal.year * 372 + i64::from(universal.month) * 31 + i64::from(universal.day));
         assert!(difference.abs() <= 1, "{local:?} vs {universal:?}");

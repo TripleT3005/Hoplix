@@ -26,7 +26,7 @@ use crate::proxy::Proxy;
 use crate::sftp::{join_posix, parent_posix};
 use crate::{
     BoxFuture, Entry, EntryKind, Error, ErrorKind, FileSystem, HashAlgorithm, Properties, Result,
-    certificates, decode_windows_1252, encode_windows_1252, mode_text, parse_mode,
+    certificates, date_time, decode_windows_1252, encode_windows_1252, mode_text, parse_mode,
     parse_permission_text,
 };
 
@@ -1105,28 +1105,7 @@ fn directory_entry(name: String) -> Entry {
 
 fn timestamp(time: SystemTime) -> Option<String> {
     let seconds = time.duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let days = i64::try_from(seconds / 86_400).ok()?;
-    let rest = seconds % 86_400;
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    Some(format!(
-        "{year:04}{month:02}{day:02}{:02}{:02}{:02}",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    ))
+    date_time::format_utc(i64::try_from(seconds).ok()?, "%Y%m%d%H%M%S")
 }
 
 fn parse_mdtm_reply(reply: &str) -> Option<SystemTime> {
@@ -1136,16 +1115,16 @@ fn parse_mdtm_reply(reply: &str) -> Option<SystemTime> {
     if digits.len() != 14 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let text = format!(
-        "{}-{}-{}T{}:{}:{}",
-        &digits[0..4],
-        &digits[4..6],
-        &digits[6..8],
-        &digits[8..10],
-        &digits[10..12],
-        &digits[12..14]
-    );
-    crate::s3::time::parse_iso8601(&text).and_then(crate::s3::time::system_time)
+    let part = |range: std::ops::Range<usize>| digits[range].parse::<i64>().ok();
+    let seconds = date_time::seconds_from_utc(
+        part(0..4)?,
+        part(4..6)?,
+        part(6..8)?,
+        part(8..10)?,
+        part(10..12)?,
+        part(12..14)?,
+    )?;
+    date_time::system_time(seconds)
 }
 
 // Errors
