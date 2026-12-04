@@ -2,6 +2,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+
 use crate::{
     ConnectionOptions, Error, ErrorKind, FileSystem, Result, Route, TrustStore, connect_via_with,
 };
@@ -10,6 +12,28 @@ use crate::{
 
 pub const ANONYMOUS_USER: &str = "anonymous";
 pub const ANONYMOUS_PASSWORD: &str = "anonymous@";
+
+// Bytes to percent-encode; the RFC 3986 unreserved characters always stay as they are.
+pub(crate) const ESCAPE_ALL_BUT_UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+pub(crate) const ESCAPE_ALL_BUT_UNRESERVED_AND_SLASH: &AsciiSet =
+    &ESCAPE_ALL_BUT_UNRESERVED.remove(b'/');
+const ESCAPE_IN_USER: &AsciiSet = &ESCAPE_ALL_BUT_UNRESERVED
+    .remove(b'!')
+    .remove(b'$')
+    .remove(b'&')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')')
+    .remove(b'*')
+    .remove(b'+')
+    .remove(b',')
+    .remove(b';')
+    .remove(b'=');
+const ESCAPE_IN_URL_PATH: &AsciiSet = &ESCAPE_IN_USER.remove(b'/').remove(b':').remove(b'@');
 
 // Types
 
@@ -217,7 +241,7 @@ impl ConnectionParams {
         format!(
             "{}://{}@{host}{port}{path}",
             self.protocol.scheme(),
-            percent_encode(&self.username, is_user_byte)
+            utf8_percent_encode(&self.username, ESCAPE_IN_USER)
         )
     }
 }
@@ -225,42 +249,7 @@ impl ConnectionParams {
 // URLs
 
 pub fn encode_url_path(path: &str) -> String {
-    percent_encode(path, |byte| {
-        is_user_byte(byte) || matches!(byte, b'/' | b':' | b'@')
-    })
-}
-
-fn is_user_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(
-            byte,
-            b'-' | b'.'
-                | b'_'
-                | b'~'
-                | b'!'
-                | b'$'
-                | b'&'
-                | b'\''
-                | b'('
-                | b')'
-                | b'*'
-                | b'+'
-                | b','
-                | b';'
-                | b'='
-        )
-}
-
-fn percent_encode(text: &str, keep: impl Fn(u8) -> bool) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if keep(byte) {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
+    utf8_percent_encode(path, ESCAPE_IN_URL_PATH).to_string()
 }
 
 impl fmt::Debug for Authentication {

@@ -20,6 +20,7 @@ ring = "0.17.14"
 md5 = "0.8"
 crc32fast = "1.5"
 data-encoding = "2.11"
+percent-encoding = "2.3"
 serde_json = { version = "1", default-features = false, features = ["std"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
