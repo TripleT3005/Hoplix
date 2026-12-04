@@ -129,7 +129,6 @@ jobs:
           notice-files: |
             ring=LICENSE
             ring=src/polyfill/once_cell/LICENSE-MIT
-            uds_windows=THIRDPARTYNOTICES
           output: THIRD-PARTY-LICENSES.txt
 
       - name: Package
