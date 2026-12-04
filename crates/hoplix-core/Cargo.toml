@@ -13,6 +13,7 @@ russh = { version = "0.65", default-features = false, features = ["ring", "rsa",
 russh-sftp = "4"
 jiff = { version = "1", default-features = false, features = ["std"] }
 ring = "0.17.14"
+serde_json = { version = "1", default-features = false, features = ["std"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 suppaftp = { version = "13", default-features = false, features = ["deprecated", "tokio-rustls-ring"] }
