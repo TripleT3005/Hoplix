@@ -1,7 +1,9 @@
 use std::fmt;
 
+use percent_encoding::utf8_percent_encode;
 use ring::{digest, hmac};
 
+use crate::connection::{ESCAPE_ALL_BUT_UNRESERVED, ESCAPE_ALL_BUT_UNRESERVED_AND_SLASH};
 use crate::key_value::to_hex;
 
 // Constants
@@ -48,18 +50,12 @@ impl fmt::Debug for Credentials {
 // Encoding
 
 pub(crate) fn uri_encode(text: &str, keep_slash: bool) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric()
-            || matches!(byte, b'-' | b'_' | b'.' | b'~')
-            || (keep_slash && byte == b'/')
-        {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
+    let kept = if keep_slash {
+        ESCAPE_ALL_BUT_UNRESERVED_AND_SLASH
+    } else {
+        ESCAPE_ALL_BUT_UNRESERVED
+    };
+    utf8_percent_encode(text, kept).to_string()
 }
 
 pub(crate) fn canonical_query(query: &[(String, String)]) -> String {

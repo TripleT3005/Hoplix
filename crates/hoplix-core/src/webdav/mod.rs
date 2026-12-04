@@ -7,7 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol};
+use percent_encoding::{percent_decode_str, utf8_percent_encode};
+
+use crate::connection::{
+    Authentication, ConnectionParams, ESCAPE_ALL_BUT_UNRESERVED_AND_SLASH, HostKeyTrust, Protocol,
+};
 use crate::file_system::{Reader, Writer};
 use crate::http::{Client, Credentials, Endpoint, Head, Request, Response};
 use crate::options::ConnectionOptions;
@@ -582,39 +586,11 @@ fn normalize_base(base: &str) -> String {
 }
 
 pub(crate) fn encode_path(path: &str) -> String {
-    let mut encoded = String::with_capacity(path.len());
-    for byte in path.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
+    utf8_percent_encode(path, ESCAPE_ALL_BUT_UNRESERVED_AND_SLASH).to_string()
 }
 
 fn decode_path(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let escaped = (bytes[index] == b'%')
-            .then(|| text.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(byte) => {
-                decoded.push(byte);
-                index += 3;
-            }
-            None => {
-                decoded.push(bytes[index]);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8(decoded)
-        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+    percent_decode_str(text).decode_utf8_lossy().into_owned()
 }
 
 fn is_unlisted_root(error: &Error) -> bool {

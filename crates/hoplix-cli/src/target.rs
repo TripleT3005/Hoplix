@@ -1,4 +1,7 @@
+use std::borrow::Cow;
+
 use hoplix_core::{ANONYMOUS_USER, Protocol};
+use percent_encoding::percent_decode_str;
 
 // Constants
 
@@ -198,23 +201,17 @@ pub(crate) fn split_host_port(address: &str, default_port: u16) -> Result<(Strin
 }
 
 fn decode(text: &str) -> Result<String, String> {
-    let bytes = text.as_bytes();
-    let mut result = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let value = text
-                .get(index + 1..index + 3)
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .ok_or("invalid escape in the address (write % as %25)")?;
-            result.push(value);
-            index += 3;
-        } else {
-            result.push(bytes[index]);
-            index += 1;
-        }
+    let escapes_are_valid = text.split('%').skip(1).all(|rest| {
+        rest.get(..2)
+            .is_some_and(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    });
+    if !escapes_are_valid {
+        return Err("invalid escape in the address (write % as %25)".to_string());
     }
-    String::from_utf8(result).map_err(|_| "invalid UTF-8 in the address".to_string())
+    percent_decode_str(text)
+        .decode_utf8()
+        .map(Cow::into_owned)
+        .map_err(|_| "invalid UTF-8 in the address".to_string())
 }
 
 #[cfg(test)]

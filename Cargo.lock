@@ -1757,6 +1757,7 @@ name = "hoplix-cli"
 version = "0.7.4"
 dependencies = [
  "hoplix-core",
+ "percent-encoding",
  "tokio",
  "windows-sys 0.101.0",
 ]
@@ -1772,6 +1773,7 @@ dependencies = [
  "hyper-util",
  "jiff",
  "md5",
+ "percent-encoding",
  "quick-xml",
  "ring",
  "russh",

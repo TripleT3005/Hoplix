@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use percent_encoding::percent_decode_str;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
 use super::client::{self, Call, Client, ErrorInfo, Part};
@@ -71,19 +72,10 @@ impl Received {
 }
 
 fn decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut output = Vec::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            output.push(u8::from_str_radix(&text[index + 1..index + 3], 16).expect("escape"));
-            index += 3;
-        } else {
-            output.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(output).expect("UTF-8")
+    percent_decode_str(text)
+        .decode_utf8()
+        .expect("UTF-8")
+        .into_owned()
 }
 
 async fn read_request(stream: &mut DuplexStream, pending: &mut Vec<u8>) -> Option<Received> {
