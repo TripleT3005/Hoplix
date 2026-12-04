@@ -168,11 +168,11 @@ jobs:
           done
           rm -r "$name"
 
-      - name: Package Linux packages
+      - name: Stage Linux package files
         if: runner.os == 'Linux'
         run: |
-          package_version="${VERSION//-/\~}"
-          stage="$RUNNER_TEMP/package/root"
+          stage=target/linux-package/root
+          rm -rf "$stage"
           mkdir -p "$stage/usr/bin" "$stage/usr/share/hoplix/lang" "$stage/usr/share/applications" "$stage/usr/share/doc/hoplix"
           install -m 755 target/release/hoplix target/release/hoplix-cli "$stage/usr/bin/"
           install -m 644 lang/*.lang "$stage/usr/share/hoplix/lang/"
@@ -186,81 +186,32 @@ jobs:
           chmod 644 "$stage/usr/share/doc/hoplix/copyright"
           desktop-file-validate "$stage/usr/share/applications/hoplix.desktop"
 
-          shlibs="$RUNNER_TEMP/package/shlibs"
-          mkdir -p "$shlibs/debian"
-          printf 'Source: hoplix\n\nPackage: hoplix\nArchitecture: any\n' > "$shlibs/debian/control"
-          linked=$(cd "$shlibs" && dpkg-shlibdeps -O "$stage/usr/bin/hoplix" "$stage/usr/bin/hoplix-cli" 2> /dev/null | sed -n 's/^shlibs:Depends=//p')
-          if [ -z "$linked" ]; then
-            echo "::error::dpkg-shlibdeps found no linked libraries"
-            exit 1
-          fi
-
-          deb="dist/hoplix_${package_version}_amd64.deb"
-          deb_root="$RUNNER_TEMP/package/deb"
-          mkdir -p "$deb_root/DEBIAN"
-          cp -R "$stage/." "$deb_root/"
-          size=$(du -sk "$deb_root" | cut -f 1)
-          sed -e "s/APP_VERSION/$package_version/" -e "s/INSTALLED_SIZE/$size/" -e "s/LINKED_LIBRARIES/$linked/" -e "s|APP_URL|$REPOSITORY_URL|" installer/linux/control > "$deb_root/DEBIAN/control"
-          dpkg-deb --root-owner-group --build "$deb_root" "$deb"
-
-          rpm_top="$RUNNER_TEMP/package/rpmbuild"
-          sed -e "s/APP_VERSION/$package_version/" -e "s|APP_URL|$REPOSITORY_URL|" installer/linux/hoplix.spec > "$RUNNER_TEMP/package/hoplix.spec"
-          rpmbuild -bb --quiet --define "_topdir $rpm_top" --define "_sourcedir $RUNNER_TEMP/package" "$RUNNER_TEMP/package/hoplix.spec"
-          cp "$rpm_top"/RPMS/x86_64/*.rpm dist/
-
-
-      - name: Check glibc versions
+      - name: Package Linux packages
+        id: linux-packages
         if: runner.os == 'Linux'
-        run: |
-          package_version="${VERSION//-/\~}"
-          deb="dist/hoplix_${package_version}_amd64.deb"
-          rpm="$PWD/dist/hoplix-${package_version}-1.x86_64.rpm"
-          unpacked="$RUNNER_TEMP/glibc"
-          mkdir -p "$unpacked/tar" "$unpacked/deb" "$unpacked/rpm"
-          tar -xzf "dist/Hoplix-$VERSION-linux-x64.tar.gz" -C "$unpacked/tar"
-          dpkg-deb -x "$deb" "$unpacked/deb"
-          (cd "$unpacked/rpm" && rpm2cpio "$rpm" | cpio -idm --quiet)
-          newer() {
-            [ "$(printf '%s\n' "$1" "$GLIBC_MAX" | sort -V | tail -n 1)" != "$GLIBC_MAX" ]
-          }
-          newest() {
-            grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1
-          }
-          failed=false
-          binaries=$(find "$unpacked" -type f \( -name hoplix -o -name hoplix-cli \) | sort)
-          if [ "$(grep -c . <<< "$binaries")" -ne 6 ]; then
-            echo "::error::Expected 6 packaged Linux binaries, found: $binaries"
-            exit 1
-          fi
-          while read -r binary; do
-            version=$(objdump -T "$binary" | newest)
-            echo "${binary#"$unpacked"/}: GLIBC_$version"
-            if [ -z "$version" ] || newer "$version"; then
-              echo "::error::${binary#"$unpacked"/} needs GLIBC_$version, but at most GLIBC_$GLIBC_MAX is allowed"
-              failed=true
-            fi
-          done <<< "$binaries"
-          depends=$(dpkg-deb --field "$deb" Depends)
-          echo "deb Depends: $depends"
-          libc=$(sed -n 's/.*libc6 (>= \([0-9.]*\)).*/\1/p' <<< "$depends")
-          if [ -z "$libc" ] || newer "$libc"; then
-            echo "::error::The .deb depends on libc6 (>= $libc), expected at most $GLIBC_MAX"
-            failed=true
-          fi
-          required=$(rpm -qpR "$rpm" | newest)
-          echo "rpm Requires: newest GLIBC_$required"
-          if [ -z "$required" ] || newer "$required"; then
-            echo "::error::The .rpm requires GLIBC_$required, expected at most GLIBC_$GLIBC_MAX"
-            failed=true
-          fi
-          [ "$failed" = false ]
+        uses: TripleT3005/TripleT3005/actions/linux-packages@main
+        with:
+          name: hoplix
+          version: ${{ env.VERSION }}
+          stage: target/linux-package/root
+          control: installer/linux/control
+          spec: installer/linux/hoplix.spec
+          replacements: APP_URL=${{ env.REPOSITORY_URL }}
+          linked-binaries: |
+            usr/bin/hoplix
+            usr/bin/hoplix-cli
+          glibc-max: ${{ env.GLIBC_MAX }}
+          check-files: |
+            target/release/hoplix
+            target/release/hoplix-cli
 
       - name: Check Linux packages
         if: runner.os == 'Linux'
+        env:
+          package_version: ${{ steps.linux-packages.outputs.package-version }}
+          deb: ${{ steps.linux-packages.outputs.deb }}
+          rpm: ${{ steps.linux-packages.outputs.rpm }}
         run: |
-          package_version="${VERSION//-/\~}"
-          deb="dist/hoplix_${package_version}_amd64.deb"
-          rpm="dist/hoplix-${package_version}-1.x86_64.rpm"
           dpkg-deb --info "$deb"
           if [ "$(dpkg-deb --field "$deb" Version)" != "$package_version" ]; then
             echo "::error::$deb does not have the version $package_version"
@@ -286,7 +237,7 @@ jobs:
             fi
           done
           rm -f /etc/dpkg/dpkg.cfg.d/excludes
-          apt-get install -y "./$deb"
+          apt-get install -y "$deb"
           for file in /usr/bin/hoplix /usr/bin/hoplix-cli; do
             if [ ! -x "$file" ]; then
               echo "::error::The installed $deb has no executable $file"
