@@ -22,8 +22,8 @@ use tokio_rustls::TlsConnector;
 use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol};
 use crate::file_system::{Reader, Writer};
 use crate::options::{ConnectionOptions, FileNameEncoding, FtpMode};
+use crate::posix_path;
 use crate::proxy::Proxy;
-use crate::sftp::{join_posix, parent_posix};
 use crate::{
     BoxFuture, Entry, EntryKind, Error, ErrorKind, FileSystem, HashAlgorithm, Properties, Result,
     certificates, date_time, decode_windows_1252, encode_windows_1252, mode_text, parse_mode,
@@ -582,7 +582,7 @@ impl FileSystem for FtpFileSystem {
                 .filter_map(|line| parse_line(line, self.capabilities.mlsd))
                 .collect();
             for entry in entries.iter_mut().filter(|entry| entry.is_link) {
-                let target = join_posix(&path, &entry.name);
+                let target = posix_path::join(&path, &entry.name);
                 if control.client.cwd(&target).await.is_ok() {
                     entry.kind = EntryKind::Directory;
                     entry.size = None;
@@ -837,11 +837,11 @@ impl FileSystem for FtpFileSystem {
     }
 
     fn join(&self, base: &str, name: &str) -> String {
-        join_posix(base, name)
+        posix_path::join(base, name)
     }
 
     fn parent(&self, path: &str) -> Option<String> {
-        parent_posix(path)
+        posix_path::parent(path)
     }
 
     fn file_name<'a>(&self, path: &'a str) -> &'a str {

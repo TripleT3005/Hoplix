@@ -346,23 +346,16 @@ fn damaged(path: &Path) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::temporary_directory;
     use crate::test_support::test_password;
 
     const FAST: u32 = 1_000;
-
-    fn temporary_directory(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("hoplix-vault-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).expect("creating the test directory failed");
-        directory
-    }
 
     // Round trip
 
     #[test]
     fn secrets_survive_locking_and_unlocking() {
-        let directory = temporary_directory("round-trip");
+        let directory = temporary_directory("vault", "round-trip");
         let password = test_password();
         let secret: String = test_password().chars().chain(['ä', 'ö', '🔑']).collect();
         let mut vault =
@@ -388,7 +381,7 @@ mod tests {
 
     #[test]
     fn wrong_passwords_are_refused() {
-        let directory = temporary_directory("wrong");
+        let directory = temporary_directory("vault", "wrong");
         let password = test_password();
         let mut characters = password.chars();
         let variant: String = characters
@@ -404,14 +397,15 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::WrongMasterPassword);
         assert!(Vault::create_with_iterations(&directory, &test_password(), FAST).is_err());
         assert_eq!(
-            Vault::unlock(&temporary_directory("missing"), &test_password())
+            Vault::unlock(&temporary_directory("vault", "missing"), &test_password())
                 .expect_err("opened")
                 .kind(),
             ErrorKind::NotFound
         );
         let empty = String::new();
         assert!(
-            Vault::create_with_iterations(&temporary_directory("empty"), &empty, FAST).is_err()
+            Vault::create_with_iterations(&temporary_directory("vault", "empty"), &empty, FAST)
+                .is_err()
         );
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
@@ -420,7 +414,7 @@ mod tests {
 
     #[test]
     fn tampered_entries_are_detected() {
-        let directory = temporary_directory("tamper");
+        let directory = temporary_directory("vault", "tamper");
         let password = test_password();
         let mut vault =
             Vault::create_with_iterations(&directory, &password, FAST).expect("created");
@@ -491,7 +485,7 @@ mod tests {
 
     #[test]
     fn changing_the_password_keeps_the_secrets() {
-        let directory = temporary_directory("change");
+        let directory = temporary_directory("vault", "change");
         let old = test_password();
         let new = test_password();
         let mut vault = Vault::create_with_iterations(&directory, &old, FAST).expect("created");

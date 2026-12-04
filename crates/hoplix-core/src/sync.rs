@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use crate::file_system::ensure_directory;
 use crate::{
     ConflictPolicy, Entry, ErrorKind, FileSystem, JobId, JobOptions, Result, SiteLimit,
-    TransferQueue, TransferRequest, compare_names, is_safe_name,
+    TransferQueue, TransferRequest, compare_names, is_safe_name, wildcard,
 };
 
 // Constants
@@ -211,7 +211,7 @@ impl Pattern {
 
     pub fn matches(&self, candidate: &str) -> bool {
         let candidate: Vec<char> = candidate.chars().flat_map(char::to_lowercase).collect();
-        glob(&self.folded, &candidate)
+        wildcard::matches(&self.folded, &candidate, true)
     }
 
     pub fn excludes(&self, name: &str, path: &str) -> bool {
@@ -221,38 +221,9 @@ impl Pattern {
             Some(folder) => (folder.as_slice(), folder.contains(&'/')),
             None => (self.folded.as_slice(), self.text.contains('/')),
         };
-        glob(pattern, &fold(name)) || (scoped && glob(pattern, &fold(path)))
+        wildcard::matches(pattern, &fold(name), true)
+            || (scoped && wildcard::matches(pattern, &fold(path), true))
     }
-}
-
-fn glob(pattern: &[char], text: &[char]) -> bool {
-    let (mut p, mut t) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while t < text.len() {
-        match pattern.get(p) {
-            Some('*') => {
-                star = Some((p, t));
-                p += 1;
-            }
-            Some('?') => {
-                p += 1;
-                t += 1;
-            }
-            Some(&c) if c == text[t] => {
-                p += 1;
-                t += 1;
-            }
-            _ => match star {
-                Some((star_p, star_t)) => {
-                    p = star_p + 1;
-                    t = star_t + 1;
-                    star = Some((star_p, star_t + 1));
-                }
-                None => return false,
-            },
-        }
-    }
-    pattern[p..].iter().all(|&c| c == '*')
 }
 
 // Options

@@ -260,11 +260,11 @@ mod tests {
         }
 
         fn join(&self, base: &str, name: &str) -> String {
-            crate::sftp::join_posix(base, name)
+            crate::posix_path::join(base, name)
         }
 
         fn parent(&self, path: &str) -> Option<String> {
-            crate::sftp::parent_posix(path)
+            crate::posix_path::parent(path)
         }
     }
 

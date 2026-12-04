@@ -1,10 +1,11 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use super::*;
+use crate::test_support::temporary_directory;
 use crate::{
     BoxFuture, EntryKind, Error, JobStatus, LocalFileSystem, Reader, TransferEvent, Writer,
 };
@@ -156,13 +157,6 @@ fn options(direction: SyncDirection, mode: SyncMode, delete_extra: bool) -> Sync
         mode,
         delete_extra,
     }
-}
-
-fn temporary_directory(name: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!("hoplix-sync-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("creating the test directory failed");
-    directory
 }
 
 fn write(path: &Path, content: &[u8], seconds: u64) {
@@ -467,7 +461,7 @@ fn missing_entries_kinds_hidden_files_and_exclusions() {
 
 #[tokio::test]
 async fn unsafe_names_are_reported_and_never_resolved() {
-    let directory = temporary_directory("unsafe");
+    let directory = temporary_directory("sync", "unsafe");
     let target = directory.join("data").join("sub");
     std::fs::create_dir_all(&target).expect("creating failed");
     let left = MemoryFileSystem::default().with(
@@ -742,7 +736,7 @@ fn flat_plans_leave_folders_alone() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn plans_run_through_the_queue_and_keep_times() {
-    let directory = temporary_directory("run");
+    let directory = temporary_directory("sync", "run");
     let left = directory.join("left");
     let right = directory.join("right");
     write(&left.join("new/deep/a.txt"), b"alpha", 10);
@@ -804,7 +798,7 @@ async fn plans_run_through_the_queue_and_keep_times() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn both_ways_exchanges_files() {
-    let directory = temporary_directory("both");
+    let directory = temporary_directory("sync", "both");
     let left = directory.join("left");
     let right = directory.join("right");
     write(&left.join("from-left.txt"), b"L", 0);

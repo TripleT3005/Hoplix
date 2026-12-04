@@ -15,8 +15,8 @@ use crate::connection::{
 use crate::file_system::{Reader, Writer};
 use crate::http::{Client, Credentials, Endpoint, Head, Request, Response};
 use crate::options::ConnectionOptions;
+use crate::posix_path;
 use crate::proxy::Proxy;
-use crate::sftp::{join_posix, parent_posix};
 use crate::{BoxFuture, Entry, EntryKind, Error, ErrorKind, FileSystem, Result, certificates};
 
 use xml::Resource;
@@ -432,7 +432,7 @@ impl FileSystem for WebDavFileSystem {
                     }
                     continue;
                 }
-                if parent_posix(&relative).as_deref() != Some(own.as_str()) {
+                if posix_path::parent(&relative).as_deref() != Some(own.as_str()) {
                     continue;
                 }
                 let name = self.file_name(&relative).to_string();
@@ -552,11 +552,11 @@ impl FileSystem for WebDavFileSystem {
     }
 
     fn join(&self, base: &str, name: &str) -> String {
-        join_posix(base, name)
+        posix_path::join(base, name)
     }
 
     fn parent(&self, path: &str) -> Option<String> {
-        parent_posix(path)
+        posix_path::parent(path)
     }
 }
 

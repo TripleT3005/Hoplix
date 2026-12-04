@@ -8,6 +8,7 @@ use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::{Sleep, timeout};
 
 use super::*;
+use crate::test_support::temporary_directory;
 use crate::{BoxFuture, Entry, LocalFileSystem, Reader, Writer};
 
 // Fakes
@@ -198,14 +199,6 @@ impl FileSystem for TestFileSystem {
 
 // Helpers
 
-fn temporary_directory(name: &str) -> PathBuf {
-    let directory =
-        std::env::temp_dir().join(format!("hoplix-transfer-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("creating the test directory failed");
-    directory
-}
-
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -276,7 +269,7 @@ async fn wait_for_status(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn folders_copy_recursively() {
-    let directory = temporary_directory("tree");
+    let directory = temporary_directory("transfer", "tree");
     let source = directory.join("source");
     std::fs::create_dir_all(source.join("sub/deeper")).expect("creating failed");
     std::fs::create_dir_all(source.join("empty")).expect("creating failed");
@@ -313,7 +306,7 @@ async fn folders_copy_recursively() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn conflict_policies_apply() {
-    let directory = temporary_directory("policies");
+    let directory = temporary_directory("transfer", "policies");
     let source = directory.join("data.txt");
     std::fs::write(&source, b"0123456789").expect("writing failed");
     let target = directory.join("target");
@@ -362,7 +355,7 @@ async fn conflict_policies_apply() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn resume_skips_equal_files_where_appending_is_impossible() {
-    let directory = temporary_directory("resume-no-append");
+    let directory = temporary_directory("transfer", "resume-no-append");
     let source = directory.join("data.txt");
     std::fs::write(&source, b"0123456789").expect("writing failed");
     let target = directory.join("target");
@@ -392,7 +385,7 @@ async fn resume_skips_equal_files_where_appending_is_impossible() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn writers_learn_the_size_and_the_kept_modification_time() {
-    let directory = temporary_directory("announced");
+    let directory = temporary_directory("transfer", "announced");
     let source = directory.join("data.txt");
     std::fs::write(&source, b"0123456789").expect("writing failed");
     let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_773_579_600);
@@ -454,7 +447,7 @@ fn refused_files_are_not_retried() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn job_policies_override_the_queue_policy() {
-    let directory = temporary_directory("job-policy");
+    let directory = temporary_directory("transfer", "job-policy");
     let source = directory.join("data.txt");
     std::fs::write(&source, b"new").expect("writing failed");
     let target = directory.join("target");
@@ -479,7 +472,7 @@ async fn job_policies_override_the_queue_policy() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn conflicts_wait_for_a_decision() {
-    let directory = temporary_directory("ask");
+    let directory = temporary_directory("transfer", "ask");
     let source = directory.join("source");
     std::fs::create_dir_all(&source).expect("creating failed");
     std::fs::write(source.join("one.txt"), b"new one").expect("writing failed");
@@ -529,7 +522,7 @@ async fn conflicts_wait_for_a_decision() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn jobs_pause_resume_and_cancel() {
-    let directory = temporary_directory("pause");
+    let directory = temporary_directory("transfer", "pause");
     let source = directory.join("slow.bin");
     std::fs::write(&source, content(200 * 1024)).expect("writing failed");
     let target = directory.join("target");
@@ -577,7 +570,7 @@ async fn jobs_pause_resume_and_cancel() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn connection_errors_are_retried_with_resume() {
-    let directory = temporary_directory("retry");
+    let directory = temporary_directory("transfer", "retry");
     let source = directory.join("flaky.bin");
     std::fs::write(&source, content(100 * 1024)).expect("writing failed");
     let target = directory.join("target");
@@ -624,7 +617,7 @@ async fn connection_errors_are_retried_with_resume() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn parallelism_limits_running_jobs() {
-    let directory = temporary_directory("parallel");
+    let directory = temporary_directory("transfer", "parallel");
     let target = directory.join("target");
     std::fs::create_dir_all(&target).expect("creating failed");
     let slow: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
@@ -732,7 +725,7 @@ fn add_jobs(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn direction_limits_cap_running_jobs() {
-    let directory = temporary_directory("directions");
+    let directory = temporary_directory("transfer", "directions");
     let queue = TransferQueue::new(3);
     queue.set_direction_limits(Some(1), Some(2));
     assert_eq!(queue.parallelism().download_limit(), 1);
@@ -766,7 +759,7 @@ async fn direction_limits_cap_running_jobs() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn site_limits_cap_running_jobs_per_site() {
-    let directory = temporary_directory("site-limits");
+    let directory = temporary_directory("transfer", "site-limits");
     let queue = TransferQueue::new(6);
     let mut events = start(&queue);
     let alpha = SiteLimit::new("alpha", 1);
@@ -844,7 +837,7 @@ async fn server_to_server_copies_count_as_download_and_upload() {
         TransferDirection::of(local().as_ref(), local().as_ref()),
         TransferDirection::Local
     );
-    let directory = temporary_directory("server-to-server");
+    let directory = temporary_directory("transfer", "server-to-server");
     let queue = TransferQueue::new(4);
     queue.set_direction_limits(None, Some(1));
     let mut events = start(&queue);
@@ -867,7 +860,7 @@ async fn server_to_server_copies_count_as_download_and_upload() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn parallelism_changes_apply_live() {
-    let directory = temporary_directory("live-parallel");
+    let directory = temporary_directory("transfer", "live-parallel");
     let queue = TransferQueue::new(1);
     let mut events = start(&queue);
     let jobs: Vec<_> = (0..3).map(|_| (slow(true, 2), local())).collect();
@@ -893,7 +886,7 @@ async fn parallelism_changes_apply_live() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn retries_follow_the_policy() {
-    let directory = temporary_directory("retry-policy");
+    let directory = temporary_directory("transfer", "retry-policy");
     let source = directory.join("flaky.bin");
     std::fs::write(&source, content(20 * 1024)).expect("writing failed");
     let queue = TransferQueue::default();
@@ -991,7 +984,7 @@ async fn timed_copy(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn speed_limits_hold_the_rate_per_direction() {
-    let directory = temporary_directory("speed");
+    let directory = temporary_directory("transfer", "speed");
     let queue = TransferQueue::default();
     let mut events = start(&queue);
     queue.set_speed_limits(SpeedLimits {
@@ -1024,7 +1017,7 @@ async fn speed_limits_hold_the_rate_per_direction() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn speed_limits_are_shared_by_running_jobs() {
-    let directory = temporary_directory("shared-speed");
+    let directory = temporary_directory("transfer", "shared-speed");
     let queue = TransferQueue::new(4);
     queue.set_speed_limits(SpeedLimits {
         download: Some(512 * 1024),
@@ -1144,11 +1137,11 @@ impl FileSystem for ListedServer {
     }
 
     fn join(&self, base: &str, name: &str) -> String {
-        crate::sftp::join_posix(base, name)
+        crate::posix_path::join(base, name)
     }
 
     fn parent(&self, path: &str) -> Option<String> {
-        crate::sftp::parent_posix(path)
+        crate::posix_path::parent(path)
     }
 }
 
@@ -1173,7 +1166,7 @@ fn files_below(directory: &Path) -> Vec<PathBuf> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn folder_downloads_skip_names_that_leave_the_target() {
-    let directory = temporary_directory("unsafe-names");
+    let directory = temporary_directory("transfer", "unsafe-names");
     let absolute = text(&directory.join("abs-escape.txt"));
     let target = directory.join("data").join("sub");
     std::fs::create_dir_all(&target).expect("creating failed");
@@ -1276,7 +1269,7 @@ async fn folder_downloads_skip_names_that_leave_the_target() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn server_roots_are_downloaded_under_the_host_name() {
-    let directory = temporary_directory("server-root");
+    let directory = temporary_directory("transfer", "server-root");
     let target = directory.join("target");
     std::fs::create_dir_all(&target).expect("creating failed");
     let server = ListedServer::default()
@@ -1335,7 +1328,7 @@ fn root_names_come_from_the_label_and_are_made_safe() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn single_downloads_with_unsafe_names_fail_before_writing() {
-    let directory = temporary_directory("unsafe-single");
+    let directory = temporary_directory("transfer", "unsafe-single");
     let target = directory.join("data").join("sub");
     std::fs::create_dir_all(&target).expect("creating failed");
     let server: Arc<dyn FileSystem> =
@@ -1403,7 +1396,7 @@ fn remaining_time_uses_the_speed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn verification_hashes_local_copies_and_checks_sizes_otherwise() {
-    let directory = temporary_directory("verify");
+    let directory = temporary_directory("transfer", "verify");
     let source = directory.join("data.bin");
     std::fs::write(&source, content(70_000)).expect("writing failed");
     let queue = TransferQueue::default();
@@ -1450,7 +1443,7 @@ async fn verification_hashes_local_copies_and_checks_sizes_otherwise() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn checksum_mismatches_fail_and_retry_from_scratch() {
-    let directory = temporary_directory("mismatch");
+    let directory = temporary_directory("transfer", "mismatch");
     let source = directory.join("data.bin");
     std::fs::write(&source, content(50_000)).expect("writing failed");
     let target = directory.join("target");
@@ -1495,7 +1488,7 @@ async fn checksum_mismatches_fail_and_retry_from_scratch() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn restored_jobs_stay_paused_and_resume_partial_files() {
-    let directory = temporary_directory("restore");
+    let directory = temporary_directory("transfer", "restore");
     let source = directory.join("big.bin");
     std::fs::write(&source, content(100_000)).expect("writing failed");
     let target = directory.join("target");
@@ -1537,7 +1530,7 @@ async fn restored_jobs_stay_paused_and_resume_partial_files() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn restored_folders_continue_after_the_checkpoint() {
-    let directory = temporary_directory("restore-folder");
+    let directory = temporary_directory("transfer", "restore-folder");
     let source = directory.join("src");
     std::fs::create_dir_all(&source).expect("creating failed");
     std::fs::write(source.join("a.txt"), b"new a").expect("writing failed");
@@ -1585,7 +1578,7 @@ async fn restored_folders_continue_after_the_checkpoint() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn paused_folder_jobs_report_their_checkpoint() {
-    let directory = temporary_directory("checkpoint");
+    let directory = temporary_directory("transfer", "checkpoint");
     let source = directory.join("src");
     std::fs::create_dir_all(&source).expect("creating failed");
     for index in 0..4 {

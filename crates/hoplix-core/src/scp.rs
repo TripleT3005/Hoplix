@@ -17,6 +17,7 @@ use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 use crate::connection::{ConnectionParams, HostKeyApprover, HostKeyTrust};
 use crate::file_system::{Reader, Writer};
 use crate::keyboard_interactive::SharedPrompter;
+use crate::posix_path;
 use crate::remote_shell::{
     CommandOutput, LOCALE, Listed, entry_argument, list_command, parse_listing, rename_command,
     simple_command, stat_command, touch_command,
@@ -25,7 +26,6 @@ use crate::route::Route;
 use crate::scp_protocol::{
     self, ScpDownload, ScpUpload, TreeSummary, start_download, start_upload,
 };
-use crate::sftp::{file_name_posix, join_posix, parent_posix};
 use crate::ssh::{SshLink, SshTarget, auto_reconnect, connection_error};
 use crate::{
     BoxFuture, ConnectionOptions, Entry, Error, ErrorKind, FileSystem, HashAlgorithm,
@@ -246,7 +246,7 @@ async fn open_upload(
     host: &str,
 ) -> Result<ScpUpload<ChannelStream<Msg>>> {
     let stream = open_stream(link, &upload_command(path), host).await?;
-    start_upload(stream, file_name_posix(path), size, None)
+    start_upload(stream, posix_path::file_name(path), size, None)
         .await
         .map_err(|error| Error::from_io(&error, path))
 }
@@ -441,7 +441,7 @@ impl FileSystem for ScpFileSystem {
         let path = path.to_string();
         Box::pin(async move {
             let (listed, followed) = self.listed(&path).await?;
-            Ok(listed.entry(followed.as_ref(), file_name_posix(&path)))
+            Ok(listed.entry(followed.as_ref(), posix_path::file_name(&path)))
         })
     }
 
@@ -565,7 +565,7 @@ impl FileSystem for ScpFileSystem {
         let path = path.to_string();
         Box::pin(async move {
             let (listed, followed) = self.listed(&path).await?;
-            Ok(listed.properties(followed.as_ref(), file_name_posix(&path)))
+            Ok(listed.properties(followed.as_ref(), posix_path::file_name(&path)))
         })
     }
 
@@ -625,15 +625,15 @@ impl FileSystem for ScpFileSystem {
     }
 
     fn join(&self, base: &str, name: &str) -> String {
-        join_posix(base, name)
+        posix_path::join(base, name)
     }
 
     fn parent(&self, path: &str) -> Option<String> {
-        parent_posix(path)
+        posix_path::parent(path)
     }
 
     fn file_name<'a>(&self, path: &'a str) -> &'a str {
-        file_name_posix(path)
+        posix_path::file_name(path)
     }
 }
 

@@ -254,17 +254,10 @@ impl SavedQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::temporary_directory;
     use crate::test_support::test_password;
     use crate::{Authentication, ConnectionParams, Protocol, SiteJump, SiteProxy};
     use std::path::PathBuf;
-
-    fn temporary_directory(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("hoplix-queue-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).expect("creating failed");
-        directory
-    }
 
     fn direct(password: &str) -> RecentConnection {
         let params = ConnectionParams {
@@ -339,7 +332,7 @@ mod tests {
 
     #[test]
     fn queues_round_trip_without_secrets() {
-        let directory = temporary_directory("round-trip");
+        let directory = temporary_directory("queue", "round-trip");
         let password = test_password();
         let saved = queue(&password);
         saved.save(&directory).expect("saving failed");
@@ -374,7 +367,7 @@ mod tests {
 
     #[test]
     fn corrupt_files_keep_the_valid_jobs() {
-        let directory = temporary_directory("corrupt");
+        let directory = temporary_directory("queue", "corrupt");
         let password = test_password();
         let mut text = queue(&password).to_text();
         text.push_str(

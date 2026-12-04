@@ -277,6 +277,7 @@ impl RecentList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::temporary_directory;
     use crate::test_support::test_password;
     use std::path::PathBuf;
 
@@ -288,14 +289,6 @@ mod tests {
             username: "demo".to_string(),
             authentication,
         }
-    }
-
-    fn temporary_directory(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("hoplix-recent-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).expect("creating failed");
-        directory
     }
 
     #[test]
@@ -336,7 +329,7 @@ mod tests {
 
     #[test]
     fn files_never_contain_secrets() {
-        let directory = temporary_directory("secrets");
+        let directory = temporary_directory("recent", "secrets");
         let password = test_password();
         let passphrase = test_password();
         let mut list = RecentList::default();
@@ -387,7 +380,7 @@ mod tests {
 
     #[test]
     fn routes_are_remembered_without_secrets() {
-        let directory = temporary_directory("routes");
+        let directory = temporary_directory("recent", "routes");
         let mut list = RecentList::default();
         let jump = SiteJump {
             host: "bastion.test".to_string(),
