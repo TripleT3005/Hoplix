@@ -8,14 +8,30 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Changed
+
+- Hoplix now reads server data with established, widely used libraries instead of its own code: XML from S3 and WebDAV servers with *quick-xml*, and the release list of the update check with *serde_json* over an HTTP connection by *hyper*. Date calculations use *jiff*.
+- WebDAV: responses that contain entities XML does not define, such as `&nbsp;`, are now refused as invalid, as for S3. Apache and Nextcloud do not send such entities.
+- Updated third-party components: windows-sys 0.101.0.
+
 #### Fixed
 
+- Dates that do not exist, such as 30 February, in file lists from servers are no longer turned into a date of the following month.
+- WebDAV: files dated before 1970 now show their date, as they already did for S3.
 - `THIRD-PARTY-LICENSES.txt` in the Windows packages now also contains the third-party notices that the component *uds_windows* ships.
 
 ### Deutsch
 
+#### Geändert
+
+- Hoplix liest Daten von Servern jetzt mit bewährten, weit verbreiteten Bibliotheken statt mit eigenem Code: XML von S3- und WebDAV-Servern mit *quick-xml* und die Release-Liste der Update-Prüfung mit *serde_json* über eine HTTP-Verbindung von *hyper*. Datumsberechnungen übernimmt *jiff*.
+- WebDAV: Antworten mit Entitäten, die XML nicht kennt, etwa `&nbsp;`, werden jetzt wie bei S3 als ungültig abgelehnt. Apache und Nextcloud senden solche Entitäten nicht.
+- Fremdkomponenten aktualisiert: windows-sys 0.101.0.
+
 #### Behoben
 
+- Nicht existierende Daten wie der 30. Februar in Dateilisten von Servern werden nicht mehr zu einem Datum im Folgemonat.
+- WebDAV: Dateien mit einem Datum vor 1970 zeigen jetzt ihr Datum, wie es bei S3 schon der Fall war.
 - `THIRD-PARTY-LICENSES.txt` in den Windows-Paketen enthält jetzt auch die Hinweise zu Fremdcode, die die Komponente *uds_windows* mitliefert.
 
 ## [0.7.4] – 2026-12-03
