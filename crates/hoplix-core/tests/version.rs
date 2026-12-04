@@ -227,9 +227,11 @@ Version: APP_VERSION
     }
     let workflow = read(RELEASE_WORKFLOW);
     for expected in [
-        r#"package_version="${VERSION//-/\~}""#,
-        r#"sed -e "s/APP_VERSION/$package_version/""#,
-        r#"sed -e "s/APP_VERSION/$package_version/" -e "s|APP_URL|$REPOSITORY_URL|" installer/linux/hoplix.spec"#,
+        "uses: TripleT3005/TripleT3005/actions/linux-packages@main",
+        "version: ${{ env.VERSION }}",
+        "control: installer/linux/control",
+        "spec: installer/linux/hoplix.spec",
+        "package_version: ${{ steps.linux-packages.outputs.package-version }}",
         r#"dpkg-deb --field "$deb" Version"#,
         "rpm -qp --queryformat '%{VERSION}'",
     ] {
@@ -265,7 +267,7 @@ fn packages_take_the_repository_address_from_the_manifest() {
     for expected in [
         "echo \"REPOSITORY_URL=$address\" >> \"$GITHUB_ENV\"",
         r#"sed "s|APP_URL|$REPOSITORY_URL|" installer/linux/copyright"#,
-        r#"-e "s|APP_URL|$REPOSITORY_URL|" installer/linux/control"#,
+        "replacements: APP_URL=${{ env.REPOSITORY_URL }}",
     ] {
         assert!(
             workflow.contains(expected),
