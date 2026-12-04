@@ -14,6 +14,7 @@ use crate::i18n::Strings;
 use crate::queue_store::{HistoryMessage, PanelTab, checksum_text, result_text, time_text};
 use crate::settings::Layout;
 use crate::transfers::{Direction, TransferAction};
+use crate::ui::rows::SCROLLBAR_GAP;
 use crate::ui::{self, Choice, menu};
 use crate::{format, theme};
 
@@ -33,7 +34,6 @@ const TIME_WIDTH: f32 = 130.0;
 const ARROW_WIDTH: f32 = 18.0;
 const ROW_SPACING: f32 = 12.0;
 const GROUP_SPACING: f32 = 16.0;
-const SCROLLBAR_GAP: f32 = 12.0;
 const ACTIONS_WIDTH: f32 = 150.0;
 const DETAIL_SIZE: u32 = 12;
 const NAME_SIZE: u32 = 13;

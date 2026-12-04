@@ -13,6 +13,7 @@ use crate::i18n::Strings;
 use crate::properties::{Loaded, PropertiesDialog, PropertiesMessage, SizeState};
 use crate::search::{SearchDialog, SearchMessage, SearchResults};
 use crate::ui::menu;
+use crate::ui::rows::{self, ROW_PADDING, SCROLLBAR_GAP};
 use crate::{format, local_time, theme, ui};
 
 // Constants
@@ -25,7 +26,6 @@ const RESULT_MODIFIED_WIDTH: f32 = 130.0;
 const LABEL_WIDTH: f32 = 120.0;
 const PERMISSION_COLUMN: f32 = 80.0;
 const BOOKMARK_LIST_HEIGHT: f32 = 320.0;
-const ROW_PADDING: [u16; 2] = [3, 8];
 const PERMISSION_BITS: [(&str, [u32; 3]); 3] = [
     ("properties.owner_access", [0o400, 0o200, 0o100]),
     ("properties.group_access", [0o040, 0o020, 0o010]),
@@ -257,19 +257,21 @@ pub fn results_view<'a>(
         );
     }
     let header = header
-        .push(Space::new().width(12))
+        .push(Space::new().width(SCROLLBAR_GAP))
         .padding([0, ROW_PADDING[1]]);
     let marker = if tab.file_system.is_remote() {
         '/'
     } else {
         std::path::MAIN_SEPARATOR
     };
-    let rows =
-        results.hits.iter().enumerate().map(|(index, hit)| {
-            result_row(strings, id, results, (index, hit), marker, show_modified)
-        });
-    let list = scrollable(Column::with_children(rows).padding(iced::Padding::ZERO.right(12)))
+    let content = rows::windowed(results.hits.len(), results.viewport.as_ref(), |index| {
+        let hit = &results.hits[index];
+        result_row(strings, id, results, (index, hit), marker, show_modified)
+    })
+    .padding(iced::Padding::ZERO.right(SCROLLBAR_GAP));
+    let list = scrollable(content)
         .id(ui::results_list_id(id))
+        .on_scroll(move |viewport| Message::Search(SearchMessage::Scrolled(id, viewport)))
         .height(Length::Fill);
     let list = menu::context_area(
         list,
@@ -341,16 +343,11 @@ fn result_row<'a>(
         );
     }
     let even = index.is_multiple_of(2);
-    mouse_area(
-        container(content)
-            .padding(ROW_PADDING)
-            .width(Length::Fill)
-            .style(move |theme| theme::row(theme, selected, even)),
-    )
-    .on_press(Message::Search(SearchMessage::Select(id, index)))
-    .on_right_press(Message::ContextMenu(ContextMessage::ResultRow(id, index)))
-    .on_double_click(Message::Search(SearchMessage::Reveal(id, index)))
-    .into()
+    mouse_area(rows::row_box(content).style(move |theme| theme::row(theme, selected, even)))
+        .on_press(Message::Search(SearchMessage::Select(id, index)))
+        .on_right_press(Message::ContextMenu(ContextMessage::ResultRow(id, index)))
+        .on_double_click(Message::Search(SearchMessage::Reveal(id, index)))
+        .into()
 }
 
 fn relative_folder(root: &str, directory: &str) -> String {

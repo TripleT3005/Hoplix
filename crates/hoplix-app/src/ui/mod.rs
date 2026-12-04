@@ -14,6 +14,7 @@ pub mod menu;
 mod palette;
 mod preview;
 mod quick_connect;
+mod rows;
 mod settings_page;
 mod shortcut_settings;
 mod sites_page;

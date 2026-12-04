@@ -13,6 +13,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Hoplix now reads server data with established, widely used libraries instead of its own code: HTTP for WebDAV, S3 and the update check with *hyper*, XML from S3 and WebDAV servers with *quick-xml*, and the release list of the update check with *serde_json*. Date calculations use *jiff*. MD5 and CRC32 checksums use *md5* and *crc32fast*, Base64 and hex encoding *data-encoding*, and the percent encoding of addresses and paths *percent-encoding*.
 - WebDAV: responses that contain entities XML does not define, such as `&nbsp;`, are now refused as invalid, as for S3. Apache and Nextcloud do not send such entities.
 - Folders with many files stay smooth: the file list now only builds the rows in view. With 20,000 files, the app reacts to the mouse in under a millisecond instead of about 150 ms.
+- The results of a search in subfolders stay smooth as well: with 10,000 results, the app reacts to the mouse in under a millisecond instead of about 70 ms.
 - Updated third-party components: windows-sys 0.101.0.
 
 #### Fixed
@@ -28,6 +29,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Hoplix liest Daten von Servern jetzt mit bewährten, weit verbreiteten Bibliotheken statt mit eigenem Code: HTTP für WebDAV, S3 und die Update-Prüfung mit *hyper*, XML von S3- und WebDAV-Servern mit *quick-xml* und die Release-Liste der Update-Prüfung mit *serde_json*. Datumsberechnungen übernimmt *jiff*. MD5- und CRC32-Prüfsummen berechnen *md5* und *crc32fast*, Base64- und Hex-Kodierung übernimmt *data-encoding*, die Prozent-Kodierung von Adressen und Pfaden *percent-encoding*.
 - WebDAV: Antworten mit Entitäten, die XML nicht kennt, etwa `&nbsp;`, werden jetzt wie bei S3 als ungültig abgelehnt. Apache und Nextcloud senden solche Entitäten nicht.
 - Ordner mit vielen Dateien bleiben flüssig: Die Dateiliste baut jetzt nur die sichtbaren Zeilen auf. Bei 20.000 Dateien reagiert die App in unter einer Millisekunde auf die Maus statt in etwa 150 ms.
+- Auch die Ergebnisse einer Suche in Unterordnern bleiben flüssig: Bei 10.000 Treffern reagiert die App in unter einer Millisekunde auf die Maus statt in etwa 70 ms.
 - Fremdkomponenten aktualisiert: windows-sys 0.101.0.
 
 #### Behoben
