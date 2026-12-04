@@ -1,17 +1,15 @@
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, ready};
+use std::task::{Context, Poll};
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use hyper::body::{Body as _, Bytes, Incoming};
+use hyper::header::{CONTENT_LENGTH, HeaderName, HeaderValue};
+use hyper::{Method, Response};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::BoxFuture;
-
-// Constants
-
-const MAX_HEAD: usize = 64 * 1024;
-const MAX_CHUNK_LINE: usize = 4096;
-const READ_SIZE: usize = 64 * 1024;
+use crate::http::transport::{self, Connection, ReadError};
 
 // Types
 
@@ -38,60 +36,44 @@ pub(crate) struct Head {
     pub headers: Vec<(String, String)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Framing {
-    Length(u64),
-    Chunked(ChunkState),
-    UntilClose,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ChunkState {
-    Size,
-    Data(u64),
-    DataEnd,
-    Trailer,
-    Done,
-}
-
-struct Source {
-    stream: Stream,
-    buffer: Vec<u8>,
-    start: usize,
-}
-
 pub(crate) struct Body {
-    source: Source,
-    framing: Framing,
-    reusable: bool,
+    incoming: Incoming,
+    pending: Bytes,
+    connection: Connection,
 }
 
 // Requests
 
 impl Request {
-    pub(crate) fn head_text(&self) -> String {
-        let mut text = format!("{} {} HTTP/1.1\r\n", self.method, self.target);
+    fn to_hyper(&self) -> io::Result<hyper::Request<transport::RequestBody>> {
+        let method =
+            Method::from_bytes(self.method.as_bytes()).map_err(|_| invalid_request("method"))?;
+        let mut request = hyper::Request::builder()
+            .method(method)
+            .uri(&self.target)
+            .body(transport::full_body(self.body.clone()))
+            .map_err(|_| invalid_request("target"))?;
+        let headers = request.headers_mut();
         for (name, value) in &self.headers {
-            text.push_str(&format!("{name}: {value}\r\n"));
+            let name =
+                HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid_request("header"))?;
+            let value = HeaderValue::from_str(value).map_err(|_| invalid_request("header"))?;
+            headers.append(name, value);
         }
+        // S3 servers expect a length on every upload, also an empty one.
         if !self.body.is_empty() || matches!(self.method, "PUT" | "POST") {
-            text.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
+            headers.insert(CONTENT_LENGTH, HeaderValue::from(self.body.len()));
         }
-        text.push_str("\r\n");
-        text
+        Ok(request)
     }
 }
 
-pub(crate) async fn send(stream: &mut Stream, request: &Request) -> io::Result<()> {
-    let mut bytes = request.head_text().into_bytes();
-    if request.body.len() <= READ_SIZE {
-        bytes.extend_from_slice(&request.body);
-        stream.write_all(&bytes).await?;
-    } else {
-        stream.write_all(&bytes).await?;
-        stream.write_all(&request.body).await?;
-    }
-    stream.flush().await
+pub(crate) async fn exchange(
+    mut connection: Connection,
+    request: &Request,
+) -> io::Result<(Head, Body)> {
+    let response = connection.send(request.to_hyper()?).await?;
+    Ok(split(response, connection))
 }
 
 // Responses
@@ -103,222 +85,48 @@ impl Head {
             .find(|(header, _)| header.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
+}
 
-    fn has_token(&self, name: &str, token: &str) -> bool {
-        self.header(name).is_some_and(|value| {
-            value
-                .split(',')
-                .any(|part| part.trim().eq_ignore_ascii_case(token))
+fn split(response: Response<Incoming>, connection: Connection) -> (Head, Body) {
+    let (parts, incoming) = response.into_parts();
+    let headers = parts
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                String::from_utf8_lossy(value.as_bytes()).trim().to_string(),
+            )
         })
-    }
-
-    fn parse(text: &str) -> io::Result<Self> {
-        let mut lines = text.split("\r\n");
-        let status_line = lines.next().unwrap_or_default();
-        let mut parts = status_line.splitn(3, ' ');
-        let protocol = parts.next().unwrap_or_default();
-        if !protocol.starts_with("HTTP/1.") {
-            return Err(invalid("status line"));
-        }
-        let status = parts
-            .next()
-            .and_then(|code| code.parse().ok())
-            .ok_or_else(|| invalid("status code"))?;
-        let headers = lines
-            .filter_map(|line| line.split_once(':'))
-            .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
-            .collect();
-        Ok(Self { status, headers })
-    }
-}
-
-pub(crate) async fn receive(stream: Stream, head_only: bool) -> io::Result<(Head, Body)> {
-    let mut source = Source {
-        stream,
-        buffer: Vec::new(),
-        start: 0,
+        .collect();
+    let head = Head {
+        status: parts.status.as_u16(),
+        headers,
     };
-    let head = loop {
-        let head = source.read_head().await?;
-        if !(100..200).contains(&head.status) {
-            break head;
-        }
+    let body = Body {
+        incoming,
+        pending: Bytes::new(),
+        connection,
     };
-    let chunked = head.header("transfer-encoding").is_some_and(|value| {
-        value
-            .rsplit(',')
-            .next()
-            .is_some_and(|coding| coding.trim().eq_ignore_ascii_case("chunked"))
-    });
-    let framing = if head_only || matches!(head.status, 204 | 304) {
-        Framing::Length(0)
-    } else if chunked {
-        Framing::Chunked(ChunkState::Size)
-    } else if let Some(length) = head.header("content-length") {
-        Framing::Length(length.parse().map_err(|_| invalid("content length"))?)
-    } else {
-        Framing::UntilClose
-    };
-    let reusable = framing != Framing::UntilClose && !head.has_token("connection", "close");
-    Ok((
-        head,
-        Body {
-            source,
-            framing,
-            reusable,
-        },
-    ))
-}
-
-impl Source {
-    fn buffered(&self) -> &[u8] {
-        &self.buffer[self.start..]
-    }
-
-    fn consume(&mut self, count: usize) {
-        self.start += count;
-        if self.start == self.buffer.len() {
-            self.buffer.clear();
-            self.start = 0;
-        }
-    }
-
-    fn poll_more(&mut self, context: &mut Context<'_>) -> Poll<io::Result<usize>> {
-        if self.start > 0 {
-            self.buffer.drain(..self.start);
-            self.start = 0;
-        }
-        let mut chunk = [0u8; READ_SIZE];
-        let mut read = ReadBuf::new(&mut chunk);
-        ready!(Pin::new(&mut self.stream).poll_read(context, &mut read))?;
-        let filled = read.filled();
-        self.buffer.extend_from_slice(filled);
-        Poll::Ready(Ok(filled.len()))
-    }
-
-    async fn read_head(&mut self) -> io::Result<Head> {
-        loop {
-            if let Some(end) = find(self.buffered(), b"\r\n\r\n") {
-                let text = std::str::from_utf8(&self.buffered()[..end])
-                    .map_err(|_| invalid("header"))?
-                    .to_string();
-                self.consume(end + 4);
-                return Head::parse(&text);
-            }
-            if self.buffered().len() > MAX_HEAD {
-                return Err(invalid("header too large"));
-            }
-            let read = std::future::poll_fn(|context| self.poll_more(context)).await?;
-            if read == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "the server closed the connection",
-                ));
-            }
-        }
-    }
+    (head, body)
 }
 
 // Bodies
 
 impl Body {
-    pub(crate) fn is_done(&self) -> bool {
-        matches!(
-            self.framing,
-            Framing::Length(0) | Framing::Chunked(ChunkState::Done)
-        )
-    }
-
-    pub(crate) fn into_stream(self) -> Option<Stream> {
-        (self.reusable && self.is_done() && self.source.buffered().is_empty())
-            .then_some(self.source.stream)
-    }
-
-    pub(crate) async fn read_all(&mut self, limit: usize) -> io::Result<Vec<u8>> {
-        let mut data = Vec::new();
-        let mut chunk = vec![0u8; READ_SIZE];
-        loop {
-            let read = self.read(&mut chunk).await?;
-            if read == 0 {
-                return Ok(data);
-            }
-            data.extend_from_slice(&chunk[..read]);
-            if data.len() > limit {
-                return Err(invalid("response too large"));
-            }
-        }
-    }
-
-    fn poll_chunked(
-        &mut self,
-        context: &mut Context<'_>,
-        output: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        loop {
-            let Framing::Chunked(state) = self.framing else {
-                return Poll::Ready(Ok(()));
-            };
-            let available = self.source.buffered();
-            match state {
-                ChunkState::Done => return Poll::Ready(Ok(())),
-                ChunkState::Size | ChunkState::Trailer => {
-                    if let Some(end) = find(available, b"\r\n") {
-                        let line = std::str::from_utf8(&available[..end])
-                            .map_err(|_| invalid("chunk"))?
-                            .to_string();
-                        self.source.consume(end + 2);
-                        self.framing = Framing::Chunked(match state {
-                            ChunkState::Size => {
-                                let size = line.split(';').next().unwrap_or_default().trim();
-                                let size = u64::from_str_radix(size, 16)
-                                    .map_err(|_| invalid("chunk size"))?;
-                                if size == 0 {
-                                    ChunkState::Trailer
-                                } else {
-                                    ChunkState::Data(size)
-                                }
-                            }
-                            _ if line.is_empty() => ChunkState::Done,
-                            _ => ChunkState::Trailer,
-                        });
-                        continue;
-                    }
-                    if available.len() > MAX_CHUNK_LINE {
-                        return Poll::Ready(Err(invalid("chunk")));
-                    }
-                }
-                ChunkState::DataEnd => {
-                    if available.len() >= 2 {
-                        if &available[..2] != b"\r\n" {
-                            return Poll::Ready(Err(invalid("chunk end")));
-                        }
-                        self.source.consume(2);
-                        self.framing = Framing::Chunked(ChunkState::Size);
-                        continue;
-                    }
-                }
-                ChunkState::Data(remaining) => {
-                    if !available.is_empty() {
-                        let count = available
-                            .len()
-                            .min(output.remaining())
-                            .min(usize::try_from(remaining).unwrap_or(usize::MAX));
-                        output.put_slice(&available[..count]);
-                        self.source.consume(count);
-                        let left = remaining - count as u64;
-                        self.framing = Framing::Chunked(if left == 0 {
-                            ChunkState::DataEnd
-                        } else {
-                            ChunkState::Data(left)
-                        });
-                        return Poll::Ready(Ok(()));
-                    }
-                }
-            }
-            if ready!(self.source.poll_more(context))? == 0 {
-                return Poll::Ready(Err(truncated()));
-            }
-        }
+    pub(crate) async fn read_all(self, limit: usize) -> io::Result<(Vec<u8>, Connection)> {
+        let mut data = self.pending.to_vec();
+        let limit = limit
+            .checked_sub(data.len())
+            .ok_or_else(|| invalid("response too large"))?;
+        let rest = transport::read_limited(self.incoming, limit)
+            .await
+            .map_err(|error| match error {
+                ReadError::TooLarge => invalid("response too large"),
+                ReadError::Failed(error) => error,
+            })?;
+        data.extend_from_slice(&rest);
+        Ok((data, self.connection))
     }
 }
 
@@ -329,49 +137,25 @@ impl AsyncRead for Body {
         output: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        if output.remaining() == 0 {
-            return Poll::Ready(Ok(()));
-        }
-        match this.framing {
-            Framing::Chunked(_) => this.poll_chunked(context, output),
-            Framing::Length(0) => Poll::Ready(Ok(())),
-            Framing::Length(remaining) => {
-                if this.source.buffered().is_empty() && ready!(this.source.poll_more(context))? == 0
-                {
-                    return Poll::Ready(Err(truncated()));
+        while this.pending.is_empty() {
+            match Pin::new(&mut this.incoming).poll_frame(context) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None) => return Poll::Ready(Ok(())),
+                Poll::Ready(Some(Err(error))) => return Poll::Ready(Err(io::Error::other(error))),
+                Poll::Ready(Some(Ok(frame))) => {
+                    if let Ok(data) = frame.into_data() {
+                        this.pending = data;
+                    }
                 }
-                let available = this.source.buffered();
-                let count = available
-                    .len()
-                    .min(output.remaining())
-                    .min(usize::try_from(remaining).unwrap_or(usize::MAX));
-                output.put_slice(&available[..count]);
-                this.source.consume(count);
-                this.framing = Framing::Length(remaining - count as u64);
-                Poll::Ready(Ok(()))
-            }
-            Framing::UntilClose => {
-                if this.source.buffered().is_empty() && ready!(this.source.poll_more(context))? == 0
-                {
-                    return Poll::Ready(Ok(()));
-                }
-                let available = this.source.buffered();
-                let count = available.len().min(output.remaining());
-                output.put_slice(&available[..count]);
-                this.source.consume(count);
-                Poll::Ready(Ok(()))
             }
         }
+        let count = this.pending.len().min(output.remaining());
+        output.put_slice(&this.pending.split_to(count));
+        Poll::Ready(Ok(()))
     }
 }
 
-// Helpers
-
-pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
-}
+// Errors
 
 fn invalid(part: &str) -> io::Error {
     io::Error::new(
@@ -380,134 +164,169 @@ fn invalid(part: &str) -> io::Error {
     )
 }
 
-fn truncated() -> io::Error {
+fn invalid_request(part: &str) -> io::Error {
     io::Error::new(
-        io::ErrorKind::UnexpectedEof,
-        "the server closed the connection early",
+        io::ErrorKind::InvalidInput,
+        format!("invalid HTTP request: {part}"),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    async fn respond(raw: &[u8], head_only: bool) -> (Head, Body) {
+    type Requests = Arc<Mutex<Vec<Vec<u8>>>>;
+
+    fn request(method: &'static str, body: &[u8]) -> Request {
+        Request {
+            method,
+            target: "/bucket/a%20b?uploadId=1".to_string(),
+            headers: vec![
+                ("Host".to_string(), "s3.example.test".to_string()),
+                ("x-amz-date".to_string(), "20260315T130000Z".to_string()),
+            ],
+            body: body.to_vec(),
+        }
+    }
+
+    async fn respond(raw: &[u8], method: &'static str) -> (Requests, io::Result<(Head, Body)>) {
         let (client, mut server) = tokio::io::duplex(1024);
         let raw = raw.to_vec();
+        let requests = Requests::default();
+        let seen = Arc::clone(&requests);
         tokio::spawn(async move {
+            let mut received = Vec::new();
+            let mut buffer = [0; 1024];
+            while !received.windows(4).any(|window| window == b"\r\n\r\n") {
+                match server.read(&mut buffer).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(count) => received.extend_from_slice(&buffer[..count]),
+                }
+            }
+            seen.lock().expect("poisoned").push(received);
             for piece in raw.chunks(7) {
                 if server.write_all(piece).await.is_err() {
                     return;
                 }
             }
         });
-        receive(Box::new(client), head_only)
-            .await
-            .expect("receiving failed")
+        let connection = Connection::open(client).await.expect("handshake failed");
+        let result = exchange(connection, &request(method, b"")).await;
+        (requests, result)
+    }
+
+    async fn body_of(raw: &[u8], limit: usize) -> io::Result<Vec<u8>> {
+        let (_, result) = respond(raw, "GET").await;
+        let (_, body) = result?;
+        Ok(body.read_all(limit).await?.0)
     }
 
     #[test]
     fn requests_carry_their_headers_and_length() {
-        let request = Request {
-            method: "PUT",
-            target: "/bucket/a%20b?uploadId=1".to_string(),
-            headers: vec![("Host".to_string(), "s3.example.test".to_string())],
-            body: b"data".to_vec(),
-        };
-        assert_eq!(
-            request.head_text(),
-            "PUT /bucket/a%20b?uploadId=1 HTTP/1.1\r\nHost: s3.example.test\r\n\
-             Content-Length: 4\r\n\r\n"
-        );
-        let empty = Request {
-            method: "GET",
-            body: Vec::new(),
-            ..request.clone()
-        };
-        assert!(!empty.head_text().contains("Content-Length"));
-        let post = Request {
-            method: "POST",
-            body: Vec::new(),
-            ..request
-        };
-        assert!(post.head_text().contains("Content-Length: 0\r\n"));
+        let put = request("PUT", b"data").to_hyper().expect("valid");
+        assert_eq!(put.method(), Method::PUT);
+        assert_eq!(put.uri(), "/bucket/a%20b?uploadId=1");
+        assert_eq!(put.headers()["host"], "s3.example.test");
+        assert_eq!(put.headers()["content-length"], "4");
+        let get = request("GET", b"").to_hyper().expect("valid");
+        assert!(!get.headers().contains_key(CONTENT_LENGTH));
+        let post = request("POST", b"").to_hyper().expect("valid");
+        assert_eq!(post.headers()["content-length"], "0");
+        let mut broken = request("GET", b"");
+        broken
+            .headers
+            .push(("X-Bad".to_string(), "a\r\nb".to_string()));
+        assert!(broken.to_hyper().is_err());
+    }
+
+    #[tokio::test]
+    async fn requests_reach_the_server_in_order() {
+        let (requests, _) = respond(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", "GET").await;
+        let requests = requests.lock().expect("poisoned");
+        let text = String::from_utf8_lossy(&requests[0]);
+        assert!(text.starts_with(
+            "GET /bucket/a%20b?uploadId=1 HTTP/1.1\r\nHost: s3.example.test\r\n\
+             X-Amz-Date: 20260315T130000Z\r\n"
+        ));
     }
 
     #[tokio::test]
     async fn length_framed_bodies_stop_at_the_length() {
-        let (head, mut body) = respond(
+        let (_, result) = respond(
             b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"x\"\r\n\r\nhello",
-            false,
+            "GET",
         )
         .await;
+        let (head, body) = result.expect("receiving failed");
         assert_eq!(head.status, 200);
-        assert_eq!(head.header("etag"), Some("\"x\""));
-        assert_eq!(body.read_all(100).await.expect("reading failed"), b"hello");
-        assert!(body.into_stream().is_some());
+        assert_eq!(head.header("ETag"), Some("\"x\""));
+        assert_eq!(
+            body.read_all(100).await.expect("reading failed").0,
+            b"hello"
+        );
     }
 
     #[tokio::test]
     async fn chunked_bodies_are_decoded_while_streaming() {
-        let (_, mut body) = respond(
+        let (_, result) = respond(
             b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
               5\r\nhello\r\n7;ext=1\r\n, world\r\n0\r\nX-Trailer: 1\r\n\r\n",
-            false,
+            "GET",
         )
         .await;
-        assert_eq!(
-            body.read_all(100).await.expect("reading failed"),
-            b"hello, world"
-        );
-        assert!(body.is_done());
+        let (_, mut body) = result.expect("receiving failed");
+        let mut first = [0; 3];
+        body.read_exact(&mut first).await.expect("reading failed");
+        let mut rest = Vec::new();
+        body.read_to_end(&mut rest).await.expect("reading failed");
+        assert_eq!([&first[..], &rest].concat(), b"hello, world");
     }
 
     #[tokio::test]
     async fn truncated_and_oversized_bodies_fail() {
-        let (_, mut body) =
-            respond(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort", false).await;
-        let error = body.read_all(100).await.expect_err("accepted");
-        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
-
-        let (_, mut body) = respond(
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel",
-            false,
-        )
-        .await;
-        assert!(body.read_all(100).await.is_err());
-
-        let (_, mut body) = respond(
+        assert!(
+            body_of(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort", 100)
+                .await
+                .is_err()
+        );
+        assert!(
+            body_of(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel",
+                100
+            )
+            .await
+            .is_err()
+        );
+        let error = body_of(
             b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789",
-            false,
+            4,
         )
-        .await;
-        assert!(body.read_all(4).await.is_err());
+        .await
+        .expect_err("accepted");
+        assert_eq!(
+            error.to_string(),
+            "invalid HTTP response: response too large"
+        );
     }
 
     #[tokio::test]
     async fn heads_and_closing_connections_are_handled() {
-        let (head, mut body) = respond(
+        let (_, result) = respond(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 120\r\n\r\n",
-            true,
+            "HEAD",
         )
         .await;
+        let (head, body) = result.expect("receiving failed");
         assert_eq!(head.status, 404);
-        assert_eq!(body.read_all(10).await.expect("reading failed"), b"");
-        assert!(body.into_stream().is_some());
+        assert_eq!(body.read_all(10).await.expect("reading failed").0, b"");
 
-        let (_, mut body) = respond(
-            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok",
-            false,
-        )
-        .await;
-        assert_eq!(body.read_all(10).await.expect("reading failed"), b"ok");
-        assert!(body.into_stream().is_none());
-
-        let (_, mut body) = respond(b"HTTP/1.0 200 OK\r\n\r\nuntil the end", false).await;
+        let raw = b"HTTP/1.0 200 OK\r\n\r\nuntil the end";
         assert_eq!(
-            body.read_all(100).await.expect("reading failed"),
+            body_of(raw, 100).await.expect("reading failed"),
             b"until the end"
         );
-        assert!(body.into_stream().is_none());
     }
 
     #[tokio::test]
@@ -517,12 +336,8 @@ mod tests {
             b"HTTP/1.1 abc OK\r\n\r\n",
             b"HTTP/1.1 200",
         ] {
-            let (client, mut server) = tokio::io::duplex(1024);
-            let raw = raw.to_vec();
-            tokio::spawn(async move {
-                let _ = server.write_all(&raw).await;
-            });
-            assert!(receive(Box::new(client), false).await.is_err());
+            let (_, result) = respond(raw, "GET").await;
+            assert!(result.is_err(), "{raw:?} was accepted");
         }
     }
 }

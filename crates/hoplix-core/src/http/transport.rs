@@ -1,7 +1,7 @@
 use std::io;
 
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::{Body as _, Bytes, Incoming};
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper::{Request, Response};
@@ -30,6 +30,12 @@ pub(crate) enum ReadError {
 
 pub(crate) fn empty_body() -> RequestBody {
     Empty::new().map_err(|never| match never {}).boxed()
+}
+
+pub(crate) fn full_body(data: impl Into<Bytes>) -> RequestBody {
+    Full::new(data.into())
+        .map_err(|never| match never {})
+        .boxed()
 }
 
 pub(crate) async fn read_limited(
@@ -75,6 +81,10 @@ impl Connection {
             let _ = connection.await;
         });
         Ok(Self { sender })
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.sender.is_closed()
     }
 
     pub(crate) async fn send(

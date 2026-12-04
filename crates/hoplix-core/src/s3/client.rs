@@ -3,9 +3,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use super::http::{self, Body, Connector, Head, Request, Stream};
+use super::http::{self, Body, Connector, Head, Request};
 use super::sigv4::{self, CanonicalRequest, Credentials, EMPTY_SHA256, SERVICE, Scope};
 use super::time;
+use crate::http::transport::Connection;
 use crate::xml::{self, Element};
 use crate::{Error, ErrorKind, HashAlgorithm, Result, date_time};
 
@@ -34,7 +35,7 @@ pub(crate) struct Client {
     target: Target,
     credentials: Credentials,
     connector: Connector,
-    idle: Mutex<Vec<Stream>>,
+    idle: Mutex<Vec<Connection>>,
     skew: AtomicI64,
     timeout: Duration,
     label: String,
@@ -192,7 +193,7 @@ impl Client {
     }
 
     #[cfg(test)]
-    pub(crate) fn idle_for_tests(&self) -> &Mutex<Vec<Stream>> {
+    pub(crate) fn idle_for_tests(&self) -> &Mutex<Vec<Connection>> {
         &self.idle
     }
 
@@ -243,49 +244,54 @@ impl Client {
         }
     }
 
-    fn recycle(&self, stream: Stream) {
+    fn recycle(&self, connection: Connection) {
+        if connection.is_closed() {
+            return;
+        }
         if let Ok(mut idle) = self.idle.lock()
             && idle.len() < MAX_IDLE
         {
-            idle.push(stream);
+            idle.push(connection);
         }
     }
 
-    async fn exchange(&self, request: &Request, head_only: bool) -> Result<(Head, Body)> {
+    async fn exchange(&self, request: &Request) -> Result<(Head, Body)> {
         loop {
             let pooled = self.idle.lock().ok().and_then(|mut idle| idle.pop());
             let reused = pooled.is_some();
-            let mut stream = match pooled {
-                Some(stream) => stream,
-                None => (self.connector)().await?,
-            };
             let attempt = async {
-                http::send(&mut stream, request).await?;
-                http::receive(stream, head_only).await
+                let connection = match pooled {
+                    Some(connection) => connection,
+                    None => {
+                        let stream = (self.connector)().await?;
+                        Connection::open(stream)
+                            .await
+                            .map_err(|error| self.connection_error(&error))?
+                    }
+                };
+                http::exchange(connection, request)
+                    .await
+                    .map_err(|error| self.connection_error(&error))
             };
             match attempt.await {
                 Ok(response) => return Ok(response),
                 Err(_) if reused => {}
-                Err(error) => return Err(self.connection_error(&error)),
+                Err(error) => return Err(error),
             }
         }
     }
 
     async fn attempt(&self, call: &Call, retried: &mut bool, stream: bool) -> Result<Outcome> {
         let request = self.prepare(call, date_time::unix_seconds(SystemTime::now()));
-        let head_only = call.method == "HEAD";
-        let (head, mut body) = self.exchange(&request, head_only).await?;
+        let (head, body) = self.exchange(&request).await?;
         if head.status < 300 && stream {
             return Ok(Outcome::Streaming(head, body));
         }
-        let data = body
+        let (data, connection) = body
             .read_all(MAX_RESPONSE)
             .await
             .map_err(|error| self.connection_error(&error))?;
-        let reusable = body.into_stream();
-        if let Some(connection) = reusable {
-            self.recycle(connection);
-        }
+        self.recycle(connection);
         let failed = if head.status < 300 {
             error_document(&data)
         } else {
@@ -333,11 +339,12 @@ impl Client {
     pub(crate) async fn call(&self, call: &Call) -> Result<Response> {
         match self.run(call, false).await? {
             Outcome::Buffered(response) => Ok(response),
-            Outcome::Streaming(head, mut body) => {
-                let data = body
+            Outcome::Streaming(head, body) => {
+                let (data, connection) = body
                     .read_all(MAX_RESPONSE)
                     .await
                     .map_err(|error| self.connection_error(&error))?;
+                self.recycle(connection);
                 Ok(Response { head, body: data })
             }
             Outcome::Retry => Err(self.invalid(call.method)),
