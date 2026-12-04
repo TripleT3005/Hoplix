@@ -189,105 +189,18 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     let mut recursive = false;
     let mut iterator = arguments.into_iter();
     while let Some(argument) = iterator.next() {
-        let mut value = |name: &str| {
-            iterator
-                .next()
-                .filter(|value| !value.starts_with("--"))
-                .ok_or_else(|| format!("{name} needs a value"))
-        };
         match argument.as_str() {
-            "--key" => options.key = Some(PathBuf::from(value("--key")?)),
-            "--agent" => options.agent = true,
-            "--jump" => options.jump = Some(jump_target(&value("--jump")?)?),
-            "--jump-key" => options.jump_key = Some(PathBuf::from(value("--jump-key")?)),
-            "--jump-passphrase-env" => {
-                options.jump_passphrase_env = Some(value("--jump-passphrase-env")?);
-            }
-            "--jump-password-env" => {
-                options.jump_password_env = Some(value("--jump-password-env")?);
-            }
-            "--jump-agent" => options.jump_agent = true,
-            "--jump-relay" => options.jump_relay = true,
-            "--proxy" => options.proxy = Some(proxy_url(&value("--proxy")?)?),
-            "--proxy-user" => options.proxy_user = Some(value("--proxy-user")?),
-            "--proxy-password-env" => {
-                options.proxy_password_env = Some(value("--proxy-password-env")?);
-            }
-            "--passphrase-env" => options.passphrase_env = Some(value("--passphrase-env")?),
-            "--password-env" | "--from-password-env" => {
-                options.password_env = Some(value(argument.as_str())?);
-            }
-            "--to-password-env" => options.to_password_env = Some(value("--to-password-env")?),
-            "--master-password-env" => {
-                options.master_password_env = Some(value("--master-password-env")?);
-            }
-            "--known-hosts" => options.known_hosts = Some(PathBuf::from(value("--known-hosts")?)),
-            "--trusted-certificates" => {
-                options.trusted_certificates =
-                    Some(PathBuf::from(value("--trusted-certificates")?));
-            }
-            "--accept-host-key" => options.accept_host_key = true,
-            "--remember-host-key" => options.remember_host_key = true,
-            "--resume" => options.resume = true,
-            "--skip-existing" => options.skip_existing = true,
-            "--keep-both" => options.keep_both = true,
-            "--size-only" => options.size_only = true,
-            "--skip-hidden" => options.skip_hidden = true,
-            "--exclude" => options.exclude.push(value("--exclude")?),
-            "--mirror" => options.mirror = true,
-            "--delete" => options.delete = true,
-            "--dry-run" => options.dry_run = true,
-            "--initial-sync" => options.initial_sync = true,
-            "--find" => options.find = Some(value("--find")?),
-            "--replace" => options.replace = Some(value("--replace")?),
-            "--interval" => {
-                options.interval = Some(number(
-                    "--interval",
-                    &value("--interval")?,
-                    MIN_INTERVAL,
-                    MAX_INTERVAL,
-                )?);
-            }
-            "--retries" => {
-                options.retries = Some(number("--retries", &value("--retries")?, 0, MAX_RETRIES)?);
-            }
-            "--retry-delay" => {
-                options.retry_delay = Some(number(
-                    "--retry-delay",
-                    &value("--retry-delay")?,
-                    1,
-                    MAX_RETRY_DELAY,
-                )?);
-            }
-            "--limit-download" => {
-                options.limit_download =
-                    Some(rate("--limit-download", &value("--limit-download")?)?);
-            }
-            "--limit-upload" => {
-                options.limit_upload = Some(rate("--limit-upload", &value("--limit-upload")?)?);
-            }
-            "--verify" => options.verify = true,
-            "--include-passwords" => options.include_passwords = true,
-            "--group" | "--folder" => options.folder = Some(value(argument.as_str())?),
-            "--depth" => {
-                let depth = number("--depth", &value("--depth")?, 1, u32::MAX)?;
-                options.depth = Some(usize::try_from(depth).unwrap_or(usize::MAX));
-            }
-            "--endpoint" => options.endpoint = Some(endpoint(&value("--endpoint")?)?),
-            "--region" => options.region = Some(value("--region")?),
-            "--path-style" => options.path_style = true,
-            "--access-key" => options.access_key = Some(value("--access-key")?),
-            "--secret-env" => options.secret_env = Some(value("--secret-env")?),
-            "--session-token-env" => {
-                options.session_token_env = Some(value("--session-token-env")?);
-            }
-            "--comment" => options.comment = Some(value("--comment")?),
-            "--overwrite" => options.overwrite = true,
             "-r" | "--recursive" => recursive = true,
             "-h" | "--help" => positional.insert(0, "help".to_string()),
             "-V" | "--version" => positional.insert(0, "version".to_string()),
             _ if argument.starts_with('-') && argument.len() > 1 => {
-                return Err(unsupported_option(&argument));
+                let mut value = |name: &str| {
+                    iterator
+                        .next()
+                        .filter(|value| !value.starts_with("--"))
+                        .ok_or_else(|| format!("{name} needs a value"))
+                };
+                read_option(&argument, &mut value, &mut options)?;
             }
             _ => positional.push(argument),
         }
@@ -296,6 +209,108 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     check_keys(&mut command, &mut options)?;
     check_route(&options)?;
     check_s3(&command, &options)?;
+    check_scope(&command, &options, recursive)?;
+    check_transfer_options(&command, &options)?;
+    Ok(Invocation { command, options })
+}
+
+fn read_option(
+    argument: &str,
+    value: &mut impl FnMut(&str) -> Result<String, String>,
+    options: &mut Options,
+) -> Result<(), String> {
+    match argument {
+        "--key" => options.key = Some(PathBuf::from(value("--key")?)),
+        "--agent" => options.agent = true,
+        "--jump" => options.jump = Some(jump_target(&value("--jump")?)?),
+        "--jump-key" => options.jump_key = Some(PathBuf::from(value("--jump-key")?)),
+        "--jump-passphrase-env" => {
+            options.jump_passphrase_env = Some(value("--jump-passphrase-env")?);
+        }
+        "--jump-password-env" => {
+            options.jump_password_env = Some(value("--jump-password-env")?);
+        }
+        "--jump-agent" => options.jump_agent = true,
+        "--jump-relay" => options.jump_relay = true,
+        "--proxy" => options.proxy = Some(proxy_url(&value("--proxy")?)?),
+        "--proxy-user" => options.proxy_user = Some(value("--proxy-user")?),
+        "--proxy-password-env" => {
+            options.proxy_password_env = Some(value("--proxy-password-env")?);
+        }
+        "--passphrase-env" => options.passphrase_env = Some(value("--passphrase-env")?),
+        "--password-env" | "--from-password-env" => {
+            options.password_env = Some(value(argument)?);
+        }
+        "--to-password-env" => options.to_password_env = Some(value("--to-password-env")?),
+        "--master-password-env" => {
+            options.master_password_env = Some(value("--master-password-env")?);
+        }
+        "--known-hosts" => options.known_hosts = Some(PathBuf::from(value("--known-hosts")?)),
+        "--trusted-certificates" => {
+            options.trusted_certificates = Some(PathBuf::from(value("--trusted-certificates")?));
+        }
+        "--accept-host-key" => options.accept_host_key = true,
+        "--remember-host-key" => options.remember_host_key = true,
+        "--resume" => options.resume = true,
+        "--skip-existing" => options.skip_existing = true,
+        "--keep-both" => options.keep_both = true,
+        "--size-only" => options.size_only = true,
+        "--skip-hidden" => options.skip_hidden = true,
+        "--exclude" => options.exclude.push(value("--exclude")?),
+        "--mirror" => options.mirror = true,
+        "--delete" => options.delete = true,
+        "--dry-run" => options.dry_run = true,
+        "--initial-sync" => options.initial_sync = true,
+        "--find" => options.find = Some(value("--find")?),
+        "--replace" => options.replace = Some(value("--replace")?),
+        "--interval" => {
+            options.interval = Some(number(
+                "--interval",
+                &value("--interval")?,
+                MIN_INTERVAL,
+                MAX_INTERVAL,
+            )?);
+        }
+        "--retries" => {
+            options.retries = Some(number("--retries", &value("--retries")?, 0, MAX_RETRIES)?);
+        }
+        "--retry-delay" => {
+            options.retry_delay = Some(number(
+                "--retry-delay",
+                &value("--retry-delay")?,
+                1,
+                MAX_RETRY_DELAY,
+            )?);
+        }
+        "--limit-download" => {
+            options.limit_download = Some(rate("--limit-download", &value("--limit-download")?)?);
+        }
+        "--limit-upload" => {
+            options.limit_upload = Some(rate("--limit-upload", &value("--limit-upload")?)?);
+        }
+        "--verify" => options.verify = true,
+        "--include-passwords" => options.include_passwords = true,
+        "--group" | "--folder" => options.folder = Some(value(argument)?),
+        "--depth" => {
+            let depth = number("--depth", &value("--depth")?, 1, u32::MAX)?;
+            options.depth = Some(usize::try_from(depth).unwrap_or(usize::MAX));
+        }
+        "--endpoint" => options.endpoint = Some(endpoint(&value("--endpoint")?)?),
+        "--region" => options.region = Some(value("--region")?),
+        "--path-style" => options.path_style = true,
+        "--access-key" => options.access_key = Some(value("--access-key")?),
+        "--secret-env" => options.secret_env = Some(value("--secret-env")?),
+        "--session-token-env" => {
+            options.session_token_env = Some(value("--session-token-env")?);
+        }
+        "--comment" => options.comment = Some(value("--comment")?),
+        "--overwrite" => options.overwrite = true,
+        _ => return Err(unsupported_option(argument)),
+    }
+    Ok(())
+}
+
+fn check_scope(command: &Command, options: &Options, recursive: bool) -> Result<(), String> {
     if recursive
         && !matches!(
             command,
@@ -332,7 +347,7 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     if !renaming && (options.find.is_some() || options.replace.is_some()) {
         return Err("--find and --replace only work with rename".to_string());
     }
-    if let Command::Rename { pattern, .. } = &command {
+    if let Command::Rename { pattern, .. } = command {
         if options.replace.is_some() && options.find.is_none() {
             return Err("rename: --replace needs --find".to_string());
         }
@@ -352,6 +367,10 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     if options.to_password_env.is_some() && !comparing && !matches!(command, Command::Copy { .. }) {
         return Err("--to-password-env only works with get, put, cp, compare and sync".to_string());
     }
+    Ok(())
+}
+
+fn check_transfer_options(command: &Command, options: &Options) -> Result<(), String> {
     let transferring = matches!(
         command,
         Command::Copy { .. } | Command::Sync { .. } | Command::Watch { .. }
@@ -392,7 +411,7 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     {
         return Err("use only one of --resume, --skip-existing and --keep-both".to_string());
     }
-    Ok(Invocation { command, options })
+    Ok(())
 }
 
 fn check_keys(command: &mut Command, options: &mut Options) -> Result<(), String> {
