@@ -1,29 +1,15 @@
 use std::time::SystemTime;
 
 use crate::date_time::{parse_http_date, system_time};
+use crate::xml::{self, Element};
 use crate::{Error, ErrorKind, Result};
 
 // Constants
 
 const DAV: &str = "DAV:";
 const OWNCLOUD: &str = "http://owncloud.org/ns";
-const MAX_DEPTH: usize = 128;
 
 // Types
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct Element {
-    namespace: String,
-    name: String,
-    text: String,
-    children: Vec<Self>,
-}
-
-struct Open {
-    element: Element,
-    qualified: String,
-    declarations: usize,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Resource {
@@ -38,256 +24,32 @@ pub(crate) struct Resource {
     pub prop_statuses: Vec<u16>,
 }
 
-// Elements
-
-impl Element {
-    fn is(&self, namespace: &str, name: &str) -> bool {
-        self.namespace == namespace && self.name == name
-    }
-
-    fn child(&self, namespace: &str, name: &str) -> Option<&Self> {
-        self.children.iter().find(|child| child.is(namespace, name))
-    }
-
-    fn children_named<'a>(
-        &'a self,
-        namespace: &'a str,
-        name: &'a str,
-    ) -> impl Iterator<Item = &'a Self> + 'a {
-        self.children
-            .iter()
-            .filter(move |child| child.is(namespace, name))
-    }
-}
-
-// Parsing
-
-fn parse_document(text: &str) -> Result<Element> {
-    let mut stack: Vec<Open> = Vec::new();
-    let mut scopes: Vec<(String, String)> = Vec::new();
-    let mut root = None;
-    let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
-    while !rest.is_empty() {
-        let Some(start) = rest.find('<') else {
-            append_text(&mut stack, &unescape(rest));
-            break;
-        };
-        append_text(&mut stack, &unescape(&rest[..start]));
-        rest = &rest[start..];
-        if let Some(after) = rest.strip_prefix("<?") {
-            rest = skip_past(after, "?>")?;
-        } else if let Some(after) = rest.strip_prefix("<!--") {
-            rest = skip_past(after, "-->")?;
-        } else if let Some(after) = rest.strip_prefix("<![CDATA[") {
-            let end = after
-                .find("]]>")
-                .ok_or_else(|| malformed("unclosed CDATA"))?;
-            append_text(&mut stack, &after[..end]);
-            rest = &after[end + 3..];
-        } else if rest.starts_with("<!") {
-            return Err(malformed("document type declarations are not allowed"));
-        } else if let Some(after) = rest.strip_prefix("</") {
-            let end = after
-                .find('>')
-                .ok_or_else(|| malformed("unclosed end tag"))?;
-            let name = after[..end].trim();
-            let open = stack.pop().ok_or_else(|| malformed("unexpected end tag"))?;
-            if open.qualified != name {
-                return Err(malformed("mismatched end tag"));
-            }
-            scopes.truncate(scopes.len() - open.declarations);
-            close(&mut stack, &mut root, open.element)?;
-            rest = &after[end + 1..];
-        } else {
-            let (tag, after, self_closing) = split_tag(&rest[1..])?;
-            let (qualified, attributes) = parse_tag(tag)?;
-            let mut declarations = 0;
-            for (name, value) in &attributes {
-                let prefix = if name == "xmlns" {
-                    Some(String::new())
-                } else {
-                    name.strip_prefix("xmlns:").map(str::to_string)
-                };
-                if let Some(prefix) = prefix {
-                    scopes.push((prefix, value.clone()));
-                    declarations += 1;
-                }
-            }
-            let (prefix, name) = match qualified.split_once(':') {
-                Some((prefix, name)) => (prefix, name),
-                None => ("", qualified.as_str()),
-            };
-            let namespace = scopes
-                .iter()
-                .rev()
-                .find(|(declared, _)| declared == prefix)
-                .map(|(_, uri)| uri.clone())
-                .unwrap_or_default();
-            let element = Element {
-                namespace,
-                name: name.to_string(),
-                ..Element::default()
-            };
-            if self_closing {
-                scopes.truncate(scopes.len() - declarations);
-                close(&mut stack, &mut root, element)?;
-            } else {
-                if stack.len() >= MAX_DEPTH {
-                    return Err(malformed("too deeply nested"));
-                }
-                stack.push(Open {
-                    element,
-                    qualified,
-                    declarations,
-                });
-            }
-            rest = after;
-        }
-    }
-    if !stack.is_empty() {
-        return Err(malformed("unclosed element"));
-    }
-    root.ok_or_else(|| malformed("no root element"))
-}
-
-fn append_text(stack: &mut [Open], text: &str) {
-    if let Some(open) = stack.last_mut() {
-        open.element.text.push_str(text);
-    }
-}
-
-fn close(stack: &mut [Open], root: &mut Option<Element>, element: Element) -> Result<()> {
-    match stack.last_mut() {
-        Some(parent) => parent.element.children.push(element),
-        None if root.is_none() => *root = Some(element),
-        None => return Err(malformed("several root elements")),
-    }
-    Ok(())
-}
-
-fn skip_past<'a>(text: &'a str, end: &str) -> Result<&'a str> {
-    text.find(end)
-        .map(|index| &text[index + end.len()..])
-        .ok_or_else(|| malformed("unclosed markup"))
-}
-
-fn split_tag(text: &str) -> Result<(&str, &str, bool)> {
-    let mut quote = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(open), _) if c == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '>') => {
-                let tag = &text[..index];
-                let rest = &text[index + 1..];
-                return Ok(match tag.strip_suffix('/') {
-                    Some(tag) => (tag, rest, true),
-                    None => (tag, rest, false),
-                });
-            }
-            (None, '<') => return Err(malformed("unexpected <")),
-            _ => {}
-        }
-    }
-    Err(malformed("unclosed tag"))
-}
-
-fn parse_tag(tag: &str) -> Result<(String, Vec<(String, String)>)> {
-    let tag = tag.trim();
-    let name_end = tag.find(char::is_whitespace).unwrap_or(tag.len());
-    let name = &tag[..name_end];
-    if name.is_empty() {
-        return Err(malformed("empty tag"));
-    }
-    let mut attributes = Vec::new();
-    let mut rest = tag[name_end..].trim_start();
-    while !rest.is_empty() {
-        let equals = rest.find('=').ok_or_else(|| malformed("attribute"))?;
-        let key = rest[..equals].trim().to_string();
-        let after = rest[equals + 1..].trim_start();
-        let quote = after
-            .chars()
-            .next()
-            .filter(|c| *c == '"' || *c == '\'')
-            .ok_or_else(|| malformed("attribute value"))?;
-        let value_end = after[1..]
-            .find(quote)
-            .ok_or_else(|| malformed("attribute value"))?;
-        attributes.push((key, unescape(&after[1..=value_end])));
-        rest = after[value_end + 2..].trim_start();
-    }
-    Ok((name.to_string(), attributes))
-}
-
-fn unescape(text: &str) -> String {
-    if !text.contains('&') {
-        return text.to_string();
-    }
-    let mut result = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('&') {
-        result.push_str(&rest[..start]);
-        rest = &rest[start..];
-        let decoded = rest.find(';').filter(|end| *end <= 12).and_then(|end| {
-            let entity = &rest[1..end];
-            let c = match entity {
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "amp" => Some('&'),
-                "quot" => Some('"'),
-                "apos" => Some('\''),
-                _ => entity
-                    .strip_prefix("#x")
-                    .or_else(|| entity.strip_prefix("#X"))
-                    .map(|hex| u32::from_str_radix(hex, 16))
-                    .or_else(|| entity.strip_prefix('#').map(str::parse::<u32>))
-                    .and_then(std::result::Result::ok)
-                    .and_then(char::from_u32),
-            };
-            c.map(|c| (c, end))
-        });
-        match decoded {
-            Some((c, end)) => {
-                result.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                result.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    result.push_str(rest);
-    result
-}
-
 // Multistatus
 
 pub(crate) fn parse_multistatus(data: &[u8]) -> Result<Vec<Resource>> {
     let text = std::str::from_utf8(data).map_err(|_| malformed("not UTF-8"))?;
-    let root = parse_document(text)?;
+    let root = xml::parse(text).map_err(|error| malformed(&error.to_string()))?;
     if !root.is(DAV, "multistatus") {
         return Err(malformed("not a multistatus response"));
     }
     Ok(root
-        .children_named(DAV, "response")
+        .children_in(DAV, "response")
         .filter_map(resource)
         .collect())
 }
 
 fn resource(response: &Element) -> Option<Resource> {
-    let href = response.child(DAV, "href")?.text.trim().to_string();
+    let href = response.child_in(DAV, "href")?.text.trim().to_string();
     let mut resource = Resource {
         href,
         status: response
-            .child(DAV, "status")
+            .child_in(DAV, "status")
             .and_then(|status| status_code(&status.text)),
         ..Resource::default()
     };
-    for propstat in response.children_named(DAV, "propstat") {
+    for propstat in response.children_in(DAV, "propstat") {
         let Some(status) = propstat
-            .child(DAV, "status")
+            .child_in(DAV, "status")
             .and_then(|status| status_code(&status.text))
         else {
             continue;
@@ -296,7 +58,7 @@ fn resource(response: &Element) -> Option<Resource> {
         if !(200..300).contains(&status) {
             continue;
         }
-        let Some(prop) = propstat.child(DAV, "prop") else {
+        let Some(prop) = propstat.child_in(DAV, "prop") else {
             continue;
         };
         for property in &prop.children {
@@ -307,7 +69,7 @@ fn resource(response: &Element) -> Option<Resource> {
                     resource.modified = parse_http_date(value).and_then(system_time)
                 }
                 (DAV, "resourcetype") => {
-                    resource.collection = property.child(DAV, "collection").is_some();
+                    resource.collection = property.child_in(DAV, "collection").is_some();
                 }
                 (DAV, "displayname") if !value.is_empty() => {
                     resource.display_name = Some(property.text.clone());
@@ -441,7 +203,6 @@ mod tests {
         assert_eq!(resources[0].length, None);
         assert_eq!(resources[1].href, "/x&y/z");
         assert_eq!(resources[1].status, Some(404));
-        assert_eq!(unescape("a &unknown; & b &#xZZ;"), "a &unknown; & b &#xZZ;");
     }
 
     #[test]
@@ -460,14 +221,5 @@ mod tests {
             assert!(parse_multistatus(text.as_bytes()).is_err(), "{text}");
         }
         assert!(parse_multistatus(&[0xff, 0xfe]).is_err());
-        let deep = "<a>".repeat(MAX_DEPTH + 1);
-        assert!(parse_document(&deep).is_err());
-    }
-
-    #[test]
-    fn attributes_may_hold_angle_brackets() {
-        let root = parse_document("<a title='x > y' other=\"&lt;\"><b/></a>").expect("valid");
-        assert_eq!(root.name, "a");
-        assert_eq!(root.children.len(), 1);
     }
 }
