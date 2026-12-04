@@ -6,10 +6,11 @@ use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
 use super::client::{self, Call, Client, ErrorInfo, Part};
-use super::http::{Connector, Stream, find};
+use super::http::{Connector, Stream};
 use super::sigv4::{self, CanonicalRequest, Credentials, Scope};
 use super::upload::PART_SIZE;
 use super::*;
+use crate::http::transport::Connection;
 use crate::key_value::to_hex;
 use crate::test_support::test_password;
 use crate::xml;
@@ -88,7 +89,7 @@ fn decode(text: &str) -> String {
 async fn read_request(stream: &mut DuplexStream, pending: &mut Vec<u8>) -> Option<Received> {
     let mut buffer = [0u8; 64 * 1024];
     let end = loop {
-        if let Some(end) = find(pending, b"\r\n\r\n") {
+        if let Some(end) = pending.windows(4).position(|window| window == b"\r\n\r\n") {
             break end;
         }
         let read = stream.read(&mut buffer).await.ok()?;
@@ -1420,13 +1421,16 @@ async fn stale_pooled_connections_are_replaced() {
     let client: &Client = &file_system.client;
     let (stale, server) = tokio::io::duplex(1024);
     drop(server);
+    let stale = Connection::open(stale).await.expect("handshake failed");
     if let Ok(mut idle) = client_idle(client) {
         idle.clear();
-        idle.push(Box::new(stale));
+        idle.push(stale);
     }
     assert!(file_system.metadata("/a.txt").await.is_ok());
 }
 
-fn client_idle(client: &Client) -> std::sync::LockResult<std::sync::MutexGuard<'_, Vec<Stream>>> {
+fn client_idle(
+    client: &Client,
+) -> std::sync::LockResult<std::sync::MutexGuard<'_, Vec<Connection>>> {
     client.idle_for_tests().lock()
 }
