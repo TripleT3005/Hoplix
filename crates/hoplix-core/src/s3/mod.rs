@@ -4,7 +4,6 @@ mod settings;
 mod sigv4;
 pub(crate) mod time;
 mod upload;
-mod xml;
 
 #[cfg(test)]
 mod tests;

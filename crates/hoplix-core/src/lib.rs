@@ -41,6 +41,7 @@ mod transfer;
 pub mod update;
 mod watch;
 mod webdav;
+mod xml;
 
 #[cfg(test)]
 mod test_support;

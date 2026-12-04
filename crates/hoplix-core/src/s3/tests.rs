@@ -12,6 +12,7 @@ use super::upload::PART_SIZE;
 use super::*;
 use crate::key_value::to_hex;
 use crate::test_support::test_password;
+use crate::xml;
 use crate::{HashAlgorithm, Verification, verify_copy};
 
 // Constants

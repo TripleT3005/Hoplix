@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use super::http::{self, Body, Connector, Head, Request, Stream};
 use super::sigv4::{self, CanonicalRequest, Credentials, EMPTY_SHA256, SERVICE, Scope};
 use super::time;
-use super::xml::{self, Element};
+use crate::xml::{self, Element};
 use crate::{Error, ErrorKind, HashAlgorithm, Result, date_time};
 
 // Constants
@@ -535,6 +535,7 @@ impl Client {
         let call = Call::new("POST", Some(key)).query("uploads", "");
         let response = self.call(&call).await?;
         xml::parse(&String::from_utf8_lossy(&response.body))
+            .ok()
             .and_then(|root| root.text_of("UploadId").map(str::to_string))
             .filter(|id| !id.is_empty())
             .ok_or_else(|| self.invalid("CreateMultipartUpload"))
@@ -582,6 +583,7 @@ impl Client {
             );
         let response = self.call(&call).await?;
         let etag = xml::parse(&String::from_utf8_lossy(&response.body))
+            .ok()
             .and_then(|root| root.text_of("ETag").map(str::to_string))
             .ok_or_else(|| self.invalid("UploadPartCopy"))?;
         Ok(Part {
@@ -662,7 +664,7 @@ pub(crate) fn comparable_etag(head: &Head) -> Option<String> {
 
 impl ErrorInfo {
     pub(crate) fn parse(data: &[u8]) -> Self {
-        let Some(root) = xml::parse(&String::from_utf8_lossy(data)) else {
+        let Some(root) = xml::parse(&String::from_utf8_lossy(data)).ok() else {
             return Self::default();
         };
         let error = if root.name == "Error" {
@@ -692,12 +694,12 @@ fn error_document(data: &[u8]) -> Option<ErrorInfo> {
     if data[start] != b'<' {
         return None;
     }
-    let root = xml::parse(&String::from_utf8_lossy(data))?;
+    let root = xml::parse(&String::from_utf8_lossy(data)).ok()?;
     (root.name == "Error").then(|| ErrorInfo::from_element(&root))
 }
 
 pub(crate) fn parse_list(data: &[u8]) -> Option<ListPage> {
-    let root = xml::parse(&String::from_utf8_lossy(data))?;
+    let root = xml::parse(&String::from_utf8_lossy(data)).ok()?;
     if root.name != "ListBucketResult" {
         return None;
     }
@@ -739,7 +741,7 @@ pub(crate) fn parse_list(data: &[u8]) -> Option<ListPage> {
 }
 
 pub(crate) fn parse_uploads(data: &[u8], key: &str) -> Option<Vec<String>> {
-    let root = xml::parse(&String::from_utf8_lossy(data))?;
+    let root = xml::parse(&String::from_utf8_lossy(data)).ok()?;
     if root.name != "ListMultipartUploadsResult" {
         return None;
     }
@@ -758,7 +760,7 @@ pub(crate) fn parse_delete_errors(data: &[u8]) -> Option<Vec<String>> {
     if data.iter().all(u8::is_ascii_whitespace) {
         return Some(Vec::new());
     }
-    let root = xml::parse(&String::from_utf8_lossy(data))?;
+    let root = xml::parse(&String::from_utf8_lossy(data)).ok()?;
     if root.name != "DeleteResult" {
         return None;
     }
