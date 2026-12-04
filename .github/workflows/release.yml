@@ -21,6 +21,7 @@ concurrency:
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -30,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Read version
@@ -104,6 +106,7 @@ jobs:
             platform: linux-x64
             container: ubuntu:22.04
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     container: ${{ matrix.container }}
     defaults:
       run:
@@ -128,6 +131,8 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
@@ -403,11 +408,13 @@ jobs:
     needs: [version, build]
     if: github.event_name != 'pull_request' && needs.version.outputs.exists == 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           sparse-checkout: CHANGELOG.md
           sparse-checkout-cone-mode: false
 
