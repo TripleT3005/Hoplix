@@ -1,5 +1,6 @@
 mod auth;
 mod client;
+pub(crate) mod transport;
 
 use std::io;
 use std::time::Duration;
