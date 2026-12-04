@@ -1,0 +1,70 @@
+use std::sync::Arc;
+
+use hoplix_core::ConflictDecision;
+use iced::Task;
+
+use super::{Dialog, Hoplix, LoadState, Message, Operation};
+
+impl Hoplix {
+    // Dialogs
+
+    pub(super) fn confirm_dialog(&mut self) -> Task<Message> {
+        let Some(dialog) = self.dialog.clone().filter(Dialog::can_confirm) else {
+            return Task::none();
+        };
+        match dialog {
+            Dialog::HostKey { .. } => return self.answer_host_key(Some(false)),
+            Dialog::Prompt(_) => return self.answer_prompt(true),
+            Dialog::Conflict { .. } => return self.answer_conflict(ConflictDecision::Overwrite),
+            Dialog::Sync(_) => return self.start_sync(),
+            Dialog::Watch(_) => return self.start_watch(),
+            Dialog::BatchRename(_) => return self.confirm_batch_rename(),
+            Dialog::Update { url, .. } => {
+                self.dialog = None;
+                self.open_release_page(&url);
+                return Task::none();
+            }
+            Dialog::ExportSites(_) | Dialog::ImportSites(_) => {
+                return self.confirm_exchange_dialog();
+            }
+            Dialog::Search(search) => {
+                self.dialog = None;
+                return self.start_search(&search);
+            }
+            Dialog::Properties(_) => return self.confirm_properties(),
+            Dialog::FolderChooser(chooser) => return self.confirm_folder_chooser(&chooser),
+            Dialog::KeyGen(_) | Dialog::CopyId(_) => return self.confirm_key_dialog(),
+            Dialog::Bookmarks(bookmarks) => {
+                self.dialog = None;
+                self.confirm_bookmarks(&bookmarks);
+                return Task::none();
+            }
+            Dialog::NewSiteFolder { .. }
+            | Dialog::DeleteSite { .. }
+            | Dialog::DeleteSiteFolder { .. }
+            | Dialog::MasterPassword { .. } => return self.confirm_site_dialog(dialog),
+            Dialog::NewFolder { .. } | Dialog::Rename { .. } | Dialog::Delete { .. } => {}
+        }
+        self.dialog = None;
+        let (id, operation) = match dialog {
+            Dialog::NewFolder { tab, name } => (tab, Operation::CreateDirectory(name)),
+            Dialog::Rename {
+                tab,
+                original,
+                name,
+            } => (tab, Operation::Rename(original, name)),
+            Dialog::Delete { tab, names, .. } => (tab, Operation::Delete(names)),
+            _ => return Task::none(),
+        };
+        let Some(tab) = self.tab_mut(id) else {
+            return Task::none();
+        };
+        let file_system = Arc::clone(&tab.file_system);
+        let directory = tab.path.clone();
+        tab.state = LoadState::Loading;
+        Task::perform(
+            async move { operation.run(file_system.as_ref(), &directory).await },
+            move |result| Message::OperationFinished(id, result),
+        )
+    }
+}

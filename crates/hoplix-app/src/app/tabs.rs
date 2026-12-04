@@ -1,0 +1,170 @@
+use std::sync::Arc;
+
+use hoplix_core::{Entry, Error, FileSystem, SortKey, SortOrder, is_safe_name, sort_entries};
+use iced::Task;
+
+use crate::file_list::ListState;
+use crate::session::TabOrigin;
+
+use super::{Hoplix, LoadState, Message, Tab, TabId, is_absolute};
+
+impl Hoplix {
+    // Tabs
+
+    pub(crate) fn open_local_tab(&mut self, pane: usize, start: Option<String>) -> Task<Message> {
+        self.open_tab(pane, Arc::clone(&self.services.local), None, start)
+    }
+
+    pub(crate) fn open_tab(
+        &mut self,
+        pane: usize,
+        file_system: Arc<dyn FileSystem>,
+        title: Option<String>,
+        start: Option<String>,
+    ) -> Task<Message> {
+        let Some(target) = self.panes.get_mut(pane) else {
+            return Task::none();
+        };
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let origin = if file_system.label().is_some() {
+            TabOrigin::Direct
+        } else {
+            TabOrigin::Local
+        };
+        target.tabs.push(Tab {
+            id,
+            file_system: Arc::clone(&file_system),
+            path: String::new(),
+            path_input: String::new(),
+            entries: Vec::new(),
+            selection: Vec::new(),
+            anchor: None,
+            cursor: None,
+            state: LoadState::Loading,
+            sort_key: SortKey::default(),
+            sort_order: SortOrder::default(),
+            title,
+            origin,
+            viewport: None,
+            list: ListState::default(),
+            search: None,
+            start_path: start,
+            request: 0,
+        });
+        target.active = target.tabs.len() - 1;
+        self.focused_pane = pane;
+        Task::perform(async move { file_system.home().await }, move |result| {
+            Message::HomeResolved(id, result)
+        })
+    }
+
+    pub(super) fn close_tab(&mut self, id: TabId) -> Task<Message> {
+        let Some((pane, index)) = self.locate(id) else {
+            return Task::none();
+        };
+        let target = &mut self.panes[pane];
+        let tab = target.tabs.remove(index);
+        if target.active > index || target.active >= target.tabs.len() {
+            target.active = target.active.saturating_sub(1);
+        }
+        self.stop_edits_for_tab(id);
+        self.store.connections.remove(&id);
+        self.stop_search(id);
+        let file_system = tab.file_system;
+        Task::future(async move { file_system.close().await }).discard()
+    }
+
+    pub(super) fn resolve_home(
+        &mut self,
+        id: TabId,
+        result: Result<String, Error>,
+    ) -> Task<Message> {
+        let Some(tab) = self.tab_mut(id) else {
+            return Task::none();
+        };
+        let fallback = if tab.file_system.label().is_some() || !cfg!(windows) {
+            "/"
+        } else {
+            "C:\\"
+        };
+        let home = result.unwrap_or_else(|_| fallback.to_string());
+        let path = match tab.start_path.take() {
+            Some(start) if is_absolute(&start) => start,
+            Some(start) => tab.file_system.join(&home, &start),
+            None => home,
+        };
+        self.navigate(id, path)
+    }
+
+    pub(crate) fn refresh(&mut self, id: TabId) -> Task<Message> {
+        let Some(path) = self.tab_mut(id).map(|tab| tab.path.clone()) else {
+            return Task::none();
+        };
+        self.navigate(id, path)
+    }
+
+    pub(crate) fn navigate(&mut self, id: TabId, path: String) -> Task<Message> {
+        let Some(tab) = self.tab_mut(id) else {
+            return Task::none();
+        };
+        tab.request += 1;
+        tab.state = LoadState::Loading;
+        tab.list.step = None;
+        let request = tab.request;
+        let file_system = Arc::clone(&tab.file_system);
+        Task::perform(
+            async move {
+                let result = file_system.list(&path).await;
+                (path, result)
+            },
+            move |(path, result)| Message::Listed(id, request, path, result),
+        )
+    }
+
+    pub(super) fn finish_listing(
+        &mut self,
+        id: TabId,
+        request: u64,
+        path: String,
+        result: Result<Vec<Entry>, Error>,
+    ) -> Option<(usize, usize)> {
+        let tab = self.tab_mut(id).filter(|tab| tab.request == request)?;
+        match result {
+            Ok(mut entries) => {
+                entries.retain(|entry| is_safe_name(&entry.name));
+                sort_entries(&mut entries, tab.sort_key, tab.sort_order);
+                tab.path_input.clone_from(&path);
+                if tab.path != path {
+                    tab.clear_selection();
+                    tab.arrive();
+                    tab.set_filter(String::new());
+                    tab.search = None;
+                } else {
+                    let names: Vec<String> = tab
+                        .selected_entries()
+                        .iter()
+                        .map(|entry| entry.name.clone())
+                        .collect();
+                    tab.selection = entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, entry)| names.contains(&entry.name))
+                        .map(|(index, _)| index)
+                        .collect();
+                    tab.anchor = tab.selection.first().copied();
+                }
+                tab.entries = entries;
+                tab.path = path;
+                tab.state = LoadState::Ready;
+                tab.reveal_pending()
+            }
+            Err(error) => {
+                tab.forget_pending();
+                tab.path_input.clone_from(&tab.path);
+                tab.state = LoadState::Failed(error);
+                None
+            }
+        }
+    }
+}
