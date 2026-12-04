@@ -1,0 +1,289 @@
+use std::io::IsTerminal;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use hoplix_core::{
+    ChecksumMode, ConflictPolicy, ErrorKind, JobId, JobOptions, JobSnapshot, JobStatus,
+    RetryPolicy, SpeedLimits, TransferEvent, TransferQueue, TransferRequest, Verification,
+    can_resume, create_directory_all,
+};
+
+use crate::arguments::Options;
+use crate::sync::{skipped_summary, warn_skipped};
+use crate::{Opened, describe};
+
+// Constants
+
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+
+// Transfers
+
+pub(crate) async fn transfer(
+    source: &Opened,
+    target: &Opened,
+    recursive: bool,
+    options: &Options,
+) -> Result<(), String> {
+    let entry = source
+        .file_system
+        .metadata(&source.path)
+        .await
+        .map_err(describe)?;
+    if entry.is_directory() && !recursive {
+        return Err(format!("{} is a folder: add -r to copy it", source.path));
+    }
+    let (directory, name) = match target.file_system.metadata(&target.path).await {
+        Ok(existing) if existing.is_directory() => (target.path.clone(), None),
+        Ok(_) if entry.is_directory() => {
+            return Err(format!("{} is a file, not a folder", target.path));
+        }
+        Ok(_) => split(target),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let (directory, name) = split(target);
+            create_directory_all(target.file_system.as_ref(), &directory)
+                .await
+                .map_err(describe)?;
+            (directory, name)
+        }
+        Err(error) => return Err(describe(error)),
+    };
+    if options.resume && !can_resume(source.file_system.as_ref(), target.file_system.as_ref()) {
+        eprintln!(
+            "this connection cannot resume: existing smaller files are copied again from the start"
+        );
+    }
+    let queue = queue_for(1, options);
+    queue.set_policy(if options.resume {
+        ConflictPolicy::Resume
+    } else if options.skip_existing {
+        ConflictPolicy::Skip
+    } else if options.keep_both {
+        ConflictPolicy::Rename
+    } else {
+        ConflictPolicy::Overwrite
+    });
+    let mut events = queue.subscribe();
+    let driver = tokio::spawn(queue.clone().drive());
+    let verify = options.verify;
+    queue.add_with(
+        TransferRequest {
+            source: Arc::clone(&source.file_system),
+            source_path: source.path.clone(),
+            target: Arc::clone(&target.file_system),
+            target_directory: directory,
+            target_name: name,
+        },
+        JobOptions {
+            keep_modified: true,
+            ..JobOptions::default()
+        },
+    );
+    let interactive = std::io::stderr().is_terminal();
+    let mut last_line = Instant::now() - PROGRESS_INTERVAL;
+    let result = loop {
+        let Some(event) = events.recv().await else {
+            break Err("the transfer stopped unexpectedly".to_string());
+        };
+        let job = match event {
+            TransferEvent::Updated(job) => job,
+            TransferEvent::Verified {
+                path, verification, ..
+            } => {
+                if verify {
+                    report_verification(&path, verification, interactive);
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        match &job.status {
+            JobStatus::Completed => {
+                if interactive {
+                    eprint!("\r\x1b[2K");
+                }
+                println!("{}", completed_line(&job));
+                break Ok(());
+            }
+            JobStatus::Failed(error)
+                if error.kind() == ErrorKind::InvalidName && !job.rejected.is_empty() =>
+            {
+                if interactive {
+                    eprint!("\r\x1b[2K");
+                }
+                for path in &job.rejected {
+                    warn_skipped(path);
+                }
+                println!(
+                    "{} file(s), {} bytes copied to {}",
+                    job.files_done - job.skipped,
+                    job.transferred,
+                    job.target_path
+                );
+                break Err(skipped_summary(job.rejected.len()));
+            }
+            JobStatus::Failed(error) => {
+                if interactive {
+                    eprintln!();
+                }
+                break Err(describe(error.clone()));
+            }
+            JobStatus::Cancelled => break Err("the transfer was cancelled".to_string()),
+            JobStatus::Retrying(attempt) => {
+                eprintln!(
+                    "connection lost, retry {attempt} of {}",
+                    queue.retry_policy().attempts
+                );
+            }
+            JobStatus::Running if interactive && last_line.elapsed() >= PROGRESS_INTERVAL => {
+                last_line = Instant::now();
+                eprint!("\r\x1b[2K{}", progress_line(&job));
+            }
+            _ => {}
+        }
+    };
+    driver.abort();
+    result
+}
+
+// Jobs
+
+pub(crate) async fn wait_for(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<TransferEvent>,
+    jobs: &[JobId],
+    retries: u32,
+) -> Result<(), String> {
+    let interactive = std::io::stderr().is_terminal();
+    let mut finished: Vec<JobId> = Vec::new();
+    let mut failures = Vec::new();
+    while finished.len() < jobs.len() {
+        let Some(event) = events.recv().await else {
+            return Err("the transfer stopped unexpectedly".to_string());
+        };
+        let job = match event {
+            TransferEvent::Updated(job) => job,
+            TransferEvent::Verified {
+                job,
+                path,
+                verification,
+            } if jobs.contains(&job) => {
+                report_verification(&path, verification, interactive);
+                continue;
+            }
+            _ => continue,
+        };
+        if !jobs.contains(&job.id) || finished.contains(&job.id) {
+            continue;
+        }
+        match &job.status {
+            JobStatus::Completed => finished.push(job.id),
+            JobStatus::Failed(error) => {
+                finished.push(job.id);
+                failures.push(format!("{}: {}", job.source_path, describe(error.clone())));
+            }
+            JobStatus::Cancelled => {
+                finished.push(job.id);
+                failures.push(format!("{}: cancelled", job.source_path));
+            }
+            JobStatus::Retrying(attempt) => {
+                eprintln!("connection lost, retry {attempt} of {retries}");
+            }
+            _ => {}
+        }
+        if interactive {
+            eprint!("\r\x1b[2K{}/{} file(s)", finished.len(), jobs.len());
+        }
+    }
+    if interactive {
+        eprint!("\r\x1b[2K");
+    }
+    println!("{} file(s) copied", jobs.len() - failures.len());
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} file(s) failed:\n{}",
+            failures.len(),
+            failures.join("\n")
+        ))
+    }
+}
+
+pub(crate) fn queue_for(parallelism: usize, options: &Options) -> TransferQueue {
+    let queue = TransferQueue::new(parallelism);
+    let defaults = RetryPolicy::default();
+    queue.set_retry_policy(RetryPolicy {
+        attempts: options.retries.unwrap_or(defaults.attempts),
+        delay: options.retry_delay.map_or(defaults.delay, |seconds| {
+            Duration::from_secs(u64::from(seconds))
+        }),
+    });
+    queue.set_speed_limits(SpeedLimits {
+        download: options.limit_download,
+        upload: options.limit_upload,
+    });
+    if options.verify {
+        queue.set_checksum_mode(ChecksumMode::WhenSupported);
+    }
+    queue
+}
+
+fn verification_text(verification: Verification) -> String {
+    match verification {
+        Verification::Matched(algorithm) => format!("verified ({})", algorithm.name()),
+        Verification::SizeChecked => "size checked (no checksum support)".to_string(),
+        Verification::Mismatch(Some(algorithm)) => format!("MISMATCH ({})", algorithm.name()),
+        Verification::Mismatch(None) => "MISMATCH (size)".to_string(),
+    }
+}
+
+pub(crate) fn report_verification(path: &str, verification: Verification, interactive: bool) {
+    if interactive {
+        eprint!("\r\x1b[2K");
+    }
+    println!("{}: {path}", verification_text(verification));
+}
+
+fn split(target: &Opened) -> (String, Option<String>) {
+    let file_system = target.file_system.as_ref();
+    let name = file_system.file_name(&target.path).to_string();
+    let directory = file_system
+        .parent(&target.path)
+        .unwrap_or_else(|| ".".to_string());
+    (directory, Some(name))
+}
+
+pub(crate) fn completed_line(job: &JobSnapshot) -> String {
+    let copied = job.files_done - job.skipped;
+    let bytes = job.transferred.saturating_sub(job.existing_bytes);
+    if job.skipped > 0 {
+        format!(
+            "{copied} file(s), {bytes} bytes copied to {}, {} skipped because they already exist",
+            job.target_path, job.skipped
+        )
+    } else if job.existing_bytes > 0 {
+        format!(
+            "{copied} file(s), {bytes} bytes copied to {} (resumed after {} bytes that were already there)",
+            job.target_path, job.existing_bytes
+        )
+    } else {
+        format!(
+            "{copied} file(s), {bytes} bytes copied to {}",
+            job.target_path
+        )
+    }
+}
+
+fn progress_line(job: &JobSnapshot) -> String {
+    let percent = job.fraction() * 100.0;
+    let files = match job.files_total {
+        Some(total) if total > 1 => format!(" ({}/{total} files)", job.files_done),
+        _ => String::new(),
+    };
+    let speed = job.bytes_per_second / 1024.0 / 1024.0;
+    let remaining = job
+        .remaining_seconds()
+        .map(|seconds| format!(", {}:{:02} left", seconds / 60, seconds % 60))
+        .unwrap_or_default();
+    let name = job.current_file.as_deref().unwrap_or(&job.name);
+    format!("{name}: {percent:5.1} %{files}, {speed:.1} MiB/s{remaining}")
+}
