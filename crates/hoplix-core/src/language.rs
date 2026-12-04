@@ -19,7 +19,7 @@ pub const CATEGORIES: [(&str, &str); 3] = [
     ("dialect", "Dialects / Dialekte"),
     ("fun", "Fun languages / Spaßsprachen"),
 ];
-const ISSUES_URL: &str = "https://github.com/TripleT3005/Hoplix/issues";
+const ISSUES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
 const RIGHT_TO_LEFT: &str = "rtl";
 const NO_REVIEWER: &str = "-";
 

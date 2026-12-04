@@ -11,12 +11,12 @@ pub use version::Version;
 
 // Constants
 
-pub const RELEASES_URL: &str =
-    "https://api.github.com/repos/TripleT3005/Hoplix/releases?per_page=10";
-pub const RELEASES_PAGE: &str = "https://github.com/TripleT3005/Hoplix/releases";
+pub const RELEASES_PAGE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASE_PAGE_PREFIX: &str = "https://github.com/TripleT3005/Hoplix/releases/";
+const RELEASE_PAGE_PREFIX: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/");
+const WEB_ADDRESS: &str = "https://github.com/";
+const API_ADDRESS: &str = "https://api.github.com/repos/";
 
 // Types
 
@@ -112,8 +112,16 @@ pub fn user_agent() -> String {
     format!("Hoplix/{CURRENT_VERSION}")
 }
 
+pub fn releases_api_url() -> String {
+    let repository = RELEASES_PAGE
+        .strip_prefix(WEB_ADDRESS)
+        .and_then(|path| path.strip_suffix("/releases"))
+        .unwrap_or_default();
+    format!("{API_ADDRESS}{repository}/releases?per_page=10")
+}
+
 pub async fn fetch_releases() -> Result<String> {
-    let body = http::get(RELEASES_URL, &user_agent()).await?;
+    let body = http::get(&releases_api_url(), &user_agent()).await?;
     String::from_utf8(body).map_err(|_| Error::new(ErrorKind::Other, "invalid release list"))
 }
 
@@ -273,5 +281,17 @@ mod tests {
             evaluate(&text, "0.0.1").expect("evaluating failed"),
             UpdateStatus::Available(_)
         ));
+    }
+
+    #[test]
+    fn release_addresses_come_from_the_repository() {
+        assert_eq!(
+            RELEASES_PAGE,
+            "https://github.com/TripleT3005/Hoplix/releases"
+        );
+        assert_eq!(
+            releases_api_url(),
+            "https://api.github.com/repos/TripleT3005/Hoplix/releases?per_page=10"
+        );
     }
 }

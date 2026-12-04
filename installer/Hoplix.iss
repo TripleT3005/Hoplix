@@ -7,13 +7,15 @@
 #else
   #define NumericVersion AppVersion
 #endif
+#ifndef AppUrl
+  #error Pass the repository address from Cargo.toml with /DAppUrl=<address>
+#endif
 #ifndef BinaryDir
   #define BinaryDir "..\target\release"
 #endif
 #define AppName "Hoplix"
 #define AppExe "hoplix.exe"
 #define CliExe "hoplix-cli.exe"
-#define AppUrl "https://github.com/TripleT3005/Hoplix"
 
 ; Setup
 [Setup]
