@@ -33,6 +33,13 @@ impl Prompter for TerminalPrompter {
     }
 }
 
+/// Lets a command that stops cleanly on Ctrl+C (such as `watch`) keep the interrupt for itself
+/// once a prompt has installed its signal handlers; during a prompt Ctrl+C still ends the program.
+pub fn caller_handles_interrupt() {
+    #[cfg(unix)]
+    CALLER_HANDLES_INTERRUPT.store(true, Ordering::SeqCst);
+}
+
 pub fn is_available() -> bool {
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
@@ -69,6 +76,7 @@ fn ask(request: &PromptRequest) -> Option<Vec<String>> {
     if !is_available() {
         return None;
     }
+    let _asking = Asking::start();
     let mut output = std::io::stderr();
     for line in heading(request) {
         let _ = writeln!(output, "{line}");
@@ -125,6 +133,29 @@ impl Drop for Echo {
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 
 #[cfg(unix)]
+static ASKING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+static CALLER_HANDLES_INTERRUPT: AtomicBool = AtomicBool::new(false);
+
+struct Asking;
+
+impl Asking {
+    fn start() -> Self {
+        #[cfg(unix)]
+        ASKING.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        ASKING.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(unix)]
 impl Echo {
     fn hide() -> Self {
         HIDDEN.store(true, Ordering::SeqCst);
@@ -165,7 +196,13 @@ fn watch_signals() {
                 continue;
             };
             tokio::spawn(async move {
-                if stream.recv().await.is_some() {
+                while stream.recv().await.is_some() {
+                    if code == EXIT_INTERRUPTED
+                        && CALLER_HANDLES_INTERRUPT.load(Ordering::SeqCst)
+                        && !ASKING.load(Ordering::SeqCst)
+                    {
+                        continue;
+                    }
                     show_input();
                     eprintln!();
                     std::process::exit(code);

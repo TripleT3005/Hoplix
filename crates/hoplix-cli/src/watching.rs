@@ -135,6 +135,7 @@ pub(crate) async fn watch(
     let (mut uploaded, mut failed) = (0usize, 0usize);
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    crate::prompt::caller_handles_interrupt();
     let stop = tokio::signal::ctrl_c();
     tokio::pin!(stop);
     let result = loop {

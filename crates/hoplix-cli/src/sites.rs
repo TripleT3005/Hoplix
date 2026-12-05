@@ -226,13 +226,14 @@ pub(crate) async fn import_sites(file: &Path, options: &Options) -> Result<(), S
     sites
         .save(&directory)
         .map_err(|error| format!("the sites could not be saved: {error}"))?;
+    let mut failures = Vec::new();
     for (name, value) in &summary.stored {
-        match &mut vault {
-            Some(vault) => vault.set(name, value).map_err(describe)?,
-            None => Keyring::default()
-                .set(name, value)
-                .await
-                .map_err(describe)?,
+        let stored = match &mut vault {
+            Some(vault) => vault.set(name, value),
+            None => Keyring::default().set(name, value).await,
+        };
+        if let Err(error) = stored {
+            failures.push(describe(error));
         }
     }
     let place = if summary.folder.is_empty() {
@@ -241,7 +242,17 @@ pub(crate) async fn import_sites(file: &Path, options: &Options) -> Result<(), S
         format!("the folder {}", summary.folder)
     };
     println!("{} site(s) imported into {place}", summary.sites);
-    Ok(())
+    unsaved_passwords(summary.stored.len(), &failures)
+}
+
+fn unsaved_passwords(total: usize, failures: &[String]) -> Result<(), String> {
+    match failures.first() {
+        None => Ok(()),
+        Some(first) => Err(format!(
+            "{} of {total} password(s) could not be saved: {first}",
+            failures.len()
+        )),
+    }
 }
 
 async fn read_secrets(
@@ -291,4 +302,20 @@ pub(crate) fn secret(name: &str, purpose: &str) -> Result<String, String> {
             "the environment variable for the {purpose} is not set (options ending in -env take its name, not the value)"
         )
     })
+}
+
+// Tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_unsaved_passwords_after_the_import() {
+        assert_eq!(unsaved_passwords(3, &[]), Ok(()));
+        assert_eq!(
+            unsaved_passwords(3, &["keyring locked".to_string(), "other".to_string()]),
+            Err("2 of 3 password(s) could not be saved: keyring locked".to_string())
+        );
+    }
 }
