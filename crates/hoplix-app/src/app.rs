@@ -8,8 +8,8 @@ use hoplix_core::{
     BOOKMARKS_FILE, Bookmarks, BoxFuture, Conflict, ConflictDecision, ConnectionOptions,
     ConnectionParams, Entry, Error, ErrorKind, FileSystem, HostAddress, HostKeyTrust, JobId,
     JobSnapshot, Keyring, KnownSites, LocalFileSystem, Moved, RecentList, Route, SITES_FILE,
-    SecretBackend, SharedPrompter, SiteList, SortKey, SortOrder, TransferEvent, TransferQueue,
-    TrustStore, Vault, config_dir, is_valid_name, remove_recursive, sort_entries,
+    SecretBackend, SharedPrompter, SiteList, SortKey, SortOrder, SyncEndpoint, TransferEvent,
+    TransferQueue, TrustStore, Vault, config_dir, is_valid_name, remove_recursive, sort_entries,
 };
 use iced::keyboard::{Key, Modifiers};
 use iced::theme::Mode;
@@ -452,8 +452,44 @@ impl Pane {
 }
 
 impl Tab {
+    pub(crate) fn new(
+        id: TabId,
+        file_system: Arc<dyn FileSystem>,
+        origin: TabOrigin,
+        state: LoadState,
+    ) -> Self {
+        Self {
+            id,
+            file_system,
+            path: String::new(),
+            path_input: String::new(),
+            entries: Vec::new(),
+            selection: Vec::new(),
+            anchor: None,
+            cursor: None,
+            state,
+            sort_key: SortKey::default(),
+            sort_order: SortOrder::default(),
+            title: None,
+            origin,
+            viewport: None,
+            list: ListState::default(),
+            search: None,
+            start_path: None,
+            request: 0,
+        }
+    }
+
     pub(crate) fn is_local(&self) -> bool {
         self.title.is_none() && !self.file_system.is_remote()
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        !self.path.is_empty() && self.state == LoadState::Ready
+    }
+
+    pub(crate) fn endpoint(&self) -> SyncEndpoint {
+        SyncEndpoint::new(Arc::clone(&self.file_system), self.path.clone())
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -778,10 +814,7 @@ impl Hoplix {
             }
             Message::NewTab(pane) => return self.open_local_tab(pane, None),
             Message::SelectTab(id) => {
-                if let Some((pane, index)) = self.locate(id) {
-                    self.panes[pane].active = index;
-                    self.focused_pane = pane;
-                }
+                self.activate_tab(id);
             }
             Message::CloseTab(id) => return self.close_tab(id),
             Message::Tab(id, message) => return self.update_tab(id, message),
@@ -1057,6 +1090,20 @@ impl Hoplix {
                 .position(|tab| tab.id == id)
                 .map(|index| (pane, index))
         })
+    }
+
+    pub(crate) fn tab_by_id(&self, id: TabId) -> Option<&Tab> {
+        self.panes
+            .iter()
+            .flat_map(|pane| pane.tabs.iter())
+            .find(|tab| tab.id == id)
+    }
+
+    pub(crate) fn activate_tab(&mut self, id: TabId) {
+        if let Some((pane, index)) = self.locate(id) {
+            self.panes[pane].active = index;
+            self.focused_pane = pane;
+        }
     }
 
     pub(crate) fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {

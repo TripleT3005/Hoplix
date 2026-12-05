@@ -364,7 +364,6 @@ fn conflict_buttons<'a>(app: &'a Hoplix, conflict: &'a Conflict) -> Element<'a, 
         .into()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn master_password<'a>(
     app: &'a Hoplix,
     mode: MasterMode,

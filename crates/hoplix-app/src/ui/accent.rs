@@ -34,7 +34,7 @@ pub fn swatch_id(preset: Preset) -> String {
 
 pub fn swatches(app: &Hoplix) -> Element<'_, Message> {
     let strings = &app.strings;
-    let mode = app.mode();
+    let mode = app.effective_mode();
     let current = app.settings.accent;
     let mut swatches: Vec<Element<'_, Message>> = Preset::ALL
         .into_iter()
