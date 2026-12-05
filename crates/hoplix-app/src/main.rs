@@ -47,11 +47,10 @@ mod watch;
 mod ui_tests;
 
 use app::Hoplix;
-use session::Session;
+use session::{MIN_WINDOW_SIZE, Session};
 
 // Constants
 
-const MIN_WINDOW_SIZE: iced::Size = iced::Size::new(640.0, 400.0);
 const WINDOW_ICON_SIZE: u8 = 64;
 #[cfg(target_os = "linux")]
 const APPLICATION_ID: &str = "hoplix";

@@ -575,7 +575,7 @@ pub fn time_text(strings: &Strings, seconds: u64) -> String {
         format!(
             "{}:{:02}",
             local_time::format(&local, strings.get("date.format")),
-            seconds % 60
+            local.second
         )
     })
 }

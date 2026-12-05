@@ -1049,7 +1049,7 @@ impl TransferQueue {
             modified,
         } = *file;
         let resumable = can_resume(request.source.as_ref(), request.target.as_ref());
-        let (mut path, mut offset) = match self
+        let (path, mut offset) = match self
             .resolve(
                 id,
                 request.target.as_ref(),
@@ -1130,16 +1130,15 @@ impl TransferQueue {
                             return Ok(Some(Outcome::Interrupted(signal)));
                         }
                     }
-                    offset = match request.target.metadata(&path).await {
-                        _ if !resumable => 0,
-                        Ok(entry) => entry.size.unwrap_or(0).min(size),
-                        Err(error) if error.kind() == ErrorKind::NotFound => 0,
-                        Err(_) => offset,
+                    offset = if resumable {
+                        match request.target.metadata(&path).await {
+                            Ok(entry) => entry.size.unwrap_or(0).min(size),
+                            Err(error) if error.kind() == ErrorKind::NotFound => 0,
+                            Err(_) => offset,
+                        }
+                    } else {
+                        0
                     };
-                    if offset > size {
-                        offset = 0;
-                        path = target.to_string();
-                    }
                 }
                 Err(error) => return Err(error),
             }
