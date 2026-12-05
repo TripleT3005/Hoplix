@@ -23,9 +23,7 @@ use crate::remote_shell::{
     simple_command, stat_command, touch_command,
 };
 use crate::route::Route;
-use crate::scp_protocol::{
-    self, ScpDownload, ScpUpload, TreeSummary, start_download, start_upload,
-};
+use crate::scp_protocol::{ScpDownload, ScpUpload, start_download, start_upload};
 use crate::ssh::{SshLink, SshTarget, auto_reconnect, connection_error};
 use crate::{
     BoxFuture, ConnectionOptions, Entry, Error, ErrorKind, FileSystem, HashAlgorithm,
@@ -155,26 +153,6 @@ impl ScpFileSystem {
             .ok()
             .and_then(|output| parse_listing(&output.stdout).into_iter().next());
         Ok((listed, followed))
-    }
-
-    pub async fn download_tree(&self, remote: &str, local_parent: &Path) -> Result<TreeSummary> {
-        let command = format!("scp -r -p -f -- {}", entry_argument(remote));
-        let link = self.current().await?;
-        let mut stream = open_stream(&link, &command, &self.host()).await?;
-        scp_protocol::receive_tree(&mut stream, local_parent)
-            .await
-            .map_err(|error| Error::from_io(&error, remote))
-    }
-
-    pub async fn upload_tree(&self, local: &Path, remote_parent: &str) -> Result<TreeSummary> {
-        let command = format!("scp -r -p -t -- {}", entry_argument(remote_parent));
-        let link = self.current().await?;
-        let mut stream = open_stream(&link, &command, &self.host()).await?;
-        let summary = scp_protocol::send_tree(&mut stream, local, true)
-            .await
-            .map_err(|error| Error::from_io(&error, remote_parent))?;
-        let _ = stream.shutdown().await;
-        Ok(summary)
     }
 }
 
