@@ -15,6 +15,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Comparing and synchronising large folders is faster: the sync dialog stays responsive with many files, and transfers of many small files take less work to show their progress.
 - The transfer history stays smooth with thousands of entries: like the file list, it only builds the rows in view.
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` no longer need the Visual C++ Redistributable, because the C runtime is now built in.
+- `hoplix-cli sync` with many thousand files spends less time keeping track of the finished files.
 
 #### Fixed
 
@@ -56,6 +57,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - If generating an SSH key with a passphrase failed, for example because the folder could not be written, the passphrase fields were emptied, so a second click created a key without a passphrase. The passphrase now stays until the key exists.
 - Starting a connection while another one was still being established, for example with a double click on a site, mixed up both: the tab, the recent connections and saved passwords could belong to the wrong site. Hoplix now finishes the running connection first, and the choices in the connect form no longer change while connecting.
 - Properties: “Apply” no longer stays busy when the tab of the file is gone.
+- `hoplix-cli watch` kept every finished upload in memory, so a watch running for days used more and more memory and got slower with each upload.
 
 #### Security
 
@@ -77,6 +79,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Vergleichen und Synchronisieren großer Ordner geht schneller: Der Synchronisieren-Dialog bleibt auch bei vielen Dateien flüssig, und Übertragungen vieler kleiner Dateien brauchen weniger Aufwand für die Fortschrittsanzeige.
 - Der Übertragungsverlauf bleibt auch mit Tausenden Einträgen flüssig: Wie die Dateiliste baut er nur die sichtbaren Zeilen auf.
 - Unter Windows brauchen `hoplix.exe` und `hoplix-cli.exe` das Visual C++ Redistributable nicht mehr, weil die C-Laufzeit jetzt eingebaut ist.
+- `hoplix-cli sync` braucht bei vielen Tausend Dateien weniger Zeit, um die fertigen Dateien mitzuzählen.
 
 #### Behoben
 
@@ -118,6 +121,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Schlug das Erzeugen eines SSH-Schlüssels mit Passphrase fehl, etwa weil der Ordner nicht beschreibbar war, wurden die Passphrase-Felder geleert, und ein zweiter Klick erzeugte einen Schlüssel ohne Passphrase. Die Passphrase bleibt jetzt stehen, bis der Schlüssel erzeugt ist.
 - Wurde eine Verbindung gestartet, während eine andere noch aufgebaut wurde, etwa per Doppelklick auf einen Server, vermischte Hoplix beide: Tab, letzte Verbindungen und gespeicherte Passwörter konnten zum falschen Server gehören. Hoplix baut jetzt erst die laufende Verbindung zu Ende auf, und die Auswahllisten im Verbindungsformular ändern sich währenddessen nicht mehr.
 - Eigenschaften: „Übernehmen“ bleibt nicht mehr hängen, wenn der Tab der Datei geschlossen wurde.
+- `hoplix-cli watch` behielt jeden fertigen Upload im Speicher, sodass ein tagelang laufendes `watch` immer mehr Speicher brauchte und mit jedem Upload langsamer wurde.
 
 #### Sicherheit
 
