@@ -251,8 +251,8 @@ impl Hoplix {
             }
         }
         let direction = match (
-            source.file_system.label().is_some(),
-            target.file_system.label().is_some(),
+            source.file_system.is_remote(),
+            target.file_system.is_remote(),
         ) {
             (true, false) => Direction::Download,
             (false, true) => Direction::Upload,
@@ -324,10 +324,13 @@ impl Hoplix {
 
     pub fn held_by_site_limit(&self, job: JobId) -> Option<usize> {
         let limits = &self.transfer_targets.get(&job)?.site_limits;
+        if limits.is_empty() {
+            return None;
+        }
         let position = self
             .transfer_jobs
-            .iter()
-            .position(|other| other.id == job)?;
+            .binary_search_by_key(&job, |other| other.id)
+            .ok()?;
         limits
             .iter()
             .find(|limit| {
@@ -505,8 +508,7 @@ impl Hoplix {
 // Helpers
 
 pub(crate) fn same_file_system(a: &Arc<dyn FileSystem>, b: &Arc<dyn FileSystem>) -> bool {
-    (a.label().is_none() && b.label().is_none())
-        || std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
+    (!a.is_remote() && !b.is_remote()) || std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
 }
 
 pub(crate) fn same_location(a: &Tab, b: &Tab) -> bool {
