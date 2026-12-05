@@ -180,9 +180,16 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
             let outcome = keyboard(channel, context, &mut rounds).await?;
             (outcome, Last::Keyboard)
         }
+        // An empty password means "ask when the server wants one", so it must never be sent.
+        Some("") if offered.known && !offered.password => (channel.primary().await?, Last::Primary),
         Some(password) => {
             rounds.autofill = None;
-            let outcome = channel.password(password.to_string()).await?;
+            let password = if password.is_empty() {
+                ask_password(context, context.label).await?
+            } else {
+                password.to_string()
+            };
+            let outcome = channel.password(password).await?;
             (outcome, Last::Password)
         }
         None => (channel.primary().await?, Last::Primary),
@@ -212,7 +219,10 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
                     next_used = true;
                     password.to_string()
                 }
-                (None, None) => ask_password(context).await?,
+                (None, None) => {
+                    let owner = context.next.map_or(context.label, |next| next.label);
+                    ask_password(context, owner).await?
+                }
             };
             password_used = true;
             rounds.autofill = None;
@@ -225,14 +235,13 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
     Err(failed(context.label))
 }
 
-async fn ask_password(context: &SignIn<'_>) -> Result<String> {
+async fn ask_password(context: &SignIn<'_>, owner: &str) -> Result<String> {
     let Some(prompter) = context.prompter else {
         return Err(Error::new(
             ErrorKind::AuthenticationFailed,
             format!("{}: {PROMPT_UNAVAILABLE}", context.label),
         ));
     };
-    let owner = context.next.map_or(context.label, |next| next.label);
     let field = PromptField {
         text: format!("{owner}'s password:"),
         echo: false,
@@ -886,6 +895,54 @@ mod tests {
             error.detail(),
             format!("demo@example.test: {PROMPT_UNAVAILABLE}")
         );
+    }
+
+    #[tokio::test]
+    async fn an_empty_password_is_asked_for_on_password_only_servers() {
+        let empty = String::new();
+        let typed = test_password();
+        let mut script = Script::new(PASSWORD);
+        let answers = Answers::new(vec![Some(vec![typed.clone()])]);
+        assert_eq!(
+            run(&mut script, Some(&empty), &shared(&answers)).await,
+            Ok(())
+        );
+        assert_eq!(script.calls, [Call::Probe, Call::Password(typed)]);
+        let requests = answers.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].fields,
+            [field("demo@example.test's password:", false)]
+        );
+
+        let mut script = Script::new(PASSWORD);
+        let answers = Answers::new(vec![None]);
+        let error = run(&mut script, Some(&empty), &shared(&answers))
+            .await
+            .expect_err("signed in");
+        assert!(is_cancelled(&error));
+        assert_eq!(script.calls, [Call::Probe]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_password_is_never_sent_to_servers_without_passwords() {
+        let empty = String::new();
+        let mut script = Script::new(Methods {
+            known: true,
+            password: false,
+            keyboard: false,
+        });
+        script.primary = Outcome::Failure {
+            methods: Methods::default(),
+            partial: false,
+        };
+        let answers = Answers::new(Vec::new());
+        let error = run(&mut script, Some(&empty), &shared(&answers))
+            .await
+            .expect_err("signed in");
+        assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+        assert_eq!(script.calls, [Call::Probe, Call::Primary]);
+        assert!(answers.requests().is_empty());
     }
 
     // Text
