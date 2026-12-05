@@ -541,4 +541,8 @@ impl FileSystem for S3FileSystem {
     fn parent(&self, path: &str) -> Option<String> {
         posix_path::parent(path)
     }
+
+    fn file_name<'a>(&self, path: &'a str) -> &'a str {
+        posix_path::file_name(path)
+    }
 }

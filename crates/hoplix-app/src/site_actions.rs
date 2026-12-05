@@ -1,8 +1,10 @@
+use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
 use hoplix_core::{
-    Error, ErrorKind, FileSystem, Location, SecretBackend, SecretSlot, Site, Vault,
-    change_master_password, create_vault, jump_secret_name, move_to_keyring, move_to_vault,
+    Error, ErrorKind, FileSystem, Location, SITES_FILE, SecretBackend, SecretSlot, Site, SiteList,
+    Vault, change_master_password, create_vault, jump_secret_name, move_to_keyring, move_to_vault,
     proxy_secret_name, secret_name, site_id_of, unlock_vault,
 };
 use iced::Task;
@@ -313,12 +315,19 @@ impl Hoplix {
                 return Task::none();
             }
         };
+        let all_sites_known = !self.is_unreadable(SITES_FILE)
+            && self
+                .config_dir
+                .clone()
+                .is_some_and(|directory| self.adopt_stored_sites(&directory).is_ok());
         let sites = &self.sites;
-        if let Err(error) = vault.retain(|name| {
-            site_id_of(name)
-                .and_then(|id| sites.get(id))
-                .is_some_and(|site| site.saved_secret_names().iter().any(|saved| saved == name))
-        }) {
+        if all_sites_known
+            && let Err(error) = vault.retain(|name| {
+                site_id_of(name)
+                    .and_then(|id| sites.get(id))
+                    .is_some_and(|site| site.saved_secret_names().iter().any(|saved| saved == name))
+            })
+        {
             self.report_secret_error(&error);
         }
         self.vault = Some(vault);
@@ -927,15 +936,30 @@ impl Hoplix {
     }
 
     pub(crate) fn save_sites(&mut self) {
-        let Some(directory) = &self.config_dir else {
+        let Some(directory) = self.config_dir.clone() else {
             return;
         };
-        if let Err(error) = self.sites.save(directory) {
-            self.notice = Some(
-                self.strings
-                    .format("sites.save_failed", &[("detail", &error.to_string())]),
-            );
+        if self.refuse_unreadable(SITES_FILE) {
+            return;
         }
+        let saved = self
+            .adopt_stored_sites(&directory)
+            .and_then(|()| self.sites.save(&directory));
+        match saved {
+            Ok(()) => self.known_sites = self.sites.known(),
+            Err(error) => {
+                self.notice = Some(
+                    self.strings
+                        .format("sites.save_failed", &[("detail", &error.to_string())]),
+                );
+            }
+        }
+    }
+
+    fn adopt_stored_sites(&mut self, directory: &Path) -> io::Result<()> {
+        let stored = SiteList::load(directory)?;
+        self.sites.adopt_added(stored, &mut self.known_sites);
+        Ok(())
     }
 }
 
@@ -1040,6 +1064,68 @@ mod tests {
                 .all_folders()
                 .contains(&"Work/Clients".to_string())
         );
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn unreadable_site_lists_are_not_overwritten_and_keep_their_secrets() {
+        let directory = temporary_directory("unreadable");
+        let master = test_password();
+        let mut vault = Vault::create_with_iterations(&directory, &master, 1_000).expect("created");
+        vault
+            .set(&secret_name("abc"), &test_password())
+            .expect("stored");
+        let stored = b"[site]\nid = abc\nname = Caf\xe9\nsave_secrets = true\n".to_vec();
+        std::fs::write(directory.join(SITES_FILE), &stored).expect("writing failed");
+        let mut app = app(&directory);
+        let loaded = SiteList::load(&directory);
+        app.sites = app.loaded(SITES_FILE, loaded);
+        assert!(app.sites.sites.is_empty());
+        assert!(app.notice.is_some());
+
+        app.sites.upsert(site("Web", ""));
+        app.save_sites();
+        assert_eq!(
+            std::fs::read(directory.join(SITES_FILE)).expect("readable"),
+            stored
+        );
+        let _ = app.update(Message::VaultUnlocked(Ok(vault)));
+        assert_eq!(
+            app.vault.as_ref().expect("unlocked").names(),
+            [secret_name("abc")]
+        );
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn sites_added_by_other_programs_are_kept() {
+        let directory = temporary_directory("added");
+        let master = test_password();
+        let mut vault = Vault::create_with_iterations(&directory, &master, 1_000).expect("created");
+        let mut app = app(&directory);
+        let web = site("Web", "");
+        app.sites.upsert(web.clone());
+        app.save_sites();
+
+        let mut imported = site("Imported", "");
+        imported.save_secrets = true;
+        let mut list = SiteList::load(&directory).expect("readable");
+        list.upsert(imported.clone());
+        list.save(&directory).expect("saved");
+        vault
+            .set(&secret_name(&imported.id), &test_password())
+            .expect("stored");
+
+        let _ = app.update(Message::VaultUnlocked(Ok(vault)));
+        assert_eq!(
+            app.vault.as_ref().expect("unlocked").names(),
+            [secret_name(&imported.id)]
+        );
+        assert!(app.sites.get(&imported.id).is_some());
+        app.sites.remove(&web.id);
+        app.save_sites();
+        let stored = SiteList::load(&directory).expect("readable");
+        assert_eq!(stored.sites, [imported]);
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 

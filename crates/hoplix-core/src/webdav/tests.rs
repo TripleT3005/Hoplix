@@ -270,6 +270,34 @@ async fn hrefs_map_to_paths_below_the_base() {
     assert!(!format!("{file_system:?}").contains("Password"));
 }
 
+#[tokio::test]
+async fn backslashes_belong_to_the_name() {
+    let server = mock(|_| {
+        multistatus(&[
+            ("/dav/", true, 0),
+            ("/dav/a%5Cb.txt", false, 3),
+            ("/dav/b.txt", false, 5),
+        ])
+    })
+    .await;
+    let file_system = connect_to(&server, "/dav/").await.expect("connected");
+    let mut names: Vec<String> = file_system
+        .list("/")
+        .await
+        .expect("listing failed")
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a\\b.txt", "b.txt"]);
+    let entry = file_system
+        .metadata("/a\\b.txt")
+        .await
+        .expect("metadata failed");
+    assert_eq!(entry.name, "a\\b.txt");
+    assert_eq!(file_system.file_name("/x\\y/"), "x\\y");
+}
+
 // Authentication and listings
 
 #[tokio::test]
