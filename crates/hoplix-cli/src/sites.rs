@@ -279,6 +279,9 @@ fn describe_export(error: ExportError) -> String {
         ExportError::Damaged => "the site list is damaged or was changed".to_string(),
         ExportError::EmptyPassword => "the export password must not be empty".to_string(),
         ExportError::Encryption => "the site list could not be encrypted".to_string(),
+        ExportError::TooManyIterations => {
+            "the site list asks for an unusually slow key derivation and was not opened".to_string()
+        }
     }
 }
 
