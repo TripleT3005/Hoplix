@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use hoplix_core::ExportScope;
 use iced::widget::{checkbox, column, pick_list, text, text_input};
 use iced::{Element, Length};
@@ -7,7 +5,7 @@ use iced::{Element, Length};
 use crate::app::{Hoplix, Message, SiteSelection};
 use crate::site_exchange::{
     CONFIRM_INPUT, ExchangeMessage, ExportDialog, ImportDialog, PASSWORD_INPUT, PATH_INPUT,
-    clean_path, error_text,
+    error_text,
 };
 use crate::ui::{self, Choice};
 
@@ -73,7 +71,7 @@ pub fn export_body<'a>(
     } else {
         body = body.push(text(strings.get("sites.export.plain")).size(HINT_SIZE));
     }
-    if Path::new(&clean_path(&dialog.path)).is_file() {
+    if dialog.replaces_file {
         body = body.push(text(strings.get("sites.export.replace")).size(HINT_SIZE));
     }
     if dialog.busy {

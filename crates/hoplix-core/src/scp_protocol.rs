@@ -1,8 +1,6 @@
 use std::io;
-use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
@@ -12,10 +10,8 @@ use crate::remote_shell::io_error;
 // Constants
 
 const MAX_LINE: usize = 64 * 1024;
-const MAX_DEPTH: usize = 64;
 const BUFFER_SIZE: usize = 32 * 1024;
 const FILE_MODE: u32 = 0o644;
-const DIRECTORY_MODE: u32 = 0o755;
 
 // Types
 
@@ -25,13 +21,6 @@ pub(crate) enum Record {
     Directory { mode: u32, name: String },
     End,
     Time { modified: u64, accessed: u64 },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct TreeSummary {
-    pub files: u64,
-    pub directories: u64,
-    pub bytes: u64,
 }
 
 pub(crate) struct ScpDownload<S> {
@@ -425,189 +414,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncWrite for ScpUploa
     }
 }
 
-// Trees
-
-fn local_time(seconds: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(seconds)
-}
-
-fn seconds_of(time: SystemTime) -> Option<u64> {
-    time.duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|elapsed| elapsed.as_secs())
-}
-
-pub(crate) async fn receive_tree<S: AsyncRead + AsyncWrite + Unpin>(
-    stream: &mut S,
-    root: &Path,
-) -> io::Result<TreeSummary> {
-    let mut summary = TreeSummary::default();
-    let mut directories: Vec<PathBuf> = vec![root.to_path_buf()];
-    let mut time = None;
-    ack(stream).await?;
-    while let Some(record) = next_record(stream).await? {
-        let current = directories
-            .last()
-            .cloned()
-            .unwrap_or_else(|| root.to_path_buf());
-        match record {
-            Record::Time { modified, .. } => {
-                time = Some(modified);
-                ack(stream).await?;
-            }
-            Record::Directory { name, .. } => {
-                if directories.len() > MAX_DEPTH {
-                    return Err(protocol_error("folders nested too deeply"));
-                }
-                let path = current.join(local_target(&name)?);
-                tokio::fs::create_dir_all(&path).await?;
-                directories.push(path);
-                summary.directories += 1;
-                time = None;
-                ack(stream).await?;
-            }
-            Record::End => {
-                if directories.len() <= 1 {
-                    return Err(protocol_error("unexpected end record"));
-                }
-                directories.pop();
-                ack(stream).await?;
-            }
-            Record::File { size, name, .. } => {
-                let path = current.join(local_target(&name)?);
-                let mut file = tokio::fs::File::create(&path).await?;
-                ack(stream).await?;
-                let copied = tokio::io::copy(&mut (&mut *stream).take(size), &mut file).await?;
-                if copied != size {
-                    return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
-                }
-                file.flush().await?;
-                if let Some(modified) = time.take() {
-                    let file = file.into_std().await;
-                    file.set_modified(local_time(modified))?;
-                }
-                read_ack(stream).await?;
-                ack(stream).await?;
-                summary.files += 1;
-                summary.bytes += size;
-            }
-        }
-    }
-    if directories.len() > 1 {
-        return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
-    }
-    Ok(summary)
-}
-
-fn local_target(name: &str) -> io::Result<&str> {
-    if is_valid_name(name) && !name.contains(['\n', '\r', ':']) {
-        Ok(name)
-    } else {
-        Err(protocol_error(format!("unusable file name {name:?}")))
-    }
-}
-
-fn local_mode(metadata: &std::fs::Metadata) -> u32 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o7777
-    }
-    #[cfg(not(unix))]
-    {
-        if metadata.is_dir() {
-            DIRECTORY_MODE
-        } else {
-            FILE_MODE
-        }
-    }
-}
-
-fn local_name(path: &Path) -> io::Result<String> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| protocol_error(format!("{}: unusable name", path.display())))?;
-    if name.contains(['\n', '\r']) || !is_valid_name(name) {
-        return Err(protocol_error(format!("{}: unusable name", path.display())));
-    }
-    Ok(name.to_string())
-}
-
-enum Work {
-    Enter(PathBuf, usize),
-    Leave,
-}
-
-pub(crate) async fn send_tree<S: AsyncRead + AsyncWrite + Unpin>(
-    stream: &mut S,
-    local: &Path,
-    preserve: bool,
-) -> io::Result<TreeSummary> {
-    let mut summary = TreeSummary::default();
-    read_ack(stream).await?;
-    let mut work = vec![Work::Enter(local.to_path_buf(), 0)];
-    while let Some(item) = work.pop() {
-        let (path, depth) = match item {
-            Work::Leave => {
-                send_record(stream, &Record::End).await?;
-                continue;
-            }
-            Work::Enter(path, depth) => (path, depth),
-        };
-        let metadata = tokio::fs::metadata(&path).await?;
-        let name = local_name(&path)?;
-        if preserve && let Some(modified) = metadata.modified().ok().and_then(seconds_of) {
-            let accessed = metadata
-                .accessed()
-                .ok()
-                .and_then(seconds_of)
-                .unwrap_or(modified);
-            send_record(stream, &Record::Time { modified, accessed }).await?;
-        }
-        if metadata.is_dir() {
-            if depth >= MAX_DEPTH {
-                return Err(protocol_error("folders nested too deeply"));
-            }
-            let mode = if cfg!(unix) {
-                local_mode(&metadata)
-            } else {
-                DIRECTORY_MODE
-            };
-            send_record(stream, &Record::Directory { mode, name }).await?;
-            summary.directories += 1;
-            work.push(Work::Leave);
-            let mut children = Vec::new();
-            let mut entries = tokio::fs::read_dir(&path).await?;
-            while let Some(entry) = entries.next_entry().await? {
-                children.push(entry.path());
-            }
-            children.sort();
-            for child in children.into_iter().rev() {
-                work.push(Work::Enter(child, depth + 1));
-            }
-        } else {
-            let size = metadata.len();
-            let record = Record::File {
-                mode: local_mode(&metadata),
-                size,
-                name,
-            };
-            send_record(stream, &record).await?;
-            let file = tokio::fs::File::open(&path).await?;
-            let copied = tokio::io::copy(&mut file.take(size), stream).await?;
-            if copied != size {
-                return Err(size_changed());
-            }
-            ack(stream).await?;
-            read_ack(stream).await?;
-            summary.files += 1;
-            summary.bytes += size;
-        }
-    }
-    Ok(summary)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,9 +467,6 @@ mod tests {
             assert!(parse_record(line).is_err(), "{line:?}");
         }
         assert!(parse_record("C0644 1 a\\M-C").is_ok());
-        assert!(local_target("a\\M-C").is_err());
-        assert!(local_target("../x").is_err());
-        assert_eq!(local_target("Grüße 'x'").ok(), Some("Grüße 'x'"));
         assert_eq!(wire_name("a\nb/c"), "a_b_c");
         assert_eq!(wire_name(".."), "file");
         assert_eq!(wire_name("it's"), "it's");
@@ -816,92 +619,5 @@ mod tests {
             server.write_all(b"\x07?").await.unwrap();
         });
         assert!(start_upload(client, "x", 0, None).await.is_err());
-    }
-
-    // Trees
-
-    fn temporary(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("hoplix-scp-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("creating failed");
-        directory
-    }
-
-    #[tokio::test]
-    async fn trees_round_trip_with_folders_and_times() {
-        let source = temporary("tree-source");
-        let tree = source.join("top folder");
-        std::fs::create_dir_all(tree.join("sub dir")).expect("creating failed");
-        std::fs::write(tree.join("a'b $c.txt"), b"first").expect("writing failed");
-        std::fs::write(tree.join("sub dir").join("Grüße.bin"), b"").expect("writing failed");
-        std::fs::write(tree.join("z.txt"), vec![7u8; 100_000]).expect("writing failed");
-        let time = local_time(1_773_579_600);
-        std::fs::File::options()
-            .write(true)
-            .open(tree.join("z.txt"))
-            .and_then(|file| file.set_modified(time))
-            .expect("setting the time failed");
-
-        let (mut client, mut server) = duplex(4096);
-        let target = temporary("tree-target");
-        let receiving = target.clone();
-        let receiver = tokio::spawn(async move { receive_tree(&mut server, &receiving).await });
-        let sent = send_tree(&mut client, &tree, true)
-            .await
-            .expect("sending failed");
-        drop(client);
-        let received = receiver
-            .await
-            .expect("join failed")
-            .expect("receiving failed");
-        assert_eq!(sent, received);
-        assert_eq!(
-            sent,
-            TreeSummary {
-                files: 3,
-                directories: 2,
-                bytes: 100_005,
-            }
-        );
-        let copy = target.join("top folder");
-        assert_eq!(
-            std::fs::read(copy.join("a'b $c.txt")).expect("missing"),
-            b"first"
-        );
-        assert!(copy.join("sub dir").join("Grüße.bin").is_file());
-        let metadata = std::fs::metadata(copy.join("z.txt")).expect("missing");
-        assert_eq!(metadata.len(), 100_000);
-        assert_eq!(metadata.modified().expect("no time"), time);
-        std::fs::remove_dir_all(source).expect("cleaning up failed");
-        std::fs::remove_dir_all(target).expect("cleaning up failed");
-    }
-
-    #[tokio::test]
-    async fn received_trees_refuse_escaping_names() {
-        let target = temporary("tree-evil");
-        let (mut client, mut server) = duplex(256);
-        tokio::spawn(async move {
-            expect_ack(&mut server).await;
-            server.write_all(b"C0644 1 ../evil\n").await.unwrap();
-        });
-        assert!(receive_tree(&mut client, &target).await.is_err());
-        assert!(!target.parent().expect("no parent").join("evil").exists());
-
-        let (mut client, mut server) = duplex(256);
-        tokio::spawn(async move {
-            expect_ack(&mut server).await;
-            server.write_all(b"E\n").await.unwrap();
-        });
-        assert!(receive_tree(&mut client, &target).await.is_err());
-
-        let (mut client, mut server) = duplex(256);
-        tokio::spawn(async move {
-            expect_ack(&mut server).await;
-            server.write_all(b"D0755 0 open\n").await.unwrap();
-            expect_ack(&mut server).await;
-        });
-        assert!(receive_tree(&mut client, &target).await.is_err());
-        std::fs::remove_dir_all(target).expect("cleaning up failed");
     }
 }

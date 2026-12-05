@@ -106,10 +106,7 @@ impl Hoplix {
                 }
             }
             SearchMessage::Select(id, index) => {
-                if let Some((pane, position)) = self.locate(id) {
-                    self.panes[pane].active = position;
-                    self.focused_pane = pane;
-                }
+                self.activate_tab(id);
                 if let Some(results) = self.tab_mut(id).and_then(|tab| tab.search.as_mut()) {
                     results.selected = Some(index);
                     self.drag = Some(Drag::new(id, None));

@@ -12,6 +12,7 @@ use iced::futures::channel::oneshot;
 use iced::{Subscription, Task};
 
 use crate::app::{Hoplix, Message, TabId};
+use crate::opener;
 use crate::transfers::{Direction, TransferTarget};
 
 // Constants
@@ -544,6 +545,8 @@ impl Hoplix {
         let completed = *status == JobStatus::Completed;
         match file.state {
             EditState::Downloading if completed => {
+                // Best effort: folders on FAT drives or some network shares have no streams.
+                let _ = opener::mark_as_downloaded(&file.local_path);
                 file.stamp = FileStamp::read(&file.local_path);
                 file.state = EditState::Watching;
                 let path = file.local_path.clone();

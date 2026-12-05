@@ -47,6 +47,12 @@ fn opened(harness: &Harness) -> Vec<(PathBuf, String)> {
         .clone()
 }
 
+fn is_marked_as_downloaded(path: &Path) -> bool {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    Path::new(&stream).exists()
+}
+
 fn poll(harness: &mut Harness) {
     harness.send(Message::Edit(EditMessage::Poll));
 }
@@ -76,6 +82,7 @@ fn edited_remote_files_are_uploaded_after_a_change() {
     assert_eq!(fs::read_to_string(&copy).expect("reading failed"), FILE);
     assert_eq!(opened(&harness), [(copy.clone(), String::new())]);
     assert!(harness.has("Open, watching for changes"));
+    assert_eq!(is_marked_as_downloaded(&copy), cfg!(windows));
 
     poll(&mut harness);
     assert!(watching(&harness.app));
@@ -202,6 +209,9 @@ fn local_files_open_in_place() {
     );
     assert!(harness.app.edits.files.is_empty());
     assert!(harness.app.transfers.snapshots().is_empty());
+    assert!(!is_marked_as_downloaded(
+        &harness.root.data().join("local.txt")
+    ));
 
     harness.click(&format!("docs{}", std::path::MAIN_SEPARATOR));
     harness.key(Named::F4);

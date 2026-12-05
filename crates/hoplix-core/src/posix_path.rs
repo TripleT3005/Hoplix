@@ -36,5 +36,8 @@ mod tests {
         assert_eq!(parent("/home/"), Some("/".to_string()));
         assert_eq!(parent("/"), None);
         assert_eq!(parent("relative"), None);
+        assert_eq!(file_name("/srv/a\\b.txt"), "a\\b.txt");
+        assert_eq!(file_name("/srv/dir/"), "dir");
+        assert_eq!(file_name("/"), "/");
     }
 }

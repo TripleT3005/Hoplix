@@ -845,10 +845,7 @@ impl FileSystem for FtpFileSystem {
     }
 
     fn file_name<'a>(&self, path: &'a str) -> &'a str {
-        path.trim_end_matches('/')
-            .rsplit('/')
-            .find(|part| !part.is_empty())
-            .unwrap_or(path)
+        posix_path::file_name(path)
     }
 }
 

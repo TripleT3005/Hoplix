@@ -874,6 +874,20 @@ async fn small_files_are_uploaded_read_and_verified() {
 }
 
 #[tokio::test]
+async fn backslashes_belong_to_the_name() {
+    let fake = Fake::new();
+    fake.insert("docs/a\\b.txt", b"abc");
+    fake.insert("docs/b.txt", b"other");
+    let file_system = fake.file_system(true);
+    let entry = file_system
+        .metadata("/docs/a\\b.txt")
+        .await
+        .expect("metadata failed");
+    assert_eq!((entry.name.as_str(), entry.size), ("a\\b.txt", Some(3)));
+    assert_eq!(file_system.file_name("/docs/a\\b.txt"), "a\\b.txt");
+}
+
+#[tokio::test]
 async fn large_files_use_multipart_uploads() {
     let fake = Fake::new();
     let file_system = fake.file_system(true);
@@ -1425,4 +1439,91 @@ fn client_idle(
     client: &Client,
 ) -> std::sync::LockResult<std::sync::MutexGuard<'_, Vec<Connection>>> {
     client.idle_for_tests().lock()
+}
+
+// Timeouts
+
+async fn slow_server(mut stream: DuplexStream, pause: Option<Duration>) {
+    let mut received = Vec::new();
+    let mut buffer = [0; 1024];
+    loop {
+        if let Some(pause) = pause {
+            tokio::time::sleep(pause).await;
+        }
+        match stream.read(&mut buffer).await {
+            Ok(0) | Err(_) => return,
+            Ok(count) => received.extend_from_slice(&buffer[..count]),
+        }
+        let Some(end) = received.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&received[..end]).to_ascii_lowercase();
+        let length: usize = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(0);
+        if received.len() >= end + 4 + length {
+            break;
+        }
+    }
+    if pause.is_none() {
+        std::future::pending::<()>().await;
+    }
+    let _ = stream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+        .await;
+}
+
+fn slow_client(pause: Option<Duration>) -> Client {
+    let target = Target {
+        host: HOST.to_string(),
+        port: 443,
+        https: true,
+        bucket: BUCKET.to_string(),
+        path_style: true,
+        region: "eu-central-1".to_string(),
+    };
+    let credentials = Credentials {
+        access_key_id: KEY_ID.to_string(),
+        secret_access_key: test_password(),
+        session_token: None,
+    };
+    let connector: Connector = Arc::new(move || {
+        Box::pin(async move {
+            let (client, server) = tokio::io::duplex(1024);
+            tokio::spawn(slow_server(server, pause));
+            Ok(Box::new(client) as Stream)
+        })
+    });
+    Client::new(
+        target,
+        credentials,
+        connector,
+        Duration::from_secs(1),
+        "demo".to_string(),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_uploads_finish_while_data_flows() {
+    let client = slow_client(Some(Duration::from_millis(300)));
+    let started = tokio::time::Instant::now();
+    let call = Call::new("PUT", Some("big.bin")).body(vec![7; 32 * 1024]);
+    let response = client.call(&call).await.expect("the upload failed");
+    assert_eq!(response.head.status, 200);
+    assert!(started.elapsed() > Duration::from_secs(5));
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_requests_time_out() {
+    let client = slow_client(None);
+    let started = tokio::time::Instant::now();
+    let error = client
+        .call(&Call::new("PUT", Some("big.bin")).body(vec![7; 4096]))
+        .await
+        .expect_err("the request did not time out");
+    assert_eq!(error.kind(), ErrorKind::ConnectionFailed);
+    assert!(error.detail().ends_with("timed out"), "{}", error.detail());
+    assert!(started.elapsed() < Duration::from_secs(3));
 }

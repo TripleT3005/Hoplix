@@ -1,5 +1,6 @@
 use std::ffi::OsString;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 use hoplix_core::Error;
@@ -7,6 +8,13 @@ use hoplix_core::Error;
 // Constants
 
 const FILE_PLACEHOLDER: &str = "%1";
+#[cfg(windows)]
+const INTERNET_ZONE: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+#[cfg(any(windows, test))]
+const DEFAULT_EXTENSIONS: &str = ".COM;.EXE;.BAT;.CMD";
+// Command can only start programs and batch files, not scripts of other hosts in PATHEXT.
+#[cfg(any(windows, test))]
+const STARTABLE_EXTENSIONS: [&str; 4] = ["com", "exe", "bat", "cmd"];
 
 // Types
 
@@ -113,11 +121,60 @@ fn is_absolute_file(candidate: &str) -> bool {
 pub fn open(path: &Path, editor: &str) -> Result<(), Error> {
     match EditorCommand::parse(editor, is_absolute_file) {
         Some(command) => spawn(
-            Command::new(&command.program).args(command.file_arguments(path)),
+            Command::new(program_path(&command.program)).args(command.file_arguments(path)),
             &command.program,
         ),
         None => open_with_default(path),
     }
+}
+
+// Windows only appends .exe when it searches a program, so names such as code (code.cmd) are
+// looked up in PATH with the extensions of PATHEXT, like the command prompt does.
+#[cfg(windows)]
+fn program_path(program: &str) -> PathBuf {
+    let directories = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| DEFAULT_EXTENSIONS.to_string());
+    find_program(program, &directories, &extensions, Path::is_file)
+        .unwrap_or_else(|| PathBuf::from(program))
+}
+
+#[cfg(not(windows))]
+fn program_path(program: &str) -> PathBuf {
+    PathBuf::from(program)
+}
+
+#[cfg(any(windows, test))]
+fn find_program(
+    program: &str,
+    directories: &[PathBuf],
+    extensions: &str,
+    is_file: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let is_bare_name =
+        !program.contains(['/', '\\', ':']) && Path::new(program).extension().is_none();
+    if !is_bare_name {
+        return None;
+    }
+    let extensions: Vec<&str> = extensions
+        .split(';')
+        .map(|extension| extension.trim().trim_start_matches('.'))
+        .filter(|extension| {
+            STARTABLE_EXTENSIONS
+                .iter()
+                .any(|startable| startable.eq_ignore_ascii_case(extension))
+        })
+        .collect();
+    directories
+        .iter()
+        .filter(|directory| directory.is_absolute())
+        .flat_map(|directory| {
+            extensions
+                .iter()
+                .map(move |extension| directory.join(format!("{program}.{extension}")))
+        })
+        .find(|candidate| is_file(candidate))
 }
 
 fn spawn(command: &mut Command, program: &str) -> Result<(), Error> {
@@ -139,6 +196,20 @@ fn reap(mut child: Child) {
 fn reap(_child: Child) {}
 
 // Platform
+
+// Like browsers, mark copies from a server as coming from the internet, so that Windows warns
+// before running programs and scripts and Office opens documents in Protected View.
+#[cfg(windows)]
+pub fn mark_as_downloaded(path: &Path) -> io::Result<()> {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    std::fs::write(stream, INTERNET_ZONE)
+}
+
+#[cfg(not(windows))]
+pub fn mark_as_downloaded(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -280,7 +351,57 @@ mod tests {
         assert_eq!(arguments("diff %1 %1"), [file.clone(), file]);
     }
 
+    // Program search
+
+    #[test]
+    fn bare_names_are_found_with_the_extensions_of_pathext() {
+        let root = if cfg!(windows) { "C:\\" } else { "/" };
+        let tools = PathBuf::from(format!("{root}tools"));
+        let code = PathBuf::from(format!("{root}code"));
+        let directories = [PathBuf::from("relative"), tools.clone(), code.clone()];
+        let existing = [
+            PathBuf::from("relative").join("code.exe"),
+            tools.join("code.js"),
+            tools.join("vim.EXE"),
+            code.join("code.CMD"),
+        ];
+        let is_file = |candidate: &Path| existing.iter().any(|file| file == candidate);
+        let extensions = ".COM;.EXE;.BAT;.JS;.CMD";
+        let find = |program: &str| find_program(program, &directories, extensions, is_file);
+        assert_eq!(find("code"), Some(code.join("code.CMD")));
+        assert_eq!(find("vim"), Some(tools.join("vim.EXE")));
+        assert_eq!(find("missing"), None);
+        assert_eq!(find("code.cmd"), None);
+        assert_eq!(find("bin/code"), None);
+        assert_eq!(find("C:code"), None);
+        assert_eq!(
+            find_program("code", &directories, DEFAULT_EXTENSIONS, is_file),
+            Some(code.join("code.CMD"))
+        );
+        assert_eq!(find_program("code", &directories, ".JS", is_file), None);
+    }
+
     // Opening
+
+    #[cfg(windows)]
+    #[test]
+    fn downloaded_copies_are_marked_as_from_the_internet() {
+        let folder =
+            std::env::temp_dir().join(format!("hoplix-opener-zone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("creating failed");
+        let file = folder.join("setup.exe");
+        std::fs::write(&file, b"content").expect("writing failed");
+        mark_as_downloaded(&file).expect("marking failed");
+        let mut stream = file.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        assert_eq!(
+            std::fs::read_to_string(stream).expect("no zone"),
+            "[ZoneTransfer]\r\nZoneId=3\r\n"
+        );
+        assert_eq!(std::fs::read(&file).expect("reading failed"), b"content");
+        std::fs::remove_dir_all(folder).expect("cleaning up failed");
+    }
 
     #[test]
     fn missing_editors_are_reported() {

@@ -152,12 +152,14 @@ impl Hoplix {
                 }
             }
             PropertiesMessage::CountSize => {
-                dialog.size = SizeState::Counting;
                 let path = dialog.path.clone();
                 let Some(file_system) = self.tab_by_id(tab).map(|tab| Arc::clone(&tab.file_system))
                 else {
                     return Task::none();
                 };
+                if let Some(Dialog::Properties(dialog)) = &mut self.dialog {
+                    dialog.size = SizeState::Counting;
+                }
                 let counted = path.clone();
                 let (task, handle) = Task::perform(
                     async move { folder_size(file_system, &path).await },
@@ -177,8 +179,8 @@ impl Hoplix {
             PropertiesMessage::Counted(path, size) => {
                 if path == dialog.path {
                     dialog.size = SizeState::Done(size);
+                    self.properties_task = None;
                 }
-                self.properties_task = None;
             }
             PropertiesMessage::Mode(mode) => {
                 dialog.mode = mode;
@@ -196,6 +198,7 @@ impl Hoplix {
                 match result {
                     Ok(_) => {
                         self.dialog = None;
+                        self.stop_properties_task();
                         return self.refresh(tab);
                     }
                     Err(error) => dialog.error = Some(error),
@@ -268,5 +271,64 @@ impl Hoplix {
         if let Some(handle) = self.properties_task.take() {
             handle.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+
+    fn app_with_dialog() -> Hoplix {
+        let mut app = Hoplix::with_settings(Settings::default(), None);
+        app.dialog = Some(Dialog::Properties(Box::new(PropertiesDialog {
+            tab: 99,
+            path: "folder".to_string(),
+            name: "folder".to_string(),
+            remote: false,
+            can_change: false,
+            loaded: Loaded::Loading,
+            size: SizeState::Idle,
+            mode: String::new(),
+            recursive: false,
+            files: true,
+            folders: true,
+            applying: false,
+            error: None,
+        })));
+        app
+    }
+
+    fn size(app: &Hoplix) -> Option<SizeState> {
+        match &app.dialog {
+            Some(Dialog::Properties(dialog)) => Some(dialog.size),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn counting_without_the_tab_does_not_stick() {
+        let mut app = app_with_dialog();
+        let _ = app.update_properties(PropertiesMessage::CountSize);
+        assert_eq!(size(&app), Some(SizeState::Idle));
+    }
+
+    #[test]
+    fn results_for_another_path_keep_the_running_count() {
+        let mut app = app_with_dialog();
+        let (_, handle) = Task::<Message>::none().abortable();
+        app.properties_task = Some(handle);
+        let _ = app.update_properties(PropertiesMessage::Counted(
+            "other".to_string(),
+            FolderSize::default(),
+        ));
+        assert!(app.properties_task.is_some());
+        assert_eq!(size(&app), Some(SizeState::Idle));
+        let _ = app.update_properties(PropertiesMessage::Counted(
+            "folder".to_string(),
+            FolderSize::default(),
+        ));
+        assert!(app.properties_task.is_none());
+        assert_eq!(size(&app), Some(SizeState::Done(FolderSize::default())));
     }
 }

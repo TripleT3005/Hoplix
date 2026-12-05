@@ -10,7 +10,7 @@ use ring::pbkdf2;
 use ring::rand::{self, SystemRandom};
 
 use crate::key_value::{self, from_hex, to_hex};
-use crate::sites::write_atomically;
+use crate::storage::write_atomically;
 use crate::{Error, ErrorKind, Result};
 
 // Constants
@@ -182,11 +182,17 @@ impl Vault {
         for (name, secret) in plain {
             entries.insert(name.clone(), seal(&key, &name, secret.as_bytes())?);
         }
-        self.check = seal(&key, CHECK_NAME, CHECK_TEXT)?;
-        self.salt = salt;
-        self.key = key;
-        self.entries = entries;
-        self.save()
+        let changed = Self {
+            path: self.path.clone(),
+            iterations: self.iterations,
+            check: seal(&key, CHECK_NAME, CHECK_TEXT)?,
+            salt,
+            key,
+            entries,
+        };
+        changed.save()?;
+        *self = changed;
+        Ok(())
     }
 
     // Storage
@@ -515,6 +521,31 @@ mod tests {
         assert!(!debug.contains("beta"));
         vault.destroy().expect("removed");
         assert!(!Vault::exists(&directory));
+        fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn a_failed_password_change_keeps_the_old_password() {
+        let directory = temporary_directory("vault", "change-failed");
+        let old = test_password();
+        let new = test_password();
+        let mut vault = Vault::create_with_iterations(&directory, &old, FAST).expect("created");
+        vault.set("site/a", "alpha").expect("stored");
+        let stored = fs::read(Vault::path_in(&directory)).expect("readable");
+        fs::remove_dir_all(&directory).expect("removing failed");
+        fs::write(&directory, "").expect("blocking failed");
+
+        assert!(vault.change_password(&new).is_err());
+
+        fs::remove_file(&directory).expect("unblocking failed");
+        fs::create_dir_all(&directory).expect("creating failed");
+        fs::write(Vault::path_in(&directory), stored).expect("restoring failed");
+        vault.set("site/b", "beta").expect("stored");
+        let vault = Vault::unlock(&directory, &old).expect("old still works");
+        assert_eq!(
+            vault.get("site/b").expect("readable").as_deref(),
+            Some("beta")
+        );
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 }

@@ -55,7 +55,7 @@ impl Hoplix {
                 self.save_settings();
             }
             AccentMessage::Custom => {
-                let rgb = self.settings.accent.seed(self.mode());
+                let rgb = self.settings.accent.seed(self.effective_mode());
                 self.settings.accent = Accent::Custom(rgb);
                 self.accent_editor = AccentEditor::new(self.settings.accent);
                 self.save_settings();
@@ -96,7 +96,7 @@ impl Hoplix {
         self.settings.accent = Accent::Custom(rgb);
     }
 
-    pub(crate) fn mode(&self) -> Mode {
+    pub(crate) fn effective_mode(&self) -> Mode {
         if self.theme().extended_palette().is_dark {
             Mode::Dark
         } else {

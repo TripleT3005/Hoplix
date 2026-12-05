@@ -242,7 +242,7 @@ impl Hoplix {
             .entries
             .iter()
             .enumerate()
-            .filter(|(index, _)| !indices.contains(index))
+            .filter(|(index, _)| indices.binary_search(index).is_err())
             .map(|(_, entry)| entry.name.clone())
             .collect();
         let mut dialog = BatchRenameDialog {
