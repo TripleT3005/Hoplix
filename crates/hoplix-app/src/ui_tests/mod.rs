@@ -356,32 +356,39 @@ impl Harness {
     // Events
 
     pub fn event(&mut self, event: Event) {
+        self.events(&[event]);
+    }
+
+    // Like one frame of the real event loop: all events reach the same interface, so the
+    // timestamps iced takes for double clicks lie microseconds apart even on a busy machine.
+    pub fn events(&mut self, events: &[Event]) {
         let cache = self.cache.take().unwrap_or_default();
         let mut messages = Vec::new();
         let mut interface =
             UserInterface::build(self.app.view(), self.viewport, cache, &mut self.renderer);
         let (_, statuses) = interface.update(
-            std::slice::from_ref(&event),
+            events,
             mouse::Cursor::Available(self.cursor),
             &mut self.renderer,
             &mut clipboard::Null,
             &mut messages,
         );
         self.cache = Some(interface.into_cache());
-        let status = statuses
-            .first()
-            .copied()
-            .unwrap_or(iced::event::Status::Ignored);
-        let mut subscribed: Vec<Message> = input_event(event.clone(), status, self.window)
-            .into_iter()
-            .chain(crate::file_list::mouse_event(
+        let mut subscribed = Vec::new();
+        for (index, event) in events.iter().enumerate() {
+            let status = statuses
+                .get(index)
+                .copied()
+                .unwrap_or(iced::event::Status::Ignored);
+            subscribed.extend(input_event(event.clone(), status, self.window));
+            subscribed.extend(crate::file_list::mouse_event(
                 event.clone(),
                 status,
                 self.window,
-            ))
-            .collect();
-        if self.app.drag.is_some() {
-            subscribed.extend(cursor_event(event, status, self.window));
+            ));
+            if self.app.drag.is_some() {
+                subscribed.extend(cursor_event(event.clone(), status, self.window));
+            }
         }
         for message in messages.into_iter().chain(subscribed) {
             self.send(message);
@@ -460,9 +467,10 @@ impl Harness {
 
     pub fn double_click(&mut self, text: &str) {
         let position = self.center(text);
-        self.click_at(position);
-        self.press();
-        self.release();
+        self.move_to(position);
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        self.events(&[press.clone(), release.clone(), press, release]);
     }
 
     pub fn set_modifiers(&mut self, modifiers: Modifiers) {
