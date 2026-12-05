@@ -6,6 +6,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - CHANGELOG.md
+      - Cargo.toml
+      - Cargo.lock
+      - crates/*/Cargo.toml
       - installer/**
       - build/**
       - assets/icons/**
@@ -36,6 +40,8 @@ jobs:
       - name: Read version and check changelog
         id: version
         uses: TripleT3005/TripleT3005/actions/release-version@main
+        with:
+          changelog-format: "true"
 
       - name: Install Rust
         if: steps.version.outputs.exists == 'false'
