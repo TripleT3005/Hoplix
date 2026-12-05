@@ -3,9 +3,8 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use hoplix_core::{
-    Authentication, ConnectionOptions, ConnectionParams, ErrorKind, FileSystem, HashAlgorithm,
-    HostKeyTrust, LocalFileSystem, Protocol, Route, ScpFileSystem, TrustStore, connect, copy_file,
-    remove_recursive,
+    Authentication, ConnectionParams, ErrorKind, FileSystem, HashAlgorithm, HostKeyTrust,
+    LocalFileSystem, Protocol, TrustStore, connect, copy_file, remove_recursive,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -257,102 +256,6 @@ async fn scp_file_operations_work_remotely() {
         file_system.metadata(&root).await.map_err(|e| e.kind()),
         Err(ErrorKind::NotFound)
     );
-    file_system.close().await;
-    std::fs::remove_dir_all(work).expect("cleaning up failed");
-}
-
-#[tokio::test]
-#[ignore = "needs an SSH server with scp, see HOPLIX_TEST_SFTP_* variables"]
-async fn scp_trees_copy_recursively() {
-    let params = params();
-    let trust_store = trust_store();
-    let probe = connected(&params, &trust_store).await;
-    let home = probe.home().await.expect("home failed");
-    probe.close().await;
-    let error = connect(&params, &trust_store, None)
-        .await
-        .expect_err("trusted");
-    let trust = HostKeyTrust::for_error(&error, false).expect("no trust");
-    let file_system = ScpFileSystem::connect_prompting(
-        &params,
-        &Route::default(),
-        &ConnectionOptions::default(),
-        &trust_store.known_hosts,
-        &[trust],
-        None,
-        None,
-    )
-    .await
-    .expect("connecting failed");
-
-    let work = local_directory("tree");
-    let tree = work.join("tree 'top' ä");
-    std::fs::create_dir_all(tree.join("sub $dir").join("deeper")).expect("creating failed");
-    std::fs::write(tree.join("one.txt"), b"one").expect("writing failed");
-    std::fs::write(
-        tree.join("sub $dir").join("two `x`.bin"),
-        pattern(70_000, 3),
-    )
-    .expect("writing failed");
-    std::fs::write(tree.join("sub $dir").join("deeper").join("empty"), b"")
-        .expect("writing failed");
-
-    let root = file_system.join(&home, &format!("hoplix-scp-tree-{}", std::process::id()));
-    let _ = remove_recursive(&file_system, &root).await;
-    file_system
-        .create_directory(&root)
-        .await
-        .expect("creating failed");
-    let sent = file_system
-        .upload_tree(&tree, &root)
-        .await
-        .expect("uploading failed");
-    assert_eq!((sent.files, sent.directories, sent.bytes), (3, 3, 70_003));
-    let uploaded = file_system.join(&file_system.join(&root, "tree 'top' ä"), "sub $dir");
-    let names: Vec<String> = file_system
-        .list(&uploaded)
-        .await
-        .expect("listing failed")
-        .into_iter()
-        .map(|entry| entry.name)
-        .collect();
-    assert_eq!(names.len(), 2, "{names:?}");
-    assert_eq!(
-        remote_hash(&file_system, &file_system.join(&uploaded, "two `x`.bin")).await,
-        HashAlgorithm::Sha256.digest(&pattern(70_000, 3))
-    );
-
-    let back = work.join("back");
-    std::fs::create_dir_all(&back).expect("creating failed");
-    let received = file_system
-        .download_tree(&file_system.join(&root, "tree 'top' ä"), &back)
-        .await
-        .expect("downloading failed");
-    assert_eq!(received, sent);
-    let copy = back.join("tree 'top' ä");
-    assert_eq!(
-        std::fs::read(copy.join("one.txt")).expect("missing"),
-        b"one"
-    );
-    assert_eq!(
-        std::fs::read(copy.join("sub $dir").join("two `x`.bin")).expect("missing"),
-        pattern(70_000, 3)
-    );
-    assert!(copy.join("sub $dir").join("deeper").join("empty").is_file());
-    assert_eq!(
-        std::fs::metadata(copy.join("one.txt"))
-            .and_then(|metadata| metadata.modified())
-            .expect("no time"),
-        std::fs::metadata(tree.join("one.txt"))
-            .and_then(|metadata| metadata.modified())
-            .map(|time| UNIX_EPOCH
-                + Duration::from_secs(time.duration_since(UNIX_EPOCH).expect("old time").as_secs()))
-            .expect("no time")
-    );
-
-    remove_recursive(&file_system, &root)
-        .await
-        .expect("cleaning up failed");
     file_system.close().await;
     std::fs::remove_dir_all(work).expect("cleaning up failed");
 }

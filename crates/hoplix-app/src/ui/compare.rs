@@ -266,14 +266,14 @@ pub fn sync_body<'a>(app: &'a Hoplix, dialog: &'a SyncDialog) -> Element<'a, Mes
             strings.format("sync.modified_ignored", &[("name", name)]),
         ));
     }
-    body = body.push(summary(app, dialog, &plan));
+    body = body.push(summary(app, dialog, plan));
     if plan.is_empty() {
         return body.into();
     }
-    body = body.push(preview(strings, &plan));
+    body = body.push(preview(strings, plan));
     let deletions = plan.summary().deletions;
     if deletions > 0 {
-        let side = deletion_side(&plan);
+        let side = deletion_side(plan);
         let name = match side {
             Some(Side::Left) => &dialog.left_title,
             _ => &dialog.right_title,

@@ -462,7 +462,8 @@ fn missing_folder(path: &Path) -> Option<ExchangeError> {
 }
 
 fn write_file(path: &Path, text: &str) -> Result<(), ExchangeError> {
-    fs::write(path, text).map_err(|error| ExchangeError::Io(error.to_string()))
+    hoplix_core::write_atomically(path, text.as_bytes())
+        .map_err(|error| ExchangeError::Io(error.to_string()))
 }
 
 fn read_file(path: &Path) -> Result<ExportFile, ExchangeError> {

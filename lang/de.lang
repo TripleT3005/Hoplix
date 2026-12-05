@@ -47,6 +47,8 @@ settings.accent.hint = Hoplix leitet passende Töne für den hellen und dunklen 
 settings.column.permissions = Spalte „Berechtigungen“ in Dateilisten zeigen
 settings.column.owner = Spalte „Besitzer“ in Dateilisten zeigen
 settings.save_failed = Die Einstellungen konnten nicht gespeichert werden: {detail}
+storage.load_failed = „{file}“ konnte nicht gelesen werden. Hoplix ändert die Datei deshalb bis zum nächsten Start nicht: {detail}
+storage.not_saved = Die Änderungen wurden nicht gespeichert, weil „{file}“ beim Start nicht gelesen werden konnte.
 
 # Tabs
 tabs.empty = Es sind keine Tabs geöffnet.
@@ -280,7 +282,6 @@ sites.new_folder.title = Neue Gruppe
 sites.new_folder.title_in = Neue Gruppe in „{folder}“
 sites.delete.site = Der Server wird entfernt, seine gespeicherten Passwörter ebenfalls.
 sites.delete.folder = Die Gruppe und die {count} Server darin werden entfernt, samt ihrer gespeicherten Passwörter.
-sites.load_failed = Die gespeicherten Server konnten nicht gelesen werden: {detail}
 sites.save_failed = Die Server konnten nicht gespeichert werden: {detail}
 sites.invalid.timeout = Das Verbindungs-Timeout muss eine Zahl von 0 bis 3600 Sekunden sein.
 sites.invalid.keepalive = Der Keep-alive-Abstand muss eine Zahl von 0 bis 3600 Sekunden sein.
