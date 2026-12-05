@@ -16,6 +16,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: without the CA certificates of the system, connections over TLS (FTPS, WebDAV over HTTPS, S3) failed even for certificates you had trusted. Trusted and remembered certificates now work there too; other certificates are shown for confirmation as unknown.
 - The `.rpm` marks the license texts as licenses, so they stay installed on systems that skip documentation.
+- WebDAV and S3: names that contain a backslash, such as `a\b.txt`, were shown shortened to the part after the backslash, and actions on such an entry could hit another file. They are now shown and used in full.
 
 ### Deutsch
 
@@ -27,6 +28,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: Ohne die CA-Zertifikate des Systems scheiterten Verbindungen über TLS (FTPS, WebDAV über HTTPS, S3) auch bei Zertifikaten, die du bestätigt hattest. Bestätigte und gespeicherte Zertifikate funktionieren dort jetzt auch; andere Zertifikate werden wie unbekannte zur Bestätigung angezeigt.
 - Das `.rpm` kennzeichnet die Lizenztexte als Lizenzen, sodass sie auch auf Systemen installiert bleiben, die keine Dokumentation installieren.
+- WebDAV und S3: Namen mit einem Backslash, etwa `a\b.txt`, wurden auf den Teil nach dem Backslash gekürzt angezeigt, und Aktionen auf einem solchen Eintrag konnten eine andere Datei treffen. Sie werden jetzt vollständig angezeigt und verwendet.
 
 ## [0.7.5] - 2026-12-04
 
