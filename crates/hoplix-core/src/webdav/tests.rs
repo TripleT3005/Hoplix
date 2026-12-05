@@ -446,8 +446,16 @@ fn targets(server: &Mock) -> Vec<String> {
         .collect()
 }
 
+fn sent_basic(server: &Mock) -> bool {
+    server.requests().iter().any(|request| {
+        request
+            .header("authorization")
+            .is_some_and(|value| value.starts_with("Basic "))
+    })
+}
+
 #[tokio::test]
-async fn folders_with_basic_below_a_digest_root_sign_in_again() {
+async fn folders_with_basic_below_a_digest_root_are_refused_without_tls() {
     let password = test_password();
     let server = mixed_server(password.clone()).await;
     let file_system = connect_with(&server, "/", password)
@@ -457,48 +465,37 @@ async fn folders_with_basic_below_a_digest_root_sign_in_again() {
         file_system
             .list("/basic")
             .await
-            .map(|entries| entries.len()),
-        Ok(0)
+            .map(|entries| entries.len())
+            .map_err(|error| error.kind()),
+        Err(ErrorKind::AuthenticationFailed)
     );
-    let requests = server.requests();
-    assert_eq!(targets(&server), ["/", "/", "/basic/", "/basic/"]);
-    assert!(
-        requests[3]
-            .header("authorization")
-            .is_some_and(|value| value.starts_with("Basic "))
-    );
+    assert_eq!(targets(&server), ["/", "/", "/basic/"]);
+    assert!(!sent_basic(&server));
     assert_eq!(
         file_system.list("/").await.map(|entries| entries.len()),
         Ok(0)
     );
-    assert_eq!(server.requests().len(), 6);
 }
 
 #[tokio::test]
-async fn uploads_below_a_digest_root_switch_to_basic() {
+async fn uploads_below_a_digest_root_do_not_send_basic_without_tls() {
     let password = test_password();
     let server = mixed_server(password.clone()).await;
     let file_system = connect_with(&server, "/", password)
         .await
         .expect("connected");
-    let mut writer = file_system
-        .open_write("/basic/a.txt", 0)
-        .await
-        .expect("opened");
-    writer.write_all(b"hello").await.expect("written");
-    writer.shutdown().await.expect("finished");
-    let puts: Vec<Recorded> = server
-        .requests()
-        .into_iter()
-        .filter(|request| request.method == "PUT")
-        .collect();
-    assert_eq!(puts.len(), 1);
-    assert!(
-        puts[0]
-            .header("authorization")
-            .is_some_and(|value| value.starts_with("Basic "))
-    );
-    assert_eq!(puts[0].body, b"hello");
+    let uploaded = async {
+        let mut writer = file_system
+            .open_write("/basic/a.txt", 0)
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        writer.write_all(b"hello").await?;
+        writer.shutdown().await?;
+        Ok::<(), std::io::Error>(())
+    }
+    .await;
+    assert!(uploaded.is_err());
+    assert!(!sent_basic(&server));
 }
 
 #[tokio::test]
@@ -539,7 +536,7 @@ async fn wrong_passwords_in_the_same_realm_fail_without_extra_rounds() {
     let file_system = connect_with(&server, "/", wrong).await.expect("connected");
     let error = file_system.list("/basic").await.expect_err("listed");
     assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
-    assert_eq!(targets(&server), ["/", "/", "/basic/", "/basic/"]);
+    assert_eq!(targets(&server), ["/", "/", "/basic/"]);
 }
 
 #[tokio::test]
