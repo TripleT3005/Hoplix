@@ -262,6 +262,34 @@ fn delete_asks_for_confirmation() {
 }
 
 #[test]
+fn clicking_outside_keeps_dialogs_whose_cancelling_has_consequences() {
+    let mut harness = with_files("dialog-outside-kept", &["a.txt"]);
+    let host_key = Dialog::HostKey {
+        fingerprint: "SHA256:demo".to_string(),
+        certificate: false,
+        host: "files.example.test".to_string(),
+        jump: false,
+        relay: false,
+        address: hoplix_core::HostAddress::new("files.example.test", 22),
+        upload: None,
+    };
+    harness.app.dialog = Some(host_key.clone());
+    harness.click_at(Point::new(10.0, 990.0));
+    assert_eq!(harness.app.dialog, Some(host_key));
+
+    let busy = Dialog::MasterPassword {
+        mode: crate::app::MasterMode::Unlock,
+        password: String::new(),
+        confirm: String::new(),
+        error: None,
+        busy: true,
+    };
+    harness.app.dialog = Some(busy.clone());
+    harness.click_at(Point::new(10.0, 990.0));
+    assert_eq!(harness.app.dialog, Some(busy));
+}
+
+#[test]
 fn clicking_outside_a_dialog_cancels_it() {
     let mut harness = with_files("dialog-outside", &["a.txt"]);
     harness.click("New folder");
