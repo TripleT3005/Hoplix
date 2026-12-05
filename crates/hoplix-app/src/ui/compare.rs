@@ -302,7 +302,7 @@ fn summary<'a>(app: &'a Hoplix, dialog: &SyncDialog, plan: &SyncPlan) -> Element
     let summary = plan.summary();
     let remote = |id| {
         app.tab_by_id(id)
-            .is_some_and(|tab| tab.file_system.label().is_some())
+            .is_some_and(|tab| tab.file_system.is_remote())
     };
     let (left_remote, right_remote) = (remote(dialog.left), remote(dialog.right));
     let copy_line = |count: usize, bytes: u64, to_remote: bool, from_remote: bool, name: &str| {

@@ -28,6 +28,7 @@ pub const CONFIRM_INPUT: &str = "exchange-confirm";
 pub struct ExportDialog {
     pub scope: ExportScope,
     pub path: String,
+    pub replaces_file: bool,
     pub include_passwords: bool,
     pub password: String,
     pub confirm: String,
@@ -132,9 +133,11 @@ impl Hoplix {
                     Some(SiteSelection::Folder(folder)) => ExportScope::Folder(folder.clone()),
                     None => ExportScope::All,
                 };
+                let path = default_path();
                 self.dialog = Some(Dialog::ExportSites(Box::new(ExportDialog {
                     scope,
-                    path: default_path(),
+                    replaces_file: is_file(&path),
+                    path,
                     include_passwords: false,
                     password: String::new(),
                     confirm: String::new(),
@@ -170,7 +173,10 @@ impl Hoplix {
             Some(Dialog::ExportSites(dialog)) => {
                 match field {
                     ExchangeMessage::Scope(scope) => dialog.scope = scope,
-                    ExchangeMessage::Path(path) => dialog.path = path,
+                    ExchangeMessage::Path(path) => {
+                        dialog.replaces_file = is_file(&path);
+                        dialog.path = path;
+                    }
                     ExchangeMessage::IncludePasswords(include) => {
                         dialog.include_passwords = include;
                         if !include {
@@ -447,6 +453,10 @@ pub fn clean_path(path: &str) -> String {
     path.trim().trim_matches('"').to_string()
 }
 
+fn is_file(path: &str) -> bool {
+    Path::new(&clean_path(path)).is_file()
+}
+
 pub fn default_path() -> String {
     documents_folder()
         .join(EXPORT_FILE_NAME)
@@ -567,6 +577,7 @@ mod tests {
         let mut export = ExportDialog {
             scope: ExportScope::All,
             path: " ".to_string(),
+            replaces_file: false,
             include_passwords: false,
             password: String::new(),
             confirm: String::new(),

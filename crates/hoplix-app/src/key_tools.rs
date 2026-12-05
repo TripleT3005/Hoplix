@@ -54,6 +54,7 @@ pub struct KeyGenDialog {
     pub busy: bool,
     pub error: Option<Error>,
     pub generated: Option<GeneratedKey>,
+    existing: Vec<PathBuf>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -97,12 +98,17 @@ impl KeyGenDialog {
         Path::new(clean(&self.folder)).join(clean(&self.name))
     }
 
-    pub fn existing_files(&self) -> Vec<PathBuf> {
-        if self.has_location() {
+    pub fn existing_files(&self) -> &[PathBuf] {
+        &self.existing
+    }
+
+    // The view asks on every redraw, so the files are only looked up when the location changes.
+    fn find_existing_files(&mut self) {
+        self.existing = if self.has_location() {
             existing_key_files(&self.private_path())
         } else {
             Vec::new()
-        }
+        };
     }
 
     pub fn passphrases_differ(&self) -> bool {
@@ -330,6 +336,7 @@ impl Hoplix {
             busy: false,
             error: None,
             generated: None,
+            existing: Vec::new(),
         })));
         Task::batch([self.resolve_key_home(), ui::focus_id(KEY_NAME_INPUT)])
     }
@@ -344,7 +351,10 @@ impl Hoplix {
             _ => String::new(),
         };
         match &mut self.dialog {
-            Some(Dialog::KeyGen(dialog)) if dialog.folder.is_empty() => dialog.folder = folder,
+            Some(Dialog::KeyGen(dialog)) if dialog.folder.is_empty() => {
+                dialog.folder = folder;
+                dialog.find_existing_files();
+            }
             Some(Dialog::CopyId(dialog)) if dialog.public_path.is_empty() => {
                 let name = key_file_name(&label);
                 let public = public_key_path(&Path::new(&folder).join(name));
@@ -359,8 +369,14 @@ impl Hoplix {
         match &mut self.dialog {
             Some(Dialog::KeyGen(dialog)) if dialog.generated.is_none() => {
                 match field {
-                    KeyMessage::Folder(folder) => dialog.folder = folder,
-                    KeyMessage::Name(name) => dialog.name = name,
+                    KeyMessage::Folder(folder) => {
+                        dialog.folder = folder;
+                        dialog.find_existing_files();
+                    }
+                    KeyMessage::Name(name) => {
+                        dialog.name = name;
+                        dialog.find_existing_files();
+                    }
                     KeyMessage::Comment(comment) => dialog.comment = comment,
                     KeyMessage::Passphrase(passphrase) => dialog.passphrase = passphrase,
                     KeyMessage::Confirm(confirm) => dialog.confirm = confirm,
@@ -407,6 +423,7 @@ impl Hoplix {
             if let Some(folder) = folder {
                 dialog.folder = folder;
                 dialog.error = None;
+                dialog.find_existing_files();
             }
             self.dialog = Some(Dialog::KeyGen(dialog));
         }
@@ -481,7 +498,10 @@ impl Hoplix {
                     self.edit_key_form(target, Field::KeyPath(private));
                 }
             }
-            Err(error) => dialog.error = Some(error),
+            Err(error) => {
+                dialog.find_existing_files();
+                dialog.error = Some(error);
+            }
         }
     }
 
@@ -690,6 +710,7 @@ mod tests {
             busy: false,
             error: None,
             generated: None,
+            existing: Vec::new(),
         }
     }
 
@@ -712,6 +733,8 @@ mod tests {
         assert!(form.can_confirm());
         std::fs::create_dir_all(&folder).expect("creating failed");
         std::fs::write(folder.join("hoplix_demo_ed25519.pub"), "demo").expect("writing failed");
+        assert!(form.can_confirm());
+        form.find_existing_files();
         assert_eq!(form.existing_files().len(), 1);
         assert!(!form.can_confirm());
         form.overwrite = true;
