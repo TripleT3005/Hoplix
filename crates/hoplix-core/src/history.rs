@@ -212,10 +212,11 @@ impl History {
         text
     }
 
-    pub fn load(directory: &Path, limit: usize) -> Self {
+    pub fn load(directory: &Path, limit: usize) -> io::Result<Self> {
         match fs::read(directory.join(HISTORY_FILE)) {
-            Ok(bytes) => Self::parse(&String::from_utf8_lossy(&bytes), limit),
-            Err(_) => Self::new(limit),
+            Ok(bytes) => Ok(Self::parse(&String::from_utf8_lossy(&bytes), limit)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::new(limit)),
+            Err(error) => Err(error),
         }
     }
 
@@ -372,9 +373,12 @@ mod tests {
             history.push(entry(index as u64, result));
         }
         history.save(&directory).expect("saving failed");
-        let loaded = History::load(&directory, 10);
+        let loaded = History::load(&directory, 10).expect("loading failed");
         assert_eq!(loaded, history);
-        assert_eq!(History::load(&directory, 2).len(), 2);
+        assert_eq!(
+            History::load(&directory, 2).expect("loading failed").len(),
+            2
+        );
         assert_eq!(loaded.filtered(Some(HistoryResult::Failed)).len(), 1);
         assert_eq!(loaded.filtered(None).len(), 4);
         let broken = History::parse(
@@ -388,6 +392,19 @@ mod tests {
         );
         History::new(5).save(&directory).expect("saving failed");
         assert!(!directory.join(HISTORY_FILE).exists());
+        assert!(
+            History::load(&directory, 5)
+                .expect("loading failed")
+                .is_empty()
+        );
+        fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn unreadable_history_is_an_error() {
+        let directory = temporary_directory("history", "unreadable");
+        fs::create_dir_all(directory.join(HISTORY_FILE)).expect("creating failed");
+        assert!(History::load(&directory, 5).is_err());
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 

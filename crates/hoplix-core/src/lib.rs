@@ -119,7 +119,7 @@ pub use site_export::{
 };
 pub use site_route::{SiteJump, SiteProxy};
 pub use sites::{
-    MAX_SITE_TRANSFERS, SITES_FILE, Site, SiteAuth, SiteList, new_id, normalize_folder,
+    KnownSites, MAX_SITE_TRANSFERS, SITES_FILE, Site, SiteAuth, SiteList, new_id, normalize_folder,
 };
 pub use ssh::{SERVER_CLOSED, auto_reconnect, fingerprint, set_auto_reconnect};
 pub use ssh_agent::{AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED};
