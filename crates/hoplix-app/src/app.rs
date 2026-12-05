@@ -2,14 +2,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use hoplix_core::{
-    Bookmarks, BoxFuture, Conflict, ConflictDecision, ConnectionOptions, ConnectionParams, Entry,
-    Error, ErrorKind, FileSystem, HostAddress, HostKeyTrust, JobId, JobSnapshot, Keyring,
-    LocalFileSystem, Moved, RecentList, Route, SecretBackend, SharedPrompter, SiteList, SortKey,
-    SortOrder, TransferEvent, TransferQueue, TrustStore, Vault, config_dir, is_valid_name,
-    remove_recursive, sort_entries,
+    BOOKMARKS_FILE, Bookmarks, BoxFuture, Conflict, ConflictDecision, ConnectionOptions,
+    ConnectionParams, Entry, Error, ErrorKind, FileSystem, HostAddress, HostKeyTrust, JobId,
+    JobSnapshot, Keyring, KnownSites, LocalFileSystem, Moved, RecentList, Route, SITES_FILE,
+    SecretBackend, SharedPrompter, SiteList, SortKey, SortOrder, TransferEvent, TransferQueue,
+    TrustStore, Vault, config_dir, is_valid_name, remove_recursive, sort_entries,
 };
 use iced::keyboard::{Key, Modifiers};
 use iced::theme::Mode;
@@ -51,6 +51,7 @@ use crate::{
 mod connections;
 mod dialogs;
 mod session;
+mod storage;
 mod tabs;
 #[cfg(test)]
 mod tests;
@@ -282,6 +283,7 @@ pub enum Message {
     RememberRecent(bool),
     SiteExchange(ExchangeMessage),
     History(HistoryMessage),
+    HistoryScrolled(Viewport),
     List(ListMessage),
     Search(SearchMessage),
     Properties(PropertiesMessage),
@@ -328,6 +330,8 @@ pub struct Hoplix {
     pub dialog: Option<Dialog>,
     pub(crate) parked_dialog: Option<Dialog>,
     pub sites: SiteList,
+    pub(crate) known_sites: KnownSites,
+    pub(crate) unreadable_files: HashSet<&'static str>,
     pub site_selection: Option<SiteSelection>,
     pub site_form: Option<SiteForm>,
     pub secret_backend: SecretBackend,
@@ -341,6 +345,7 @@ pub struct Hoplix {
     pub(crate) conflicts: VecDeque<Conflict>,
     pub(crate) store: QueueStore,
     pub history: HistoryView,
+    pub(crate) history_viewport: Option<Viewport>,
     pub(crate) modifiers: Modifiers,
     pub drag: Option<Drag>,
     pub drop_target: Option<DropTarget>,
@@ -439,7 +444,7 @@ impl Pane {
 
 impl Tab {
     pub(crate) fn is_local(&self) -> bool {
-        self.title.is_none() && self.file_system.label().is_none()
+        self.title.is_none() && !self.file_system.is_remote()
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -481,6 +486,18 @@ impl Tab {
             .iter()
             .map(|entry| self.file_system.join(&self.path, &entry.name))
             .collect()
+    }
+
+    pub fn has_transfer_sources(&self) -> bool {
+        match &self.search {
+            Some(results) => results
+                .selected
+                .is_some_and(|index| index < results.hits.len()),
+            None => self
+                .selection
+                .iter()
+                .any(|index| *index < self.entries.len()),
+        }
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -554,22 +571,17 @@ impl Hoplix {
         app.apply_transfer_settings();
         app.languages = languages;
         app.strings = strings;
-        if let Some(directory) = &app.config_dir {
-            match SiteList::load(directory) {
-                Ok(sites) => app.sites = sites,
-                Err(error) => {
-                    app.notice = Some(
-                        app.strings
-                            .format("sites.load_failed", &[("detail", &error.to_string())]),
-                    );
-                }
-            }
+        if let Some(directory) = app.config_dir.clone() {
+            let sites = SiteList::load(&directory);
+            app.sites = app.loaded(SITES_FILE, sites);
+            app.known_sites = app.sites.known();
         }
         app.load_recent();
         app.load_history();
         app.restore_queue();
-        if let Some(directory) = &app.config_dir {
-            app.bookmarks = Bookmarks::load(directory).unwrap_or_default();
+        if let Some(directory) = app.config_dir.clone() {
+            let bookmarks = Bookmarks::load(&directory);
+            app.bookmarks = app.loaded(BOOKMARKS_FILE, bookmarks);
         }
         let session = app
             .config_dir
@@ -603,6 +615,8 @@ impl Hoplix {
             dialog: None,
             parked_dialog: None,
             sites: SiteList::default(),
+            known_sites: KnownSites::default(),
+            unreadable_files: HashSet::new(),
             site_selection: None,
             site_form: None,
             secret_backend,
@@ -616,6 +630,7 @@ impl Hoplix {
             conflicts: VecDeque::new(),
             store: QueueStore::default(),
             history: HistoryView::default(),
+            history_viewport: None,
             modifiers: Modifiers::default(),
             drag: None,
             drop_target: None,
@@ -873,6 +888,7 @@ impl Hoplix {
             Message::Edit(message) => return self.update_edits(message),
             Message::SiteExchange(message) => return self.update_exchange(message),
             Message::History(message) => return self.update_history(message),
+            Message::HistoryScrolled(viewport) => self.history_viewport = Some(viewport),
             message @ (Message::RecentSelected(_)
             | Message::RecentRemoved(_)
             | Message::RecentCleared
@@ -906,7 +922,9 @@ impl Hoplix {
             self.focused_pane = pane;
         }
         let modifiers = self.modifiers;
-        let visible = self.tab_by_id(id).and_then(|tab| self.visible_indices(tab));
+        let visible = matches!(message, TabMessage::Select(_))
+            .then(|| self.tab_by_id(id).and_then(|tab| self.visible_indices(tab)))
+            .flatten();
         let Some(tab) = self.tab_mut(id) else {
             return Task::none();
         };
@@ -915,7 +933,8 @@ impl Hoplix {
                 tab.cursor = Some(index);
                 let collapse = transfers::select(tab, index, modifiers);
                 if let Some(visible) = &visible {
-                    tab.selection.retain(|item| visible.contains(item));
+                    tab.selection
+                        .retain(|item| visible.binary_search(item).is_ok());
                 }
                 self.drag = Some(Drag::new(id, collapse));
             }

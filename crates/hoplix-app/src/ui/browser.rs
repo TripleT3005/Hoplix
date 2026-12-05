@@ -265,10 +265,21 @@ fn toolbar<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
 fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Message> {
     let strings = &app.strings;
     let id = tab.id;
+    if tab.state == LoadState::Disconnected {
+        let message = column![
+            text(strings.get("session.disconnected")).size(15),
+            button(text(strings.get("session.reconnect")))
+                .style(theme::primary_button)
+                .on_press(Message::Reconnect(id)),
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center);
+        return container(message).center(Length::Fill).into();
+    }
     let ready = !tab.path.is_empty() && tab.state != LoadState::Loading;
     let has_single = ready && tab.selected_entry().is_some();
     let has_any = ready && !tab.selection.is_empty();
-    let can_transfer = ready && !tab.transfer_sources().is_empty();
+    let can_transfer = ready && tab.has_transfer_sources();
     let has_file = ready
         && tab
             .selected_entry()
@@ -350,17 +361,6 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
     })
     .height(Length::Shrink);
 
-    if tab.state == LoadState::Disconnected {
-        let message = column![
-            text(strings.get("session.disconnected")).size(15),
-            button(text(strings.get("session.reconnect")))
-                .style(theme::primary_button)
-                .on_press(Message::Reconnect(id)),
-        ]
-        .spacing(12)
-        .align_x(Alignment::Center);
-        return container(message).center(Length::Fill).into();
-    }
     let mut content = column![toolbar(app, tab), actions].spacing(6).padding(4);
     if let LoadState::Failed(error) = &tab.state {
         content = content.push(ui::notice(ui::error_text(strings, error)));
@@ -690,7 +690,7 @@ fn entry_list<'a>(
     let style = RowStyle {
         separator: strings.get("number.decimal_separator"),
         date_pattern: strings.get("date.format"),
-        directory_marker: if tab.file_system.label().is_some() {
+        directory_marker: if tab.file_system.is_remote() {
             '/'
         } else {
             std::path::MAIN_SEPARATOR

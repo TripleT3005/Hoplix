@@ -588,7 +588,7 @@ impl Hoplix {
                 .filter(|item| {
                     visible
                         .as_ref()
-                        .is_none_or(|visible| visible.contains(item))
+                        .is_none_or(|visible| visible.binary_search(item).is_ok())
                 })
                 .collect();
             tab.anchor = Some(anchor);
