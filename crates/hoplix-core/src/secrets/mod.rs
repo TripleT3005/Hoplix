@@ -23,12 +23,6 @@ pub enum SecretBackend {
     Vault,
 }
 
-#[derive(Debug, Clone)]
-pub enum SecretStore {
-    Keyring(Keyring),
-    Vault(Vault),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SecretSlot {
     Site,
@@ -113,38 +107,6 @@ impl SecretSlot {
                 .strip_prefix("jump/")
                 .and_then(|hop| hop.parse().ok())
                 .map(Self::Jump),
-        }
-    }
-}
-
-// Stores
-
-impl SecretStore {
-    pub fn backend(&self) -> SecretBackend {
-        match self {
-            Self::Keyring(_) => SecretBackend::Keyring,
-            Self::Vault(_) => SecretBackend::Vault,
-        }
-    }
-
-    pub async fn get(&self, name: &str) -> Result<Option<String>> {
-        match self {
-            Self::Keyring(keyring) => keyring.get(name).await,
-            Self::Vault(vault) => vault.get(name),
-        }
-    }
-
-    pub async fn set(&mut self, name: &str, secret: &str) -> Result<()> {
-        match self {
-            Self::Keyring(keyring) => keyring.set(name, secret).await,
-            Self::Vault(vault) => vault.set(name, secret),
-        }
-    }
-
-    pub async fn delete(&mut self, name: &str) -> Result<()> {
-        match self {
-            Self::Keyring(keyring) => keyring.delete(name).await,
-            Self::Vault(vault) => vault.delete(name).map(|_| ()),
         }
     }
 }
@@ -256,28 +218,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("creating failed");
         assert_eq!(SecretBackend::detect(&directory), SecretBackend::Keyring);
-        let vault =
-            Vault::create_with_iterations(&directory, &test_password(), 1_000).expect("created");
+        Vault::create_with_iterations(&directory, &test_password(), 1_000).expect("created");
         assert_eq!(SecretBackend::detect(&directory), SecretBackend::Vault);
-        assert_eq!(SecretStore::Vault(vault).backend(), SecretBackend::Vault);
-        std::fs::remove_dir_all(directory).expect("cleaning up failed");
-    }
-
-    #[tokio::test]
-    async fn vault_stores_behave_like_keyrings() {
-        let directory = std::env::temp_dir().join(format!("hoplix-store-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("creating failed");
-        let vault =
-            Vault::create_with_iterations(&directory, &test_password(), 1_000).expect("created");
-        let mut store = SecretStore::Vault(vault);
-        store.set("site/a", "alpha").await.expect("stored");
-        assert_eq!(
-            store.get("site/a").await.expect("read").as_deref(),
-            Some("alpha")
-        );
-        store.delete("site/a").await.expect("deleted");
-        assert_eq!(store.get("site/a").await.expect("read"), None);
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 

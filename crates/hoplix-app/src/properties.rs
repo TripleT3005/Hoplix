@@ -163,9 +163,7 @@ impl Hoplix {
                 let counted = path.clone();
                 let (task, handle) = Task::perform(
                     async move { folder_size(file_system, &path).await },
-                    move |size| {
-                        Message::Properties(PropertiesMessage::Counted(counted.clone(), size))
-                    },
+                    move |size| Message::Properties(PropertiesMessage::Counted(counted, size)),
                 )
                 .abortable();
                 self.stop_properties_task();

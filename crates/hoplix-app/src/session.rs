@@ -16,8 +16,7 @@ use crate::preview::{
 
 pub const SESSION_FILE: &str = "session.conf";
 const TAB_SECTION: &str = "tab";
-const MIN_WIDTH: f32 = 640.0;
-const MIN_HEIGHT: f32 = 400.0;
+pub const MIN_WINDOW_SIZE: iced::Size = iced::Size::new(640.0, 400.0);
 
 // Types
 
@@ -259,8 +258,8 @@ fn window_from(section: &Section) -> Option<WindowState> {
         return None;
     }
     Some(WindowState {
-        width: width.max(MIN_WIDTH),
-        height: height.max(MIN_HEIGHT),
+        width: width.max(MIN_WINDOW_SIZE.width),
+        height: height.max(MIN_WINDOW_SIZE.height),
         x: number::<f32>(section, "window.x").filter(|x| x.is_finite()),
         y: number::<f32>(section, "window.y").filter(|y| y.is_finite()),
         maximized: section.get("window.maximized") == Some("true"),
@@ -351,7 +350,10 @@ mod tests {
         assert_eq!(parsed.tabs[0].origin, TabOrigin::Local);
         let tiny = Session::parse("window.width = 10\nwindow.height = 20\n");
         let window = tiny.window.expect("window missing");
-        assert_eq!((window.width, window.height), (MIN_WIDTH, MIN_HEIGHT));
+        assert_eq!(
+            (window.width, window.height),
+            (MIN_WINDOW_SIZE.width, MIN_WINDOW_SIZE.height)
+        );
         let preview = Session::parse("preview.open = true\npreview.width = 5\n").preview;
         assert_eq!(
             preview,
