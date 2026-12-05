@@ -23,14 +23,12 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - If changing the master password failed while saving, `secrets.vault` could afterwards be saved with the new password although the change was reported as failed. The old password now stays valid.
 - Settings, sites, bookmarks, saved passwords and the other lists Hoplix keeps are written to disk completely before they replace the previous version, so a power failure or crash right after saving no longer leaves an empty or partly written file.
 - S3: uploads of larger files failed on slow connections, and renaming or moving large objects could fail, because the connection timeout (30 seconds by default) limited each whole request. It now only applies to connecting and to pauses in which no data flows.
+- Values that start or end with spaces, such as passwords in exported site lists, local folders of sites or paths of unfinished transfers, are now saved exactly. Before, these spaces were lost when the file was read again.
 
 #### Security
 
 - Linux: settings, sites, bookmarks, recent connections, the transfer lists, the encrypted `secrets.vault` and exported site lists are now saved readable only by your user account.
 - SCP: when the size of an upload is not known in advance, the temporary copy is now readable only by you and gets an unpredictable name, so other users of the same computer cannot read it.
-
-#### Security
-
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
 
 ### Deutsch
@@ -50,14 +48,12 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Scheiterte das Ändern des Master-Passworts beim Speichern, konnte `secrets.vault` danach mit dem neuen Passwort gespeichert werden, obwohl die Änderung als gescheitert gemeldet wurde. Das alte Passwort bleibt jetzt gültig.
 - Einstellungen, Server, Lesezeichen, gespeicherte Passwörter und die übrigen Listen von Hoplix werden vollständig auf den Datenträger geschrieben, bevor sie die vorherige Fassung ersetzen. Ein Stromausfall oder Absturz direkt nach dem Speichern hinterlässt so keine leere oder halb geschriebene Datei mehr.
 - S3: Uploads größerer Dateien scheiterten bei langsamen Verbindungen, und Umbenennen oder Verschieben großer Objekte konnte scheitern, weil das Verbindungs-Timeout (standardmäßig 30 Sekunden) jede ganze Anfrage begrenzte. Es gilt jetzt nur noch für den Verbindungsaufbau und für Pausen, in denen keine Daten fließen.
+- Werte, die mit Leerzeichen beginnen oder enden, etwa Passwörter in exportierten Serverlisten, lokale Ordner von Servern oder Pfade unfertiger Übertragungen, werden jetzt genau gespeichert. Bisher gingen diese Leerzeichen beim erneuten Einlesen verloren.
 
 #### Sicherheit
 
 - Linux: Einstellungen, Server, Lesezeichen, letzte Verbindungen, die Übertragungslisten, die verschlüsselte `secrets.vault` und exportierte Serverlisten werden jetzt nur für dein Benutzerkonto lesbar gespeichert.
 - SCP: Ist die Größe eines Uploads vorher nicht bekannt, ist die Zwischenkopie jetzt nur für dich lesbar und hat einen nicht vorhersagbaren Namen, sodass andere Benutzer desselben Computers sie nicht lesen können.
-
-#### Sicherheit
-
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.
 
 ## [0.7.5] - 2026-12-04

@@ -89,6 +89,13 @@ fn unescape(value: &str) -> String {
         match chars.next() {
             Some('n') => result.push('\n'),
             Some('\\') => result.push('\\'),
+            Some('u') => match unicode_escape(chars.as_str()) {
+                Some((code, rest)) => {
+                    result.push(code);
+                    chars = rest.chars();
+                }
+                None => result.push_str("\\u"),
+            },
             Some(other) => {
                 result.push('\\');
                 result.push(other);
@@ -99,8 +106,36 @@ fn unescape(value: &str) -> String {
     result
 }
 
+// Parsing trims each line, so leading and trailing whitespace is written as \u{..}.
+// Older files never contain that sequence because backslashes were always doubled.
 fn escape(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('\n', "\\n")
+    let inner = value.trim();
+    let start = value.len() - value.trim_start().len();
+    let mut result = String::with_capacity(value.len());
+    for c in value[..start].chars() {
+        push_whitespace(&mut result, c);
+    }
+    result.push_str(&inner.replace('\\', "\\\\").replace('\n', "\\n"));
+    for c in value[start + inner.len()..].chars() {
+        push_whitespace(&mut result, c);
+    }
+    result
+}
+
+fn push_whitespace(result: &mut String, c: char) {
+    if c == '\n' {
+        result.push_str("\\n");
+    } else {
+        result.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+    }
+}
+
+fn unicode_escape(rest: &str) -> Option<(char, &str)> {
+    let (hex, rest) = rest.strip_prefix('{')?.split_once('}')?;
+    let code = u32::from_str_radix(hex, 16)
+        .ok()
+        .filter(|_| (1..=6).contains(&hex.len()))?;
+    Some((char::from_u32(code)?, rest))
 }
 
 #[cfg(test)]
@@ -126,6 +161,43 @@ mod tests {
         let parsed = parse(&write(&pairs));
         assert_eq!(parsed[0], ("a".to_string(), "line\nbreak".to_string()));
         assert_eq!(parsed[1], ("b".to_string(), "C:\\x".to_string()));
+    }
+
+    #[test]
+    fn surrounding_whitespace_round_trips() {
+        let values = [
+            " password ",
+            "\tpath\\ ",
+            "  ",
+            "\n line \n",
+            "\u{a0}x\u{3000}",
+            "",
+            "C:\\users\\u{20}",
+        ];
+        let pairs: Vec<(&str, String)> = values
+            .iter()
+            .map(|value| ("key", (*value).to_string()))
+            .collect();
+        let text = write(&pairs);
+        assert!(text.contains("key = \\u{20}password\\u{20}\n"));
+        let parsed: Vec<String> = parse(&text).into_iter().map(|(_, value)| value).collect();
+        assert_eq!(parsed, values);
+    }
+
+    #[test]
+    fn older_files_keep_their_meaning() {
+        let text = "a = C:\\\\users\\\\u{20}\nb = \\u{zz} \\u{110000} \\u{} \\u{20\nc = \\x\n";
+        assert_eq!(
+            parse(text),
+            [
+                ("a".to_string(), "C:\\users\\u{20}".to_string()),
+                (
+                    "b".to_string(),
+                    "\\u{zz} \\u{110000} \\u{} \\u{20".to_string()
+                ),
+                ("c".to_string(), "\\x".to_string()),
+            ]
+        );
     }
 
     #[test]
