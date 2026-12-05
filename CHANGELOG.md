@@ -24,6 +24,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Settings, sites, bookmarks, saved passwords and the other lists Hoplix keeps are written to disk completely before they replace the previous version, so a power failure or crash right after saving no longer leaves an empty or partly written file.
 - S3: uploads of larger files failed on slow connections, and renaming or moving large objects could fail, because the connection timeout (30 seconds by default) limited each whole request. It now only applies to connecting and to pauses in which no data flows.
 - Values that start or end with spaces, such as passwords in exported site lists, local folders of sites or paths of unfinished transfers, are now saved exactly. Before, these spaces were lost when the file was read again.
+- WebDAV and S3: names that contain a backslash, such as `a\b.txt`, were shown shortened to the part after the backslash, and actions on such an entry could hit another file. They are now shown and used in full.
 
 #### Security
 
@@ -49,6 +50,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Einstellungen, Server, Lesezeichen, gespeicherte Passwörter und die übrigen Listen von Hoplix werden vollständig auf den Datenträger geschrieben, bevor sie die vorherige Fassung ersetzen. Ein Stromausfall oder Absturz direkt nach dem Speichern hinterlässt so keine leere oder halb geschriebene Datei mehr.
 - S3: Uploads größerer Dateien scheiterten bei langsamen Verbindungen, und Umbenennen oder Verschieben großer Objekte konnte scheitern, weil das Verbindungs-Timeout (standardmäßig 30 Sekunden) jede ganze Anfrage begrenzte. Es gilt jetzt nur noch für den Verbindungsaufbau und für Pausen, in denen keine Daten fließen.
 - Werte, die mit Leerzeichen beginnen oder enden, etwa Passwörter in exportierten Serverlisten, lokale Ordner von Servern oder Pfade unfertiger Übertragungen, werden jetzt genau gespeichert. Bisher gingen diese Leerzeichen beim erneuten Einlesen verloren.
+- WebDAV und S3: Namen mit einem Backslash, etwa `a\b.txt`, wurden auf den Teil nach dem Backslash gekürzt angezeigt, und Aktionen auf einem solchen Eintrag konnten eine andere Datei treffen. Sie werden jetzt vollständig angezeigt und verwendet.
 
 #### Sicherheit
 
