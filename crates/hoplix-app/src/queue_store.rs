@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hoplix_core::{
-    ExportLabels, FileSystem, History, HistoryEntry, HistoryResult, JobId, JobOptions, JobSnapshot,
-    JobStatus, Location, RecentConnection, SavedJob, SavedQueue, SiteLimit, TransferDirection,
-    TransferRequest, Verification, to_csv, to_plain_text,
+    ExportLabels, FileSystem, HISTORY_FILE, History, HistoryEntry, HistoryResult, JobId,
+    JobOptions, JobSnapshot, JobStatus, Location, QUEUE_FILE, RecentConnection, SavedJob,
+    SavedQueue, SiteLimit, TransferDirection, TransferRequest, Verification, to_csv, to_plain_text,
 };
 use iced::{Subscription, Task};
 
@@ -164,7 +164,8 @@ impl Hoplix {
         if !self.settings.restore_transfers {
             return;
         }
-        for job in SavedQueue::load(&directory).jobs {
+        let queue = SavedQueue::load(&directory);
+        for job in self.loaded(QUEUE_FILE, queue).jobs {
             self.restore_job(job);
         }
         self.transfer_jobs = self.transfers.snapshots();
@@ -360,13 +361,13 @@ impl Hoplix {
         self.store.last_save = Some(Instant::now());
         let queue = self.saved_queue();
         let text = queue.to_text();
-        if self.store.saved.as_deref() != Some(text.as_str()) {
+        if self.store.saved.as_deref() != Some(text.as_str()) && !self.is_unreadable(QUEUE_FILE) {
             match queue.save(&directory) {
                 Ok(()) => self.store.saved = Some(text),
                 Err(error) => self.report_store_error(&error),
             }
         }
-        if self.store.history_dirty {
+        if self.store.history_dirty && !self.is_unreadable(HISTORY_FILE) {
             match self.history.history.save(&directory) {
                 Ok(()) => self.store.history_dirty = false,
                 Err(error) => self.report_store_error(&error),
@@ -390,9 +391,13 @@ impl Hoplix {
     // History
 
     pub(crate) fn load_history(&mut self) {
-        self.history.history = match &self.config_dir {
-            Some(directory) => History::load(directory, self.settings.history_limit),
-            None => History::new(self.settings.history_limit),
+        let limit = self.settings.history_limit;
+        self.history.history = match self.config_dir.clone() {
+            Some(directory) => {
+                let history = History::load(&directory, limit);
+                self.loaded(HISTORY_FILE, history)
+            }
+            None => History::new(limit),
         };
     }
 

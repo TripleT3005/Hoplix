@@ -2,14 +2,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use hoplix_core::{
-    Bookmarks, BoxFuture, Conflict, ConflictDecision, ConnectionOptions, ConnectionParams, Entry,
-    Error, ErrorKind, FileSystem, HostAddress, HostKeyTrust, JobId, JobSnapshot, Keyring,
-    LocalFileSystem, Moved, RecentList, Route, SecretBackend, SharedPrompter, SiteList, SortKey,
-    SortOrder, TransferEvent, TransferQueue, TrustStore, Vault, config_dir, is_valid_name,
-    remove_recursive, sort_entries,
+    BOOKMARKS_FILE, Bookmarks, BoxFuture, Conflict, ConflictDecision, ConnectionOptions,
+    ConnectionParams, Entry, Error, ErrorKind, FileSystem, HostAddress, HostKeyTrust, JobId,
+    JobSnapshot, Keyring, KnownSites, LocalFileSystem, Moved, RecentList, Route, SITES_FILE,
+    SecretBackend, SharedPrompter, SiteList, SortKey, SortOrder, TransferEvent, TransferQueue,
+    TrustStore, Vault, config_dir, is_valid_name, remove_recursive, sort_entries,
 };
 use iced::keyboard::{Key, Modifiers};
 use iced::theme::Mode;
@@ -51,6 +51,7 @@ use crate::{
 mod connections;
 mod dialogs;
 mod session;
+mod storage;
 mod tabs;
 #[cfg(test)]
 mod tests;
@@ -328,6 +329,8 @@ pub struct Hoplix {
     pub dialog: Option<Dialog>,
     pub(crate) parked_dialog: Option<Dialog>,
     pub sites: SiteList,
+    pub(crate) known_sites: KnownSites,
+    pub(crate) unreadable_files: HashSet<&'static str>,
     pub site_selection: Option<SiteSelection>,
     pub site_form: Option<SiteForm>,
     pub secret_backend: SecretBackend,
@@ -554,22 +557,17 @@ impl Hoplix {
         app.apply_transfer_settings();
         app.languages = languages;
         app.strings = strings;
-        if let Some(directory) = &app.config_dir {
-            match SiteList::load(directory) {
-                Ok(sites) => app.sites = sites,
-                Err(error) => {
-                    app.notice = Some(
-                        app.strings
-                            .format("sites.load_failed", &[("detail", &error.to_string())]),
-                    );
-                }
-            }
+        if let Some(directory) = app.config_dir.clone() {
+            let sites = SiteList::load(&directory);
+            app.sites = app.loaded(SITES_FILE, sites);
+            app.known_sites = app.sites.known();
         }
         app.load_recent();
         app.load_history();
         app.restore_queue();
-        if let Some(directory) = &app.config_dir {
-            app.bookmarks = Bookmarks::load(directory).unwrap_or_default();
+        if let Some(directory) = app.config_dir.clone() {
+            let bookmarks = Bookmarks::load(&directory);
+            app.bookmarks = app.loaded(BOOKMARKS_FILE, bookmarks);
         }
         let session = app
             .config_dir
@@ -603,6 +601,8 @@ impl Hoplix {
             dialog: None,
             parked_dialog: None,
             sites: SiteList::default(),
+            known_sites: KnownSites::default(),
+            unreadable_files: HashSet::new(),
             site_selection: None,
             site_form: None,
             secret_backend,
