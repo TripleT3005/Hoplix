@@ -874,6 +874,20 @@ async fn small_files_are_uploaded_read_and_verified() {
 }
 
 #[tokio::test]
+async fn backslashes_belong_to_the_name() {
+    let fake = Fake::new();
+    fake.insert("docs/a\\b.txt", b"abc");
+    fake.insert("docs/b.txt", b"other");
+    let file_system = fake.file_system(true);
+    let entry = file_system
+        .metadata("/docs/a\\b.txt")
+        .await
+        .expect("metadata failed");
+    assert_eq!((entry.name.as_str(), entry.size), ("a\\b.txt", Some(3)));
+    assert_eq!(file_system.file_name("/docs/a\\b.txt"), "a\\b.txt");
+}
+
+#[tokio::test]
 async fn large_files_use_multipart_uploads() {
     let fake = Fake::new();
     let file_system = fake.file_system(true);
