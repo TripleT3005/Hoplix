@@ -15,6 +15,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Comparing and synchronising large folders is faster: the sync dialog stays responsive with many files, and transfers of many small files take less work to show their progress.
 - The transfer history stays smooth with thousands of entries: like the file list, it only builds the rows in view.
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` no longer need the Visual C++ Redistributable, because the C runtime is now built in.
+- `hoplix-cli sync` with many thousand files spends less time keeping track of the finished files.
 
 #### Fixed
 
@@ -49,6 +50,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Adding a key to `authorized_keys` over SCP, WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
 - Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
+- `hoplix-cli watch` kept every finished upload in memory, so a watch running for days used more and more memory and got slower with each upload.
 
 #### Security
 
@@ -70,6 +72,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Vergleichen und Synchronisieren großer Ordner geht schneller: Der Synchronisieren-Dialog bleibt auch bei vielen Dateien flüssig, und Übertragungen vieler kleiner Dateien brauchen weniger Aufwand für die Fortschrittsanzeige.
 - Der Übertragungsverlauf bleibt auch mit Tausenden Einträgen flüssig: Wie die Dateiliste baut er nur die sichtbaren Zeilen auf.
 - Unter Windows brauchen `hoplix.exe` und `hoplix-cli.exe` das Visual C++ Redistributable nicht mehr, weil die C-Laufzeit jetzt eingebaut ist.
+- `hoplix-cli sync` braucht bei vielen Tausend Dateien weniger Zeit, um die fertigen Dateien mitzuzählen.
 
 #### Behoben
 
@@ -104,6 +107,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Beim Hinzufügen eines Schlüssels zu `authorized_keys` über SCP, WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
 - Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
+- `hoplix-cli watch` behielt jeden fertigen Upload im Speicher, sodass ein tagelang laufendes `watch` immer mehr Speicher brauchte und mit jedem Upload langsamer wurde.
 
 #### Sicherheit
 

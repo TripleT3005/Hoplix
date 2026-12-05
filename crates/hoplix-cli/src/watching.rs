@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -149,7 +149,7 @@ pub(crate) async fn watch(
                     Ok(snapshot) => snapshot,
                     Err(error) => break Err(error),
                 };
-                let busy: Vec<&str> = jobs.values().map(String::as_str).collect();
+                let busy: HashSet<&str> = jobs.values().map(String::as_str).collect();
                 let changes = watcher.poll(&snapshot, Instant::now(), |path| {
                     !busy.contains(&path) && hoplix_core::can_read(&root, path)
                 });
@@ -192,17 +192,17 @@ pub(crate) async fn watch(
                     TransferEvent::Updated(job) if jobs.contains_key(&job.id) => {
                         match &job.status {
                             JobStatus::Completed => {
-                                let path = jobs.remove(&job.id).unwrap_or_default();
+                                let path = finish_upload(&queue, &mut jobs, job.id);
                                 uploaded += 1;
                                 println!("uploaded  {path} ({} bytes)", job.transferred);
                             }
                             JobStatus::Failed(error) => {
-                                let path = jobs.remove(&job.id).unwrap_or_default();
+                                let path = finish_upload(&queue, &mut jobs, job.id);
                                 failed += 1;
                                 eprintln!("failed    {path}: {}", describe(error.clone()));
                             }
                             JobStatus::Cancelled => {
-                                let path = jobs.remove(&job.id).unwrap_or_default();
+                                let path = finish_upload(&queue, &mut jobs, job.id);
                                 failed += 1;
                                 eprintln!("failed    {path}: cancelled");
                             }
@@ -239,6 +239,13 @@ pub(crate) async fn watch(
     })
 }
 
+// A watch runs for days, so finished jobs must leave the queue, which keeps every job until
+// it is removed and walks all of them whenever a job starts or ends.
+fn finish_upload(queue: &TransferQueue, jobs: &mut HashMap<JobId, String>, id: JobId) -> String {
+    queue.remove(id);
+    jobs.remove(&id).unwrap_or_default()
+}
+
 fn unfinished_uploads(jobs: HashMap<JobId, String>) -> Vec<String> {
     let mut paths: Vec<String> = jobs.into_values().collect();
     paths.sort();
@@ -265,6 +272,55 @@ mod tests {
         let jobs = HashMap::from([(7, "b/second.txt".to_string()), (3, "a.txt".to_string())]);
         assert_eq!(unfinished_uploads(jobs), ["a.txt", "b/second.txt"]);
         assert!(unfinished_uploads(HashMap::new()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn finished_uploads_leave_the_queue() {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-cli-watch-queue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let (source, target) = (directory.join("source"), directory.join("target"));
+        std::fs::create_dir_all(&source).expect("creating failed");
+        std::fs::create_dir_all(&target).expect("creating failed");
+        std::fs::write(source.join("a.txt"), b"a").expect("writing failed");
+        let endpoint = |path: &Path| {
+            SyncEndpoint::new(
+                Arc::new(LocalFileSystem),
+                path.to_string_lossy().into_owned(),
+            )
+        };
+        let request = hoplix_core::upload_request(&endpoint(&source), &endpoint(&target), "a.txt")
+            .expect("no request");
+        let queue = TransferQueue::new(1);
+        let mut events = queue.subscribe();
+        let driver = tokio::spawn(queue.clone().drive());
+        let id = queue.add(request);
+        let mut jobs = HashMap::from([(id, "a.txt".to_string())]);
+        loop {
+            match events.recv().await.expect("queue stopped") {
+                TransferEvent::Updated(job)
+                    if job.id == id && job.status == JobStatus::Completed =>
+                {
+                    break;
+                }
+                TransferEvent::Updated(job) if job.id == id => {
+                    assert!(!matches!(
+                        job.status,
+                        JobStatus::Failed(_) | JobStatus::Cancelled
+                    ));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(finish_upload(&queue, &mut jobs, id), "a.txt");
+        assert!(jobs.is_empty());
+        assert!(queue.snapshots().is_empty());
+        driver.abort();
+        assert_eq!(
+            std::fs::read(target.join("a.txt")).expect("not uploaded"),
+            b"a"
+        );
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 
     #[test]
