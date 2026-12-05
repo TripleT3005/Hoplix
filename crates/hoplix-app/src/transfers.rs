@@ -57,6 +57,19 @@ pub enum Direction {
     Copy,
 }
 
+impl Direction {
+    pub(crate) fn between(source: &Tab, target: &Tab) -> Self {
+        match (
+            source.file_system.is_remote(),
+            target.file_system.is_remote(),
+        ) {
+            (true, false) => Self::Download,
+            (false, true) => Self::Upload,
+            _ => Self::Copy,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct TransferTarget {
     pub file_system: Arc<dyn FileSystem>,
@@ -224,10 +237,10 @@ impl Hoplix {
         if from == to {
             return Task::none();
         }
-        let Some(source) = self.find_tab(from) else {
+        let Some(source) = self.tab_by_id(from) else {
             return Task::none();
         };
-        let Some(target) = self.find_tab(to) else {
+        let Some(target) = self.tab_by_id(to) else {
             return Task::none();
         };
         if source.path.is_empty() || target.path.is_empty() {
@@ -250,14 +263,7 @@ impl Hoplix {
                 return Task::none();
             }
         }
-        let direction = match (
-            source.file_system.is_remote(),
-            target.file_system.is_remote(),
-        ) {
-            (true, false) => Direction::Download,
-            (false, true) => Direction::Upload,
-            _ => Direction::Copy,
-        };
+        let direction = Direction::between(source, target);
         let site_limits = self.site_limits(&[source, target]);
         let endpoints = self
             .location_of(source)
@@ -363,11 +369,11 @@ impl Hoplix {
 
     pub(crate) fn other_side_target(&self, id: TabId) -> Option<TabId> {
         self.other_pane_tab(id)
-            .filter(|other| self.find_tab(*other).is_some_and(Tab::is_open))
+            .filter(|other| self.tab_by_id(*other).is_some_and(Tab::is_open))
     }
 
     pub fn transfer_destinations(&self, id: TabId) -> Vec<(TabId, String)> {
-        let current = self.find_tab(id).filter(|tab| tab.search.is_none());
+        let current = self.tab_by_id(id).filter(|tab| tab.search.is_none());
         self.other_tabs(id, |tab| {
             current.is_none_or(|current| !same_location(current, tab))
         })
@@ -495,13 +501,6 @@ impl Hoplix {
             .map(|tab| tab.id)
             .collect();
         Task::batch(tabs.into_iter().map(|tab| self.refresh(tab)))
-    }
-
-    fn find_tab(&self, id: TabId) -> Option<&Tab> {
-        self.panes
-            .iter()
-            .flat_map(|pane| pane.tabs.iter())
-            .find(|tab| tab.id == id)
     }
 }
 

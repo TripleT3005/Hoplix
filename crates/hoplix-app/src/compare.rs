@@ -1,14 +1,13 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hoplix_core::{
     CompareOptions, CompareStatus, ComparedEntry, Entry, Error, JobId, Pattern, SyncDirection,
-    SyncEndpoint, SyncMode, SyncOptions, SyncPlan, build_plan, compare_entries, refine,
+    SyncMode, SyncOptions, SyncPlan, build_plan, compare_entries, refine,
 };
 use iced::Task;
 
-use crate::app::{Dialog, Hoplix, LoadState, Message, Tab, TabId};
+use crate::app::{Dialog, Hoplix, Message, Tab, TabId};
 use crate::transfers::same_file_system;
 use crate::ui;
 
@@ -462,7 +461,7 @@ impl Hoplix {
             self.compare.comparison = None;
             return Task::none();
         };
-        if !is_ready(left) || !is_ready(right) {
+        if !left.is_ready() || !right.is_ready() {
             return Task::none();
         }
         if !recursive {
@@ -478,7 +477,7 @@ impl Hoplix {
             }
             return Task::none();
         }
-        let (left, right) = (endpoint(left), endpoint(right));
+        let (left, right) = (left.endpoint(), right.endpoint());
         let request = next_request();
         if let Some(comparison) = &mut self.compare.comparison {
             comparison.request = request;
@@ -506,7 +505,7 @@ impl Hoplix {
         else {
             return Task::none();
         };
-        if !is_ready(left_tab) || !is_ready(right_tab) {
+        if !left_tab.is_ready() || !right_tab.is_ready() {
             return Task::none();
         }
         if same_file_system(&left_tab.file_system, &right_tab.file_system)
@@ -557,7 +556,7 @@ impl Hoplix {
         else {
             return Task::none();
         };
-        let (left, right) = (endpoint(left), endpoint(right));
+        let (left, right) = (left.endpoint(), right.endpoint());
         let request = next_request();
         if let Some(dialog) = self.sync_dialog_mut() {
             dialog.request = request;
@@ -588,7 +587,7 @@ impl Hoplix {
             return Task::none();
         };
         let site_limits = self.site_limits(&[left, right]);
-        let (left, right) = (endpoint(left), endpoint(right));
+        let (left, right) = (left.endpoint(), right.endpoint());
         self.dialog = None;
         self.compare.running = Some(RunningSync {
             tabs: [dialog.left, dialog.right],
@@ -712,13 +711,6 @@ impl Hoplix {
         }
     }
 
-    pub(crate) fn tab_by_id(&self, id: TabId) -> Option<&Tab> {
-        self.panes
-            .iter()
-            .flat_map(|pane| pane.tabs.iter())
-            .find(|tab| tab.id == id)
-    }
-
     pub fn visible_indices(&self, tab: &Tab) -> Option<Vec<usize>> {
         let comparison = self
             .compare
@@ -748,20 +740,14 @@ fn next_request() -> u64 {
     NEXT_REQUEST.fetch_add(1, Ordering::Relaxed)
 }
 
-fn is_ready(tab: &Tab) -> bool {
-    !tab.path.is_empty() && tab.state == LoadState::Ready
-}
-
-fn endpoint(tab: &Tab) -> SyncEndpoint {
-    SyncEndpoint::new(Arc::clone(&tab.file_system), tab.path.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, SystemTime};
 
     use hoplix_core::{EntryKind, Side};
+
+    use crate::app::LoadState;
 
     fn entry(name: &str, kind: EntryKind) -> Entry {
         Entry {

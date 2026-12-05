@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use hoplix_core::{FileSystem, SortKey, SortOrder};
+use hoplix_core::FileSystem;
 use iced::{Task, window};
 
-use crate::file_list::ListState;
 use crate::session::{Offline, PreviewLayout, SavedTab, Session, TabOrigin, WindowState};
 use crate::title_bar;
 
@@ -69,37 +68,25 @@ impl Hoplix {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         target.tabs.push(Tab {
-            id,
-            file_system: Offline::shared(&site.name),
             path: path.to_string(),
             path_input: path.to_string(),
-            entries: Vec::new(),
-            selection: Vec::new(),
-            anchor: None,
-            cursor: None,
-            state: LoadState::Disconnected,
-            sort_key: SortKey::default(),
-            sort_order: SortOrder::default(),
             title: Some(site.name.clone()),
-            origin: TabOrigin::Site(site.id.clone()),
-            viewport: None,
-            list: ListState::default(),
-            search: None,
-            start_path: None,
-            request: 0,
+            ..Tab::new(
+                id,
+                Offline::shared(&site.name),
+                TabOrigin::Site(site.id.clone()),
+                LoadState::Disconnected,
+            )
         });
         target.active = target.tabs.len() - 1;
         true
     }
 
     pub(super) fn reconnect_tab(&mut self, id: TabId) -> Task<Message> {
-        let Some(TabOrigin::Site(site)) = self.find_origin(id) else {
+        let Some(TabOrigin::Site(site)) = self.tab_by_id(id).map(|tab| tab.origin.clone()) else {
             return Task::none();
         };
-        if let Some((pane, index)) = self.locate(id) {
-            self.panes[pane].active = index;
-            self.focused_pane = pane;
-        }
+        self.activate_tab(id);
         self.reconnect = Some((id, site.clone()));
         self.connect_site(&site)
     }
@@ -135,14 +122,6 @@ impl Hoplix {
 
     pub(crate) fn last_tab_id(&self) -> TabId {
         self.next_tab_id - 1
-    }
-
-    fn find_origin(&self, id: TabId) -> Option<TabOrigin> {
-        self.panes
-            .iter()
-            .flat_map(|pane| pane.tabs.iter())
-            .find(|tab| tab.id == id)
-            .map(|tab| tab.origin.clone())
     }
 
     pub(crate) fn session(&self) -> Session {

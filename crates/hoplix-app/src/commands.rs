@@ -1,5 +1,6 @@
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
+use iced::theme::Mode;
 use iced::widget::operation;
 use iced::widget::scrollable::Viewport;
 use iced::{Task, widget};
@@ -441,7 +442,7 @@ impl Hoplix {
                 }
             }
             Action::ToggleTheme => {
-                let theme = if self.theme().extended_palette().is_dark {
+                let theme = if self.effective_mode() == Mode::Dark {
                     ThemePreference::Light
                 } else {
                     ThemePreference::Dark
@@ -618,15 +619,6 @@ impl Hoplix {
     fn focused_tab_mut(&mut self) -> Option<&mut Tab> {
         let pane = self.panes.get_mut(self.focused_pane)?;
         pane.tabs.get_mut(pane.active)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn effective_mode(&self) -> iced::theme::Mode {
-        if self.theme().extended_palette().is_dark {
-            iced::theme::Mode::Dark
-        } else {
-            iced::theme::Mode::Light
-        }
     }
 }
 

@@ -12,7 +12,7 @@ use hoplix_core::{
 use iced::futures::channel::oneshot;
 use iced::{Subscription, Task};
 
-use crate::app::{Dialog, Hoplix, LoadState, Message, Tab, TabId};
+use crate::app::{Dialog, Hoplix, LoadState, Message, TabId};
 use crate::settings::Layout;
 use crate::transfers::{Direction, TransferTarget, same_file_system};
 use crate::ui::{self, Choice};
@@ -193,7 +193,7 @@ impl Hoplix {
         let Some(origin) = tab
             .and_then(|id| self.tab_by_id(id))
             .or_else(|| self.focused_tab())
-            .filter(|tab| is_ready(tab))
+            .filter(|tab| tab.is_ready())
         else {
             self.notice = Some(self.strings.get("watch.need_tabs").to_string());
             return;
@@ -203,7 +203,7 @@ impl Hoplix {
             self.panes
                 .iter()
                 .flat_map(|pane| pane.tabs.iter())
-                .filter(|tab| is_ready(tab) && tab.is_local() == local)
+                .filter(|tab| tab.is_ready() && tab.is_local() == local)
                 .map(|tab| Choice {
                     value: tab.id,
                     label: ui::tab_title(tab),
@@ -277,8 +277,8 @@ impl Hoplix {
             exclude: Pattern::parse_list(&dialog.exclude),
             settle: self.services.watch_settle,
         };
-        let local = endpoint(local_tab);
-        let remote = endpoint(remote_tab);
+        let local = local_tab.endpoint();
+        let remote = remote_tab.endpoint();
         let root = PathBuf::from(&local_tab.path);
         let site_limits = self.site_limits(&[remote_tab]);
         let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -629,14 +629,6 @@ impl Hoplix {
 
 fn parent(path: &str) -> Option<&str> {
     path.rsplit_once('/').map(|(folder, _)| folder)
-}
-
-fn is_ready(tab: &Tab) -> bool {
-    !tab.path.is_empty() && tab.state == LoadState::Ready
-}
-
-fn endpoint(tab: &Tab) -> SyncEndpoint {
-    SyncEndpoint::new(Arc::clone(&tab.file_system), tab.path.clone())
 }
 
 async fn scan_in_background(root: PathBuf, options: WatchOptions) -> Result<Snapshot, Error> {

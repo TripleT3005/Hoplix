@@ -1,10 +1,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use hoplix_core::{Entry, Error, FileSystem, SortKey, SortOrder, is_safe_name, sort_entries};
+use hoplix_core::{Entry, Error, FileSystem, is_safe_name, sort_entries};
 use iced::Task;
 
-use crate::file_list::ListState;
 use crate::session::TabOrigin;
 
 use super::{Hoplix, LoadState, Message, Tab, TabId, is_absolute};
@@ -34,24 +33,9 @@ impl Hoplix {
             TabOrigin::Local
         };
         target.tabs.push(Tab {
-            id,
-            file_system: Arc::clone(&file_system),
-            path: String::new(),
-            path_input: String::new(),
-            entries: Vec::new(),
-            selection: Vec::new(),
-            anchor: None,
-            cursor: None,
-            state: LoadState::Loading,
-            sort_key: SortKey::default(),
-            sort_order: SortOrder::default(),
             title,
-            origin,
-            viewport: None,
-            list: ListState::default(),
-            search: None,
             start_path: start,
-            request: 0,
+            ..Tab::new(id, Arc::clone(&file_system), origin, LoadState::Loading)
         });
         target.active = target.tabs.len() - 1;
         self.focused_pane = pane;
