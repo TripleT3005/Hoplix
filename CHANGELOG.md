@@ -18,6 +18,12 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: without the CA certificates of the system, connections over TLS (FTPS, WebDAV over HTTPS, S3) failed even for certificates you had trusted. Trusted and remembered certificates now work there too; other certificates are shown for confirmation as unknown.
 - The `.rpm` marks the license texts as licenses, so they stay installed on systems that skip documentation.
+- Filtered file lists alternate their row colours again; before, hidden entries could leave two rows of the same colour next to each other.
+- Switching off “Include subfolders” in a comparison could be overwritten by the result of the recursive comparison that was still running.
+- After a folder is refreshed, the keyboard cursor stays on the same file instead of the same row number.
+- Hoplix remembers the normal size and position of the window, even when it is closed maximised or after it was minimised.
+- Properties: calculating the folder size stops when the changes are applied, and no longer stays at “Calculating…” when the tab is gone.
+- The Tab key keeps the focus inside an open dialog instead of moving it to the fields behind it.
 
 ### Deutsch
 
@@ -31,6 +37,12 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: Ohne die CA-Zertifikate des Systems scheiterten Verbindungen über TLS (FTPS, WebDAV über HTTPS, S3) auch bei Zertifikaten, die du bestätigt hattest. Bestätigte und gespeicherte Zertifikate funktionieren dort jetzt auch; andere Zertifikate werden wie unbekannte zur Bestätigung angezeigt.
 - Das `.rpm` kennzeichnet die Lizenztexte als Lizenzen, sodass sie auch auf Systemen installiert bleiben, die keine Dokumentation installieren.
+- Gefilterte Dateilisten wechseln ihre Zeilenfarben wieder ab; vorher konnten ausgeblendete Einträge zwei gleichfarbige Zeilen nebeneinander hinterlassen.
+- Das Ausschalten von „Unterordner einbeziehen“ in einem Vergleich konnte vom Ergebnis des noch laufenden rekursiven Vergleichs überschrieben werden.
+- Nach dem Aktualisieren eines Ordners bleibt der Tastaturcursor auf derselben Datei statt auf derselben Zeilennummer.
+- Hoplix merkt sich die normale Größe und Position des Fensters, auch wenn es maximiert geschlossen oder vorher minimiert wurde.
+- Eigenschaften: Das Berechnen der Ordnergröße endet, wenn die Änderungen übernommen werden, und bleibt nicht mehr bei „Wird berechnet …“ stehen, wenn der Tab nicht mehr da ist.
+- Die Tab-Taste hält den Fokus in einem offenen Dialog, statt ihn auf die Felder dahinter zu setzen.
 
 ## [0.7.5] - 2026-12-04
 

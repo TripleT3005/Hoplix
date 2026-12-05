@@ -153,7 +153,14 @@ impl Hoplix {
                         .filter(|(_, entry)| names.contains(entry.name.as_str()))
                         .map(|(index, _)| index)
                         .collect();
+                    let cursor = tab.cursor.map(|index| {
+                        tab.entries
+                            .get(index)
+                            .and_then(|old| entries.iter().position(|entry| entry.name == old.name))
+                            .unwrap_or_else(|| index.min(entries.len().saturating_sub(1)))
+                    });
                     tab.selection = selection;
+                    tab.cursor = cursor.filter(|_| !entries.is_empty());
                     tab.anchor = tab.selection.first().copied();
                 }
                 tab.entries = entries;
