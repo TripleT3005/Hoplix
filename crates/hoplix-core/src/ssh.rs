@@ -770,7 +770,7 @@ fn clean_farewell(message: &str) -> Option<String> {
     let cleaned: String = message
         .chars()
         .map(|character| {
-            if character.is_control() {
+            if character.is_control() || keyboard_interactive::is_bidi_control(character) {
                 ' '
             } else {
                 character
@@ -1385,6 +1385,10 @@ mod tests {
         assert_eq!(explain_closed(quiet.clone(), &farewells[1..]), quiet);
         assert_eq!(clean_farewell(" a\r\n\tb \u{7}"), Some("a b".to_string()));
         assert_eq!(clean_farewell("\r\n"), None);
+        assert_eq!(
+            clean_farewell("bye\u{202E}olleh\u{2069}"),
+            Some("bye olleh".to_string())
+        );
         assert_eq!(
             clean_farewell(&"x".repeat(400)).map(|text| text.len()),
             Some(300)

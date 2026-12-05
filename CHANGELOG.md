@@ -40,11 +40,15 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch` on Linux and macOS: after a sign-in question had been asked on the terminal, Ctrl+C ended the command at once with exit code 130, without the summary and without closing the connection.
 - `hoplix-cli sites import`: if a password could not be saved, the import stopped halfway and the remaining passwords were missing. Now all passwords are tried and the command reports how many could not be saved.
 - Exporting the transfer history no longer leaves a cut-off file behind when writing fails.
+- S3: a certificate you had trusted could be missed when another server with the same port had been trusted later, and a certificate trusted for a look-alike host name such as `evil-s3.example.com` could count for `s3.example.com`. Only the server itself and its subdomains (buckets) match now.
+- Adding a key to `authorized_keys` over SCP, WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
 - Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
 
 #### Security
 
+- WebDAV over HTTP (`dav://`): after signing in with Digest, Hoplix switched to Basic when an answer asked for it, so a forged answer on the way could get the password in plain text. Without TLS it now stays with Digest.
+- Questions and farewell messages from SSH servers no longer keep characters that change the writing direction, so a server cannot make a question look like a different one.
 - Linux: settings, sites, bookmarks, recent connections, the transfer lists, the encrypted `secrets.vault` and exported site lists are now saved readable only by your user account.
 - SCP: when the size of an upload is not known in advance, the temporary copy is now readable only by you and gets an unpredictable name, so other users of the same computer cannot read it.
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
@@ -85,11 +89,15 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch` unter Linux und macOS: Nachdem im Terminal eine Anmeldefrage gestellt worden war, beendete Strg+C den Befehl sofort mit Exit-Code 130, ohne Zusammenfassung und ohne die Verbindung zu schließen.
 - `hoplix-cli sites import`: Ließ sich ein Passwort nicht speichern, brach der Import mittendrin ab und die übrigen Passwörter fehlten. Jetzt werden alle Passwörter versucht, und der Befehl meldet, wie viele nicht gespeichert werden konnten.
 - Der Export des Übertragungsverlaufs hinterlässt keine abgeschnittene Datei mehr, wenn das Schreiben fehlschlägt.
+- S3: Ein vertrautes Zertifikat konnte übersehen werden, wenn später ein anderer Server mit demselben Port vertraut wurde, und ein Zertifikat für einen ähnlichen Hostnamen wie `evil-s3.example.com` konnte für `s3.example.com` gelten. Jetzt passen nur der Server selbst und seine Subdomains (Buckets).
+- Beim Hinzufügen eines Schlüssels zu `authorized_keys` über SCP, WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
 - Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
 
 #### Sicherheit
 
+- WebDAV über HTTP (`dav://`): Nach einer Anmeldung mit Digest wechselte Hoplix auf Basic, wenn eine Antwort das verlangte; eine unterwegs gefälschte Antwort konnte so das Passwort im Klartext bekommen. Ohne TLS bleibt es jetzt bei Digest.
+- Fragen und Abschiedsmeldungen von SSH-Servern behalten keine Zeichen mehr, die die Schreibrichtung ändern, sodass ein Server eine Frage nicht wie eine andere aussehen lassen kann.
 - Linux: Einstellungen, Server, Lesezeichen, letzte Verbindungen, die Übertragungslisten, die verschlüsselte `secrets.vault` und exportierte Serverlisten werden jetzt nur für dein Benutzerkonto lesbar gespeichert.
 - SCP: Ist die Größe eines Uploads vorher nicht bekannt, ist die Zwischenkopie jetzt nur für dich lesbar und hat einen nicht vorhersagbaren Namen, sodass andere Benutzer desselben Computers sie nicht lesen können.
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.
