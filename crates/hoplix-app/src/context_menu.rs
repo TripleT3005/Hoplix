@@ -254,14 +254,14 @@ impl Hoplix {
     fn transfer_entries(&self, tab: &Tab) -> Vec<ContextItem> {
         let strings = &self.strings;
         let id = tab.id;
-        let can_transfer = !tab.transfer_sources().is_empty();
+        let can_transfer = tab.has_transfer_sources();
         let mut items = Vec::new();
         let other = (self.settings.layout == Layout::Classic && self.panes.len() > 1)
             .then(|| self.other_pane_tab(id))
             .flatten()
             .and_then(|other| self.tab_by_id(other));
         if let Some(target) = other {
-            let key = match direction(tab, target) {
+            let key = match Direction::between(tab, target) {
                 Direction::Download => "context.download_other",
                 Direction::Upload => "context.upload_other",
                 Direction::Copy => "transfer.copy_to_other",
@@ -282,7 +282,7 @@ impl Hoplix {
             if other.is_some_and(|other| same_location(other, target)) {
                 continue;
             }
-            let key = match direction(tab, target) {
+            let key = match Direction::between(tab, target) {
                 Direction::Download => "context.download_to",
                 Direction::Upload => "context.upload_to",
                 Direction::Copy => "context.copy_to",
@@ -318,7 +318,7 @@ impl Hoplix {
     fn target_is_local(&self, job: JobId) -> bool {
         self.transfer_targets
             .get(&job)
-            .is_some_and(|target| target.file_system.label().is_none())
+            .is_some_and(|target| !target.file_system.is_remote())
     }
 
     // Update
@@ -326,10 +326,7 @@ impl Hoplix {
     pub(crate) fn update_context(&mut self, message: ContextMessage) -> Task<Message> {
         match message {
             ContextMessage::Row(id, index) => {
-                if let Some((pane, position)) = self.locate(id) {
-                    self.panes[pane].active = position;
-                    self.focused_pane = pane;
-                }
+                self.activate_tab(id);
                 if let Some(tab) = self.tab_mut(id)
                     && !tab.is_selected(index)
                 {
@@ -339,20 +336,14 @@ impl Hoplix {
                 }
             }
             ContextMessage::ResultRow(id, index) => {
-                if let Some((pane, position)) = self.locate(id) {
-                    self.panes[pane].active = position;
-                    self.focused_pane = pane;
-                }
+                self.activate_tab(id);
                 if let Some(results) = self.tab_mut(id).and_then(|tab| tab.search.as_mut()) {
                     results.selected = Some(index);
                 }
             }
             ContextMessage::Open(target, position) => {
                 if let ContextTarget::Folder(id) = target {
-                    if let Some((pane, position)) = self.locate(id) {
-                        self.panes[pane].active = position;
-                        self.focused_pane = pane;
-                    }
+                    self.activate_tab(id);
                     if let Some(tab) = self.tab_mut(id) {
                         tab.clear_selection();
                     }
@@ -480,10 +471,7 @@ impl Hoplix {
             return Task::none();
         };
         if let Some(id) = self.target_tab(job) {
-            if let Some((pane, position)) = self.locate(id) {
-                self.panes[pane].active = position;
-                self.focused_pane = pane;
-            }
+            self.activate_tab(id);
             return self.navigate(id, directory);
         }
         if self.target_is_local(job) {
@@ -610,17 +598,6 @@ pub(crate) fn job_actions(
 
 fn is_ready(tab: &Tab) -> bool {
     tab.is_open() && tab.state != LoadState::Loading
-}
-
-fn direction(source: &Tab, target: &Tab) -> Direction {
-    match (
-        source.file_system.label().is_some(),
-        target.file_system.label().is_some(),
-    ) {
-        (true, false) => Direction::Download,
-        (false, true) => Direction::Upload,
-        _ => Direction::Copy,
-    }
 }
 
 fn tidy(items: Vec<ContextItem>) -> Vec<ContextItem> {

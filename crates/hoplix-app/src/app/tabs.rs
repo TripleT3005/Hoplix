@@ -1,9 +1,9 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use hoplix_core::{Entry, Error, FileSystem, SortKey, SortOrder, is_safe_name, sort_entries};
+use hoplix_core::{Entry, Error, FileSystem, is_safe_name, sort_entries};
 use iced::Task;
 
-use crate::file_list::ListState;
 use crate::session::TabOrigin;
 
 use super::{Hoplix, LoadState, Message, Tab, TabId, is_absolute};
@@ -27,30 +27,15 @@ impl Hoplix {
         };
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        let origin = if file_system.label().is_some() {
+        let origin = if file_system.is_remote() {
             TabOrigin::Direct
         } else {
             TabOrigin::Local
         };
         target.tabs.push(Tab {
-            id,
-            file_system: Arc::clone(&file_system),
-            path: String::new(),
-            path_input: String::new(),
-            entries: Vec::new(),
-            selection: Vec::new(),
-            anchor: None,
-            cursor: None,
-            state: LoadState::Loading,
-            sort_key: SortKey::default(),
-            sort_order: SortOrder::default(),
             title,
-            origin,
-            viewport: None,
-            list: ListState::default(),
-            search: None,
             start_path: start,
-            request: 0,
+            ..Tab::new(id, Arc::clone(&file_system), origin, LoadState::Loading)
         });
         target.active = target.tabs.len() - 1;
         self.focused_pane = pane;
@@ -83,7 +68,7 @@ impl Hoplix {
         let Some(tab) = self.tab_mut(id) else {
             return Task::none();
         };
-        let fallback = if tab.file_system.label().is_some() || !cfg!(windows) {
+        let fallback = if tab.file_system.is_remote() || !cfg!(windows) {
             "/"
         } else {
             "C:\\"
@@ -141,17 +126,25 @@ impl Hoplix {
                     tab.set_filter(String::new());
                     tab.search = None;
                 } else {
-                    let names: Vec<String> = tab
+                    let names: HashSet<&str> = tab
                         .selected_entries()
                         .iter()
-                        .map(|entry| entry.name.clone())
+                        .map(|entry| entry.name.as_str())
                         .collect();
-                    tab.selection = entries
+                    let selection = entries
                         .iter()
                         .enumerate()
-                        .filter(|(_, entry)| names.contains(&entry.name))
+                        .filter(|(_, entry)| names.contains(entry.name.as_str()))
                         .map(|(index, _)| index)
                         .collect();
+                    let cursor = tab.cursor.map(|index| {
+                        tab.entries
+                            .get(index)
+                            .and_then(|old| entries.iter().position(|entry| entry.name == old.name))
+                            .unwrap_or_else(|| index.min(entries.len().saturating_sub(1)))
+                    });
+                    tab.selection = selection;
+                    tab.cursor = cursor.filter(|_| !entries.is_empty());
                     tab.anchor = tab.selection.first().copied();
                 }
                 tab.entries = entries;

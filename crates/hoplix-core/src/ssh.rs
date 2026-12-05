@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6,8 +7,9 @@ use std::time::Duration;
 
 use russh::MethodKind;
 use russh::client::{self, AuthResult, DisconnectReason, Handle, KeyboardInteractiveAuthResponse};
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::Instant;
 
 use crate::connection::{
@@ -40,6 +42,68 @@ pub fn set_auto_reconnect(enabled: bool) {
 
 pub fn auto_reconnect() -> bool {
     AUTO_RECONNECT.load(Ordering::Relaxed)
+}
+
+pub(crate) trait SshSession: Send + Sync + Sized {
+    fn link(&self) -> &SshLink;
+
+    fn reestablish(target: &SshTarget) -> impl Future<Output = Result<Self>> + Send;
+}
+
+pub(crate) struct Reconnecting<S> {
+    target: SshTarget,
+    slot: AsyncMutex<Arc<S>>,
+}
+
+impl<S: SshSession> Reconnecting<S> {
+    pub fn new(target: SshTarget, session: S) -> Self {
+        Self {
+            target,
+            slot: AsyncMutex::new(Arc::new(session)),
+        }
+    }
+
+    pub fn target(&self) -> &SshTarget {
+        &self.target
+    }
+
+    pub async fn latest(&self) -> Arc<S> {
+        Arc::clone(&*self.slot.lock().await)
+    }
+
+    pub async fn current(&self) -> Result<Arc<S>> {
+        let mut slot = self.slot.lock().await;
+        if slot.link().is_closed() {
+            if !auto_reconnect() {
+                return Err(self.target.closed_error());
+            }
+            *slot = Arc::new(S::reestablish(&self.target).await?);
+        }
+        Ok(Arc::clone(&slot))
+    }
+
+    async fn reconnect(&self, stale: &Arc<S>) -> Result<Arc<S>> {
+        let mut slot = self.slot.lock().await;
+        if Arc::ptr_eq(&slot, stale) {
+            *slot = Arc::new(S::reestablish(&self.target).await?);
+        }
+        Ok(Arc::clone(&slot))
+    }
+
+    pub async fn run<T, F, Fut>(&self, operation: F) -> Result<T>
+    where
+        F: Fn(Arc<S>) -> Fut,
+        Fut: Future<Output = Result<T>>,
+    {
+        let session = self.current().await?;
+        match operation(Arc::clone(&session)).await {
+            Err(error) if error.kind() == ErrorKind::ConnectionFailed && auto_reconnect() => {
+                let session = self.reconnect(&session).await?;
+                operation(session).await
+            }
+            result => result,
+        }
+    }
 }
 
 // Types
@@ -253,6 +317,16 @@ impl SshTarget {
 
     pub fn closed_error(&self) -> Error {
         Error::new(ErrorKind::ConnectionFailed, self.params.host.clone())
+    }
+}
+
+impl SshSession for SshLink {
+    fn link(&self) -> &SshLink {
+        self
+    }
+
+    async fn reestablish(target: &SshTarget) -> Result<Self> {
+        target.reconnect().await
     }
 }
 
@@ -531,6 +605,17 @@ async fn authenticate(
     keyboard_interactive::sign_in(&mut channel, &context).await
 }
 
+// Decrypting a key runs bcrypt with many rounds, which must not block a runtime thread.
+async fn load_key(path: PathBuf, passphrase: Option<String>) -> Result<PrivateKey> {
+    let shown = path.display().to_string();
+    tokio::task::spawn_blocking(move || {
+        russh::keys::load_secret_key(&path, passphrase.as_deref())
+            .map_err(|error| Error::new(ErrorKind::InvalidKey, format!("{shown}: {error}")))
+    })
+    .await
+    .map_err(|error| Error::new(ErrorKind::Other, error.to_string()))?
+}
+
 fn methods(set: &russh::MethodSet) -> Methods {
     Methods {
         known: !set.is_empty(),
@@ -593,13 +678,7 @@ impl HandleAuth<'_> {
         let user = self.user();
         match self.hop.authentication {
             Authentication::KeyFile { path, passphrase } => {
-                let key =
-                    russh::keys::load_secret_key(path, passphrase.as_deref()).map_err(|error| {
-                        Error::new(
-                            ErrorKind::InvalidKey,
-                            format!("{}: {error}", path.display()),
-                        )
-                    })?;
+                let key = load_key(path.clone(), passphrase.clone()).await?;
                 let hash = self
                     .handle
                     .best_supported_rsa_hash()
@@ -1351,6 +1430,30 @@ mod tests {
             step(KeyboardInteractiveAuthResponse::Success),
             Step::Done(Outcome::Success)
         );
+    }
+
+    #[tokio::test]
+    async fn keys_load_off_the_runtime_and_report_errors() {
+        let folder =
+            std::env::temp_dir().join(format!("hoplix-ssh-key-load-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let path = folder.join("id_ed25519");
+        let generated = crate::generate_key(&path, "demo", Some("secret words"), false)
+            .expect("generating the key failed");
+        let key = load_key(path.clone(), Some("secret words".to_string()))
+            .await
+            .expect("loading failed");
+        assert_eq!(fingerprint(key.public_key()), generated.fingerprint);
+        let wrong = load_key(path.clone(), Some("wrong".to_string()))
+            .await
+            .expect_err("a wrong passphrase was accepted");
+        assert_eq!(wrong.kind(), ErrorKind::InvalidKey);
+        let missing = load_key(folder.join("missing"), None)
+            .await
+            .expect_err("a missing key was loaded");
+        assert_eq!(missing.kind(), ErrorKind::InvalidKey);
+        assert!(missing.detail().contains("missing"), "{}", missing.detail());
+        std::fs::remove_dir_all(folder).expect("cleaning up failed");
     }
 
     #[tokio::test(start_paused = true)]

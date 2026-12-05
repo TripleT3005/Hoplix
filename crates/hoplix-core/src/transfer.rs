@@ -220,6 +220,7 @@ struct Job {
     started: Option<Instant>,
     pending: Option<oneshot::Sender<ConflictDecision>>,
     active: bool,
+    last_emit: Option<Instant>,
 }
 
 struct State {
@@ -590,6 +591,7 @@ impl TransferQueue {
             started: None,
             pending: None,
             active: false,
+            last_emit: None,
         });
         drop(state);
         self.inner.wake.notify_one();
@@ -703,21 +705,18 @@ impl TransferQueue {
 
     pub fn clear_finished(&self) {
         let mut state = self.state();
-        let finished: Vec<JobId> = state
-            .jobs
-            .iter()
-            .filter(|job| {
-                !job.active
-                    && matches!(
-                        job.snapshot.status,
-                        JobStatus::Completed | JobStatus::Cancelled
-                    )
-            })
-            .map(|job| job.snapshot.id)
-            .collect();
-        state
-            .jobs
-            .retain(|job| !finished.contains(&job.snapshot.id));
+        let mut finished = Vec::new();
+        state.jobs.retain(|job| {
+            let done = !job.active
+                && matches!(
+                    job.snapshot.status,
+                    JobStatus::Completed | JobStatus::Cancelled
+                );
+            if done {
+                finished.push(job.snapshot.id);
+            }
+            !done
+        });
         for id in finished {
             emit(&state, TransferEvent::Removed(id));
         }
@@ -1000,7 +999,7 @@ impl TransferQueue {
                     modified,
                 } => {
                     let file = request.source.file_name(source).to_string();
-                    self.change(id, |job| job.snapshot.current_file = Some(file));
+                    self.progress(id, |job| job.snapshot.current_file = Some(file));
                     let file = FileItem {
                         source,
                         target,
@@ -1019,7 +1018,7 @@ impl TransferQueue {
                     }
                 }
             }
-            self.change(id, |job| {
+            self.progress(id, |job| {
                 job.next_item += 1;
                 if let Item::File { target, size, .. } = &item {
                     job.partial.remove(target);
@@ -1065,7 +1064,7 @@ impl TransferQueue {
             Resolution::Interrupted(signal) => return Ok(Some(Outcome::Interrupted(signal))),
             Resolution::Copy { path, offset } => (path, if resumable { offset } else { 0 }),
         };
-        self.change(id, |job| {
+        self.progress(id, |job| {
             if !job.partial.contains_key(target) {
                 job.snapshot.existing_bytes += offset;
             }
@@ -1090,7 +1089,7 @@ impl TransferQueue {
                     let now = Instant::now();
                     let speed = progress.record(now, position);
                     if progress.should_emit(now) {
-                        self.change(id, |job| {
+                        self.progress(id, |job| {
                             job.snapshot.transferred = base + position;
                             job.snapshot.bytes_per_second = speed;
                             job.snapshot.status = JobStatus::Running;
@@ -1330,11 +1329,29 @@ impl TransferQueue {
     }
 
     fn change(&self, id: JobId, action: impl FnOnce(&mut Job)) {
+        self.update(id, action, true);
+    }
+
+    // Like `change`, but skips the event when the job was reported moments ago. The next
+    // event carries the skipped values, and `finish` always reports the final state.
+    fn progress(&self, id: JobId, action: impl FnOnce(&mut Job)) {
+        self.update(id, action, false);
+    }
+
+    fn update(&self, id: JobId, action: impl FnOnce(&mut Job), always: bool) {
         let mut state = self.state();
         let Some(job) = state.jobs.iter_mut().find(|job| job.snapshot.id == id) else {
             return;
         };
         action(job);
+        let now = Instant::now();
+        let recent = job
+            .last_emit
+            .is_some_and(|last| now.duration_since(last) < PROGRESS_INTERVAL);
+        if recent && !always {
+            return;
+        }
+        job.last_emit = Some(now);
         let snapshot = job.snapshot.clone();
         emit(&state, TransferEvent::Updated(snapshot));
     }
