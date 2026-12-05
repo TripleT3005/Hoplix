@@ -383,8 +383,11 @@ impl Hoplix {
     }
 
     pub(crate) fn apply_store_settings(&mut self) {
+        let before = self.history.history.len();
         self.history.history.set_limit(self.settings.history_limit);
-        self.store.history_dirty = true;
+        if self.history.history.len() != before {
+            self.store.history_dirty = true;
+        }
         self.persist(true);
     }
 

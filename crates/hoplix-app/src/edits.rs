@@ -72,7 +72,6 @@ pub enum EditMessage {
     Stop(EditId),
     Opened(Result<(), Error>),
     EditorEdited(String),
-    EditorSubmitted,
     UploadAutomaticallyToggled(bool),
 }
 
@@ -359,9 +358,8 @@ impl Hoplix {
             }
             EditMessage::EditorEdited(editor) => {
                 self.settings.editor = editor;
-                self.editor_unsaved = true;
+                self.settings_unsaved = true;
             }
-            EditMessage::EditorSubmitted => self.save_pending_settings(),
             EditMessage::UploadAutomaticallyToggled(value) => {
                 self.settings.upload_changes_automatically = value;
                 self.save_settings();
