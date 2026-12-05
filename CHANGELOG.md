@@ -11,6 +11,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Changed
 
 - The Linux packages recommend the CA certificates of the system (`ca-certificates`).
+- Comparing and synchronising large folders is faster: the sync dialog stays responsive with many files, and transfers of many small files take less work to show their progress.
 
 #### Fixed
 
@@ -22,6 +23,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Geändert
 
 - Die Linux-Pakete empfehlen die CA-Zertifikate des Systems (`ca-certificates`).
+- Vergleichen und Synchronisieren großer Ordner geht schneller: Der Synchronisieren-Dialog bleibt auch bei vielen Dateien flüssig, und Übertragungen vieler kleiner Dateien brauchen weniger Aufwand für die Fortschrittsanzeige.
 
 #### Behoben
 
