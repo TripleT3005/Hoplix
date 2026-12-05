@@ -44,6 +44,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Security
 
+- Switching off the automatic update check in the first seconds after start now also stops the check that was about to run; before, the request was still sent and its result saved and shown.
 - Linux: settings, sites, bookmarks, recent connections, the transfer lists, the encrypted `secrets.vault` and exported site lists are now saved readable only by your user account.
 - SCP: when the size of an upload is not known in advance, the temporary copy is now readable only by you and gets an unpredictable name, so other users of the same computer cannot read it.
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
@@ -88,6 +89,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Sicherheit
 
+- Wird die automatische Update-Prüfung in den ersten Sekunden nach dem Start abgeschaltet, unterbleibt jetzt auch die anstehende Prüfung; bisher ging die Anfrage trotzdem raus, und ihr Ergebnis wurde gespeichert und angezeigt.
 - Linux: Einstellungen, Server, Lesezeichen, letzte Verbindungen, die Übertragungslisten, die verschlüsselte `secrets.vault` und exportierte Serverlisten werden jetzt nur für dein Benutzerkonto lesbar gespeichert.
 - SCP: Ist die Größe eines Uploads vorher nicht bekannt, ist die Zwischenkopie jetzt nur für dich lesbar und hat einen nicht vorhersagbaren Namen, sodass andere Benutzer desselben Computers sie nicht lesen können.
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.

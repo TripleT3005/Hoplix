@@ -6,6 +6,7 @@ use hoplix_core::{Error, ErrorKind};
 use super::fakes::{Updates, release_page, releases};
 use super::*;
 use crate::app::{Dialog, Page};
+use crate::updates::UpdateMessage;
 
 // Helpers
 
@@ -108,6 +109,22 @@ fn nothing_is_requested_when_the_automatic_check_is_off() {
     assert!(harness.has("Never"));
     assert_eq!(harness.updates.requests(), 0);
     assert_eq!(saved(&harness).update_last_check, None);
+}
+
+#[test]
+fn an_automatic_check_answered_after_switching_it_off_is_ignored() {
+    let mut harness = launch(
+        "update-switched-off",
+        automatic_off(),
+        Updates::offering(&[NEWER]),
+    );
+    harness.send(Message::Update(UpdateMessage::Checked(Ok(releases(&[
+        NEWER,
+    ])))));
+    assert_eq!(harness.app.dialog, None);
+    assert_eq!(harness.app.settings.update_latest_version, None);
+    assert_eq!(saved(&harness).update_last_check, None);
+    assert!(!harness.has(HINT));
 }
 
 // Offers
