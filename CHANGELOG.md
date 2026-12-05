@@ -50,6 +50,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
 - `hoplix-cli` without `--key`, `--agent` or `--password-env`: SSH servers that only accept passwords (no keyboard-interactive sign-in) got an empty password and refused the connection. The command now asks for the password on the terminal.
+- `hoplix-cli`: an IPv6 address without square brackets (for example `sftp://demo@fe80::1/`) was silently split at its last colon and led to a confusing connection error on a wrong port. It is now rejected with a hint to write it as `[fe80::1]:port`.
 
 #### Security
 
@@ -106,6 +107,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
 - `hoplix-cli` ohne `--key`, `--agent` oder `--password-env`: SSH-Server, die nur Passwörter annehmen (ohne Keyboard-Interactive-Anmeldung), bekamen ein leeres Passwort und lehnten die Verbindung ab. Der Befehl fragt jetzt im Terminal nach dem Passwort.
+- `hoplix-cli`: Eine IPv6-Adresse ohne eckige Klammern (zum Beispiel `sftp://demo@fe80::1/`) wurde still am letzten Doppelpunkt zerlegt und führte zu einem unverständlichen Verbindungsfehler auf einem falschen Port. Sie wird jetzt mit dem Hinweis abgelehnt, sie als `[fe80::1]:port` zu schreiben.
 
 #### Sicherheit
 
