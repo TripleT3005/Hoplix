@@ -19,6 +19,8 @@ const ROUTE_SECRET_SECTION: &str = "route-secret";
 const CHECK_NAME: &str = "export-check";
 const CHECK_TEXT: &[u8] = b"hoplix-sites";
 const DATA_NAME: &str = "export-data";
+// About 17 times the default: generous for future defaults, yet bounded for foreign files.
+const MAX_IMPORT_ITERATIONS: u32 = 10_000_000;
 
 // Types
 
@@ -57,6 +59,7 @@ pub enum ExportError {
     Damaged,
     EmptyPassword,
     Encryption,
+    TooManyIterations,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -315,6 +318,9 @@ impl ExportFile {
             .and_then(|value| value.parse().ok())
             .and_then(NonZeroU32::new)
             .ok_or(ExportError::Damaged)?;
+        if iterations.get() > MAX_IMPORT_ITERATIONS {
+            return Err(ExportError::TooManyIterations);
+        }
         Ok(Self::Encrypted(SealedExport {
             iterations,
             salt: hex("salt")?,
@@ -517,6 +523,19 @@ mod tests {
             sealed.open(&password).map(|_| ()),
             Err(ExportError::Damaged)
         );
+
+        let iterations = format!("iterations = {FAST}");
+        for (count, expected) in [
+            (MAX_IMPORT_ITERATIONS, Ok(())),
+            (
+                MAX_IMPORT_ITERATIONS + 1,
+                Err(ExportError::TooManyIterations),
+            ),
+            (u32::MAX, Err(ExportError::TooManyIterations)),
+        ] {
+            let costly = text.replace(&iterations, &format!("iterations = {count}"));
+            assert_eq!(ExportFile::parse(&costly).map(|_| ()), expected);
+        }
 
         let broken = text.replace("salt = ", "salt = zz");
         assert_eq!(

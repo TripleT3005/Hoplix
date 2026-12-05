@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 
 use crate::key_value::{self, Section};
-use crate::sites::write_atomically;
+use crate::storage::{remove_if_present, write_atomically};
 use crate::{ConflictPolicy, RecentConnection, ResumePoint};
 
 // Constants
@@ -232,20 +232,18 @@ impl SavedQueue {
 
     // Storage
 
-    pub fn load(directory: &Path) -> Self {
+    pub fn load(directory: &Path) -> io::Result<Self> {
         match fs::read(directory.join(QUEUE_FILE)) {
-            Ok(bytes) => Self::parse(&String::from_utf8_lossy(&bytes)),
-            Err(_) => Self::default(),
+            Ok(bytes) => Ok(Self::parse(&String::from_utf8_lossy(&bytes))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
         }
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {
         let path = directory.join(QUEUE_FILE);
         if self.jobs.is_empty() {
-            return match fs::remove_file(&path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-                _ => Ok(()),
-            };
+            return remove_if_present(&path);
         }
         write_atomically(&path, self.to_text().as_bytes())
     }
@@ -340,7 +338,7 @@ mod tests {
         assert!(!text.contains(&password));
         assert!(!text.contains("save_secret"));
         assert!(!text.contains("password ="));
-        let loaded = SavedQueue::load(&directory);
+        let loaded = SavedQueue::load(&directory).expect("loading failed");
         assert_eq!(loaded.jobs.len(), 2);
         assert_eq!(loaded.jobs[0], saved.jobs[0]);
         let Location::Direct(connection) = &loaded.jobs[1].source else {
@@ -361,7 +359,10 @@ mod tests {
             .save(&directory)
             .expect("saving failed");
         assert!(!directory.join(QUEUE_FILE).exists());
-        assert_eq!(SavedQueue::load(&directory), SavedQueue::default());
+        assert_eq!(
+            SavedQueue::load(&directory).expect("loading failed"),
+            SavedQueue::default()
+        );
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 
@@ -389,7 +390,18 @@ mod tests {
 
         fs::write(directory.join(QUEUE_FILE), [0xff, 0xfe, 0x00, b'[', 0x80])
             .expect("writing failed");
-        assert_eq!(SavedQueue::load(&directory), SavedQueue::default());
+        assert_eq!(
+            SavedQueue::load(&directory).expect("loading failed"),
+            SavedQueue::default()
+        );
+        fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn unreadable_queues_are_an_error() {
+        let directory = temporary_directory("queue", "unreadable");
+        fs::create_dir_all(directory.join(QUEUE_FILE)).expect("creating failed");
+        assert!(SavedQueue::load(&directory).is_err());
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 }

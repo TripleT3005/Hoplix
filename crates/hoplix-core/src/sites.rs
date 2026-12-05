@@ -1,11 +1,13 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::key_value::{self, Section};
 use crate::options::{self, ConnectionOptions, FileNameEncoding, FtpMode};
+use crate::storage::write_atomically;
 use crate::{
     ANONYMOUS_USER, Bookmarks, ConnectionParams, Protocol, Route, S3Options, SiteJump, SiteProxy,
     jump_secret_name, proxy_secret_name, secret_name,
@@ -55,6 +57,12 @@ pub struct Site {
 pub struct SiteList {
     pub folders: Vec<String>,
     pub sites: Vec<Site>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KnownSites {
+    ids: HashSet<String>,
+    folders: HashSet<String>,
 }
 
 // Sites
@@ -347,6 +355,32 @@ impl SiteList {
         write_atomically(&directory.join(SITES_FILE), self.to_text().as_bytes())
     }
 
+    // Merging
+
+    pub fn known(&self) -> KnownSites {
+        KnownSites {
+            ids: self.sites.iter().map(|site| site.id.clone()).collect(),
+            folders: self.folders.iter().cloned().collect(),
+        }
+    }
+
+    pub fn adopt_added(&mut self, stored: Self, known: &mut KnownSites) -> usize {
+        for folder in stored.folders {
+            if !known.folders.contains(&folder) && !self.folders.contains(&folder) {
+                self.folders.push(folder.clone());
+            }
+            known.folders.insert(folder);
+        }
+        self.folders.sort();
+        let before = self.sites.len();
+        for site in stored.sites {
+            if known.ids.insert(site.id.clone()) && self.get(&site.id).is_none() {
+                self.sites.push(site);
+            }
+        }
+        self.sites.len() - before
+    }
+
     // Folders
 
     pub fn all_folders(&self) -> Vec<String> {
@@ -490,22 +524,12 @@ fn is_valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-pub(crate) fn write_atomically(path: &Path, content: &[u8]) -> io::Result<()> {
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory)?;
-    }
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let temporary = PathBuf::from(temporary);
-    fs::write(&temporary, content)?;
-    fs::rename(&temporary, path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::test_password;
     use crate::{Authentication, JumpHost, Proxy, ProxyKind};
+    use std::path::PathBuf;
 
     fn site(name: &str, folder: &str) -> Site {
         Site {
@@ -877,5 +901,41 @@ max_transfers = 0
         assert_ne!(a, b);
         assert!(is_valid_id(&a));
         assert!(!is_valid_id("a b"));
+    }
+
+    // Merging
+
+    #[test]
+    fn sites_added_elsewhere_are_adopted_and_removed_ones_stay_removed() {
+        let mut list = SiteList::default();
+        list.add_folder("Old");
+        let kept = site("Kept", "");
+        let removed = site("Removed", "");
+        list.upsert(kept.clone());
+        list.upsert(removed.clone());
+        let mut known = list.known();
+
+        let mut stored = list.clone();
+        let added = site("Imported", "New");
+        stored.upsert(added.clone());
+        stored.add_folder("New");
+        let mut edited = kept.clone();
+        edited.host = "elsewhere.example.test".to_string();
+        stored.upsert(edited);
+
+        list.remove(&removed.id);
+        list.remove_folder("Old");
+        let local = site("Local", "");
+        list.upsert(local.clone());
+
+        assert_eq!(list.adopt_added(stored.clone(), &mut known), 1);
+        assert_eq!(list.folders, ["New"]);
+        assert_eq!(list.get(&kept.id), Some(&kept));
+        assert_eq!(list.get(&added.id), Some(&added));
+        assert_eq!(list.get(&local.id), Some(&local));
+        assert!(list.get(&removed.id).is_none());
+        list.remove(&added.id);
+        assert_eq!(list.adopt_added(stored, &mut known), 0);
+        assert!(list.get(&added.id).is_none());
     }
 }
