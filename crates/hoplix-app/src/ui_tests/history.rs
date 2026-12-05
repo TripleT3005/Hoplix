@@ -461,3 +461,24 @@ fn long_history_paths_stay_on_one_line() {
     assert!((first - second).abs() < 0.5, "rows differ: {rows:?}");
     assert!(first < 2.0 * DETAIL_LINE, "rows are too tall: {rows:?}");
 }
+
+#[test]
+fn long_histories_only_build_the_rows_in_view() {
+    let mut harness = Harness::start("history-many", Layout::Classic, |_| {});
+    for index in 0..2_000 {
+        harness.app.history.history.push(history_entry(
+            &format!(r"C:\demo\file-{index}.txt"),
+            &format!("demo@files.example.test:/file-{index}.txt"),
+            index,
+        ));
+    }
+    harness.app.transfer_panel_open = true;
+    harness.send(Message::History(HistoryMessage::ShowTab(PanelTab::History)));
+    let rows = harness
+        .texts()
+        .iter()
+        .filter(|text| text.contains(" → "))
+        .count();
+    assert!(rows > 0, "no history rows are shown");
+    assert!(rows < 200, "{rows} of 2000 rows are built");
+}

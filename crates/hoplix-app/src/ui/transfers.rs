@@ -14,7 +14,7 @@ use crate::i18n::Strings;
 use crate::queue_store::{HistoryMessage, PanelTab, checksum_text, result_text, time_text};
 use crate::settings::Layout;
 use crate::transfers::{Direction, TransferAction};
-use crate::ui::rows::SCROLLBAR_GAP;
+use crate::ui::rows::{self, SCROLLBAR_GAP};
 use crate::ui::{self, Choice, menu};
 use crate::{format, theme};
 
@@ -340,21 +340,24 @@ fn history_view(app: &Hoplix) -> Element<'_, Message> {
     if entries.is_empty() {
         list = list.push(text(strings.get("history.empty")).size(13));
     }
+    let viewport = app.history_viewport.as_ref();
     let rows = responsive(move |size| {
         let width = size.width - SCROLLBAR_GAP;
-        Column::with_children(
-            entries
-                .iter()
-                .map(|entry| history_row(strings, entry, width)),
-        )
-        .spacing(2)
+        rows::windowed(entries.len(), viewport, |index| {
+            container(history_row(strings, entries[index], width))
+                .height(rows::ROW_HEIGHT)
+                .align_y(Alignment::Center)
+                .into()
+        })
         .padding(iced::Padding::ZERO.right(SCROLLBAR_GAP))
         .into()
     })
     .height(Length::Shrink);
     column![
         controls,
-        scrollable(list.push(rows)).height(Length::Fixed(list_height(app)))
+        scrollable(list.push(rows))
+            .on_scroll(Message::HistoryScrolled)
+            .height(Length::Fixed(list_height(app)))
     ]
     .spacing(4)
     .into()
