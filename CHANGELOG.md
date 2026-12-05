@@ -49,6 +49,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Adding a key to `authorized_keys` over SCP, WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
 - Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
+- `hoplix-cli` without `--key`, `--agent` or `--password-env`: SSH servers that only accept passwords (no keyboard-interactive sign-in) got an empty password and refused the connection. The command now asks for the password on the terminal.
 
 #### Security
 
@@ -104,6 +105,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Beim Hinzufügen eines Schlüssels zu `authorized_keys` über SCP, WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
 - Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
+- `hoplix-cli` ohne `--key`, `--agent` oder `--password-env`: SSH-Server, die nur Passwörter annehmen (ohne Keyboard-Interactive-Anmeldung), bekamen ein leeres Passwort und lehnten die Verbindung ab. Der Befehl fragt jetzt im Terminal nach dem Passwort.
 
 #### Sicherheit
 
