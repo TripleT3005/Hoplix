@@ -37,6 +37,7 @@ mod sites;
 mod ssh;
 mod ssh_agent;
 mod ssh_keys;
+mod storage;
 mod sync;
 mod transfer;
 pub mod update;
@@ -105,7 +106,6 @@ pub use route::{
 };
 pub use s3::{S3_DEFAULT_REGION, S3FileSystem, S3Options, is_valid_bucket};
 pub use scp::{SCP_NO_RESUME, ScpFileSystem};
-pub use scp_protocol::TreeSummary;
 pub use search::{NameFilter, Search, SearchBatch, SearchHit, Visited, Walk};
 pub use secrets::{
     DEFAULT_ITERATIONS, Keyring, Moved, SecretBackend, SecretSlot, SecretStore, VAULT_FILE, Vault,
@@ -119,7 +119,7 @@ pub use site_export::{
 };
 pub use site_route::{SiteJump, SiteProxy};
 pub use sites::{
-    MAX_SITE_TRANSFERS, SITES_FILE, Site, SiteAuth, SiteList, new_id, normalize_folder,
+    KnownSites, MAX_SITE_TRANSFERS, SITES_FILE, Site, SiteAuth, SiteList, new_id, normalize_folder,
 };
 pub use ssh::{SERVER_CLOSED, auto_reconnect, fingerprint, set_auto_reconnect};
 pub use ssh_agent::{AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED};
@@ -128,6 +128,7 @@ pub use ssh_keys::{
     existing_key_files, generate_key, install_public_key, key_file_name, parse_public_key,
     private_key_path, public_key_fingerprint, public_key_path, read_public_key,
 };
+pub use storage::{remove_if_present, write_atomically};
 pub use sync::{
     CompareOptions, CompareStatus, ComparedEntry, DEFAULT_TIME_TOLERANCE, Pattern, Side,
     SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan, SyncSummary,
