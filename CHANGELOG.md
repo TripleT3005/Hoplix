@@ -36,6 +36,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Windows and macOS: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
 - Changing permissions of a folder and everything in it no longer stops when the new permissions take away the right to list a folder; folders now change after their contents.
 - Windows: editor commands such as `code --wait %1`, the example in the settings, did not start, because programs like Visual Studio Code are started through a `.cmd` file. Hoplix now finds such names in `PATH` with the extensions of `PATHEXT`, like the command prompt.
+- If `settings.conf` could not be read at startup, Hoplix started with the default settings and overwrote the file with them on the next change. Like the other lists, the file is now left untouched until the next start, and Hoplix says so.
+- The editor field in the settings no longer writes `settings.conf` on every key press; the value is saved with Enter, when you leave the settings or when Hoplix closes.
+- Saving the settings no longer removes an unrelated message such as a failed transfer list, and dropping several files no longer replaces the message about the first file with the result of the next.
 - `hoplix-cli`: `--key` together with `--password-env` is now rejected like the other combinations of sign-in options; before, the password was silently ignored.
 - `hoplix-cli watch` on Linux and macOS: after a sign-in question had been asked on the terminal, Ctrl+C ended the command at once with exit code 130, without the summary and without closing the connection.
 - `hoplix-cli sites import`: if a password could not be saved, the import stopped halfway and the remaining passwords were missing. Now all passwords are tried and the command reports how many could not be saved.
@@ -80,6 +83,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Windows und macOS: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
 - Das Ändern der Berechtigungen eines Ordners samt Inhalt bricht nicht mehr ab, wenn die neuen Berechtigungen das Auflisten eines Ordners verbieten; Ordner werden jetzt nach ihrem Inhalt geändert.
 - Windows: Editor-Befehle wie `code --wait %1`, das Beispiel in den Einstellungen, starteten nicht, weil Programme wie Visual Studio Code über eine `.cmd`-Datei gestartet werden. Hoplix findet solche Namen jetzt wie die Eingabeaufforderung in `PATH` mit den Endungen aus `PATHEXT`.
+- Ließ sich `settings.conf` beim Start nicht lesen, startete Hoplix mit den Standardeinstellungen und überschrieb die Datei bei der nächsten Änderung damit. Wie bei den anderen Listen bleibt die Datei jetzt bis zum nächsten Start unangetastet, und Hoplix sagt das.
+- Das Editor-Feld in den Einstellungen schreibt `settings.conf` nicht mehr bei jedem Tastendruck; der Wert wird mit Enter, beim Verlassen der Einstellungen oder beim Schließen von Hoplix gespeichert.
+- Das Speichern der Einstellungen entfernt keine fremde Meldung mehr, etwa über eine nicht gespeicherte Übertragungsliste, und beim Ablegen mehrerer Dateien ersetzt das Ergebnis der nächsten Datei nicht mehr die Meldung zur ersten.
 - `hoplix-cli`: `--key` zusammen mit `--password-env` wird jetzt wie die anderen Kombinationen von Anmeldeoptionen abgelehnt; bisher wurde das Passwort stillschweigend ignoriert.
 - `hoplix-cli watch` unter Linux und macOS: Nachdem im Terminal eine Anmeldefrage gestellt worden war, beendete Strg+C den Befehl sofort mit Exit-Code 130, ohne Zusammenfassung und ohne die Verbindung zu schließen.
 - `hoplix-cli sites import`: Ließ sich ein Passwort nicht speichern, brach der Import mittendrin ab und die übrigen Passwörter fehlten. Jetzt werden alle Passwörter versucht, und der Befehl meldet, wie viele nicht gespeichert werden konnten.

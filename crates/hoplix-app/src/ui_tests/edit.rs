@@ -112,11 +112,15 @@ fn ignored_changes_stay_local_and_reopening_reuses_the_copy() {
     harness.click("Settings");
     harness.fill("Editor", "my-editor");
     assert_eq!(harness.app.settings.editor, "my-editor");
-    assert_eq!(
+    assert_ne!(
         Settings::load(Some(&harness.root.config())).editor,
         "my-editor"
     );
     harness.click("Back");
+    assert_eq!(
+        Settings::load(Some(&harness.root.config())).editor,
+        "my-editor"
+    );
     assert_eq!(harness.app.page, Page::Browser);
 
     harness.double_click(FILE);

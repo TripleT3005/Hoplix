@@ -495,6 +495,7 @@ fn editor(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
                     &app.settings.editor,
                 )
                 .on_input(|editor| Message::Edit(EditMessage::EditorEdited(editor)))
+                .on_submit(Message::Edit(EditMessage::EditorSubmitted))
                 .padding(6)
                 .width(Length::Fill)
                 .into(),
