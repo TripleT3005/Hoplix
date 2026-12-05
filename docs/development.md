@@ -23,7 +23,7 @@ Tests: `cargo test`. The SFTP integration tests are skipped by default; run them
 
 ## Languages
 
-[LANGUAGES.md](../LANGUAGES.md) is generated from the headers of the language files. After changing them, run `UPDATE_LANGUAGES=1 cargo test -p hoplix-core --test languages` (PowerShell: `$env:UPDATE_LANGUAGES = 1; cargo test -p hoplix-core --test languages`); the tests fail if it is out of date.
+The CI checks the language files with the shared [`languages` action](https://github.com/TripleT3005/TripleT3005/tree/main/actions#languages) from [TripleT3005/TripleT3005](https://github.com/TripleT3005/TripleT3005): headers, codes, keys, placeholders and escapes. The tables in [LANGUAGES.md](../LANGUAGES.md) are generated from the file headers, and the CI fails if they are out of date. To update them, run [`languages.py`](https://github.com/TripleT3005/TripleT3005/blob/main/scripts/languages.py) (Python 3, standard library only): `python languages.py --name-column "Name in the language list" --repository https://github.com/TripleT3005/Hoplix --strict-escapes --write`.
 
 ## Third-party licenses
 

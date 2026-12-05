@@ -110,8 +110,8 @@ jobs:
           address=$(cargo metadata --no-deps --format-version 1 --locked | "$python" -c "import json, sys; print(json.load(sys.stdin)['packages'][0]['repository'])")
           echo "REPOSITORY_URL=$address" >> "$GITHUB_ENV"
 
-      - name: Check versions and language files
-        run: cargo test -p hoplix-core --test version --test languages --locked
+      - name: Check versions
+        run: cargo test -p hoplix-core --test version --locked
 
       - name: Build
         run: cargo build --workspace --release --locked

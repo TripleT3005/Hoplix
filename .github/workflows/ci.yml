@@ -67,6 +67,21 @@ jobs:
             ring=LICENSE
             ring=src/polyfill/once_cell/LICENSE-MIT
 
+  languages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check language files
+        uses: TripleT3005/TripleT3005/actions/languages@main
+        with:
+          name-column: Name in the language list
+          repository: ${{ github.server_url }}/${{ github.repository }}
+          strict-escapes: "true"
+
   minimum-rust:
     runs-on: ubuntu-latest
     timeout-minutes: 30
