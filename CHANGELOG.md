@@ -16,6 +16,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: without the CA certificates of the system, connections over TLS (FTPS, WebDAV over HTTPS, S3) failed even for certificates you had trusted. Trusted and remembered certificates now work there too; other certificates are shown for confirmation as unknown.
 - The `.rpm` marks the license texts as licenses, so they stay installed on systems that skip documentation.
+- If the saved sites, bookmarks, recent connections, transfer history or unfinished transfers could not be read at startup, for example because another program locked the file, Hoplix replaced them with an empty list on the next save, and unlocking the saved passwords with the master password deleted those of all sites. Hoplix now leaves such a file untouched until the next start and says so.
+- Sites added with `hoplix-cli` while the app is open are no longer lost when the app saves its sites, and their passwords saved in `secrets.vault` are kept.
+- If changing the master password failed while saving, `secrets.vault` could afterwards be saved with the new password although the change was reported as failed. The old password now stays valid.
 
 ### Deutsch
 
@@ -27,6 +30,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: Ohne die CA-Zertifikate des Systems scheiterten Verbindungen über TLS (FTPS, WebDAV über HTTPS, S3) auch bei Zertifikaten, die du bestätigt hattest. Bestätigte und gespeicherte Zertifikate funktionieren dort jetzt auch; andere Zertifikate werden wie unbekannte zur Bestätigung angezeigt.
 - Das `.rpm` kennzeichnet die Lizenztexte als Lizenzen, sodass sie auch auf Systemen installiert bleiben, die keine Dokumentation installieren.
+- Konnten die gespeicherten Server, Lesezeichen, letzten Verbindungen, der Übertragungsverlauf oder die unfertigen Übertragungen beim Start nicht gelesen werden, etwa weil ein anderes Programm die Datei gesperrt hatte, ersetzte Hoplix sie beim nächsten Speichern durch eine leere Liste, und das Entsperren der gespeicherten Passwörter mit dem Master-Passwort löschte die Passwörter aller Server. Hoplix lässt eine solche Datei jetzt bis zum nächsten Start unverändert und weist darauf hin.
+- Server, die mit `hoplix-cli` hinzugefügt werden, während die App geöffnet ist, gehen nicht mehr verloren, wenn die App ihre Server speichert, und ihre in `secrets.vault` gespeicherten Passwörter bleiben erhalten.
+- Scheiterte das Ändern des Master-Passworts beim Speichern, konnte `secrets.vault` danach mit dem neuen Passwort gespeichert werden, obwohl die Änderung als gescheitert gemeldet wurde. Das alte Passwort bleibt jetzt gültig.
 
 ## [0.7.5] - 2026-12-04
 

@@ -46,6 +46,8 @@ settings.accent.hint = Hoplix derives matching shades for light and dark mode an
 settings.column.permissions = Show the Permissions column in file lists
 settings.column.owner = Show the Owner column in file lists
 settings.save_failed = The settings could not be saved: {detail}
+storage.load_failed = “{file}” could not be read, so Hoplix will not change it until it is restarted: {detail}
+storage.not_saved = The changes were not saved because “{file}” could not be read when Hoplix started.
 
 # Tabs
 tabs.empty = No tabs are open.
@@ -279,7 +281,6 @@ sites.new_folder.title = New group
 sites.new_folder.title_in = New group in “{folder}”
 sites.delete.site = The site will be removed. Its saved passwords are deleted too.
 sites.delete.folder = The group and the {count} site(s) in it will be removed, together with their saved passwords.
-sites.load_failed = The saved sites could not be read: {detail}
 sites.save_failed = The sites could not be saved: {detail}
 sites.invalid.timeout = The connection timeout must be a number of seconds from 0 to 3600.
 sites.invalid.keepalive = The keep-alive interval must be a number of seconds from 0 to 3600.
