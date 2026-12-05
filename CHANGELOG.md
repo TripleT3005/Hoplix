@@ -26,7 +26,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: Ohne die CA-Zertifikate des Systems scheiterten Verbindungen über TLS (FTPS, WebDAV über HTTPS, S3) auch bei Zertifikaten, die du bestätigt hattest. Bestätigte und gespeicherte Zertifikate funktionieren dort jetzt auch; andere Zertifikate werden wie unbekannte zur Bestätigung angezeigt.
 
-## [0.7.5] – 2026-12-04
+## [0.7.5] - 2026-12-04
 
 ### English
 
@@ -60,7 +60,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - WebDAV: Dateien mit einem Datum vor 1970 zeigen jetzt ihr Datum, wie es bei S3 schon der Fall war.
 - `THIRD-PARTY-LICENSES.txt` in den Windows-Paketen enthält jetzt auch die Hinweise zu Fremdcode, die die Komponente *uds_windows* mitliefert.
 
-## [0.7.4] – 2026-12-03
+## [0.7.4] - 2026-12-03
 
 ### English
 
@@ -84,7 +84,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Beendet ein SSH-Server oder Jump-Host die Verbindung während der Anmeldung, zeigt Hoplix jetzt den Grund des Servers und welcher Server es war, zum Beispiel das Format des Benutzernamens, das ein Relay-Server erwartet. Bisher erschien *Channel send error* oder eine ähnliche interne Meldung.
 
-## [0.7.3] – 2026-12-01
+## [0.7.3] - 2026-12-01
 
 ### English
 
@@ -112,7 +112,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - *Öffentlichen Schlüssel auf den Server übertragen …* fragt jetzt bei einem unbekannten Serverschlüssel, ob du ihm vertraust, und macht danach weiter. Bisher musstest du dich zuerst verbinden, und nach *Einmal vertrauen* erschien dieselbe Meldung erneut.
 - `hoplix-cli`: Mit `--accept-host-key` oder `--remember-host-key` wird ein unbekannter SSH-Serverschlüssel jetzt vor der Anmeldung in derselben Verbindung geprüft und akzeptiert. Bisher brach Hoplix die erste Verbindung ab und verband sich neu, sodass neuere OpenSSH-Server den Rechner nach mehreren Aufrufen eine Zeit lang sperren konnten.
 
-## [0.7.2] – 2026-11-30
+## [0.7.2] - 2026-11-30
 
 ### English
 
@@ -134,7 +134,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Fehlermeldungen von `hoplix-cli` zu Adressen, Optionen und Umgebungsvariablen wiederholen keine Werte mehr, die ein Passwort enthalten können, zum Beispiel nach `--password=…`, bei einem Passwort in der Adresse oder wenn statt des Namens einer Umgebungsvariable das Passwort angegeben wurde. Solche Passwörter konnten in Protokollen landen, zum Beispiel von CI-Läufen.
 
-## [0.7.1] – 2026-11-30
+## [0.7.1] - 2026-11-30
 
 ### English
 
@@ -162,7 +162,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Nicht verbundene Server-Tabs, zum Beispiel nach einem Neustart, werden nicht mehr als Kopierziel angeboten. Wer Dateien aus einem anderen Tab darauf zieht, bekommt einen Hinweis statt einer fehlgeschlagenen Übertragung.
 - Tabs, die über dieselbe Verbindung denselben Ordner zeigen, stehen nur noch einmal als Ziel zur Auswahl. Bei verschiedenen Ordnern mit gleichem Namen steht der Pfad dabei.
 
-## [0.7.0] – 2026-11-29
+## [0.7.0] - 2026-11-29
 
 ### English
 
@@ -212,7 +212,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Statusleiste behält auf den Seiten *Einstellungen*, *Server* und *Verbinden* und nach einem Seitenwechsel keine alte Meldung mehr und zeigt dort nicht mehr die Anzahl der Einträge der Dateiliste. Während einer Synchronisierung zeigt sie, wie viele Dateien fertig sind.
 - Deaktivierte Schaltflächen und Menüeinträge sind im dunklen Modus jetzt deutlich blasser als aktive.
 
-## [0.6.2] – 2026-11-29
+## [0.6.2] - 2026-11-29
 
 ### English
 
@@ -276,7 +276,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Auf der Seite „Server“ wurde der Server-Editor in einem schmalen Fenster gequetscht; die Serverliste wird jetzt schmaler und ihre Schaltflächen brechen um.
 - Lehnt ein Server die anonyme Anmeldung ab, sagen die Seite *Verbinden* und `hoplix-cli` jetzt, dass er anonymen Zugriff vermutlich nicht erlaubt, und schlagen die Anmeldung mit Benutzername und Passwort vor, statt zum Prüfen von Benutzername, Passwort oder Schlüssel aufzufordern.
 
-## [0.6.1] – 2026-11-28
+## [0.6.1] - 2026-11-28
 
 ### English
 
@@ -362,7 +362,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli` verdeckt die Eingabe, bevor eine geheime Anmeldefrage erscheint, damit früh getippte oder gesendete Antworten nicht mehr im Klartext zu sehen sind.
 - Beim Herunterladen, Kopieren und Synchronisieren von Ordnern landen Dateien nur noch im gewählten Zielordner, egal welche Namen ein Server auflistet. Namen, die woandershin zeigen würden oder auf diesem System keine gültigen Dateinamen sind, werden übersprungen und gemeldet: die Transferliste zeigt den Auftrag als fehlgeschlagen mit den übersprungenen Namen, `hoplix-cli` gibt pro Name eine Warnung aus und endet mit Code 1.
 
-## [0.6.0] – 2026-11-28
+## [0.6.0] - 2026-11-28
 
 ### English
 
@@ -404,7 +404,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Der Server-Editor zeigt die FTP-Optionen nur noch bei FTP-Servern.
 - Der Konfliktdialog bietet *Fortsetzen* nur an, wenn die Verbindung die Datei fortsetzen kann.
 
-## [0.5.0] – 2026-11-26
+## [0.5.0] - 2026-11-26
 
 ### English
 
@@ -452,7 +452,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Lange Pfade in Übertragungsverlauf und Warteschlange bleiben einzeilig, in der Mitte gekürzt mit sichtbarem Dateinamen und vollem Text als Tooltip.
 - In kleinen Fenstern und auf Deutsch bricht die Aktionszeile über der Dateiliste in eine zweite Zeile um, und das Pfadfeld bekommt eine eigene Zeile, statt in den Nachbarbereich zu ragen oder auf null zu schrumpfen.
 
-## [0.4.0] – 2026-11-26
+## [0.4.0] - 2026-11-26
 
 ### English
 
@@ -494,7 +494,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Ein bestätigter Serverschlüssel oder ein bestätigtes Zertifikat gilt nur für den Host und Port, für den es angezeigt wurde; bei einem Jump-Host wird jeder Hop einzeln bestätigt, und „Immer vertrauen“ speichert nur den bestätigten Host.
 
-## [0.3.0] – 2026-11-24
+## [0.3.0] - 2026-11-24
 
 ### English
 
@@ -540,7 +540,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Nach einem Absturz zurückgebliebene temporäre Bearbeitungsordner werden beim nächsten Start gelöscht.
 
-## [0.2.1] – 2026-11-24
+## [0.2.1] - 2026-11-24
 
 ### English
 
@@ -556,7 +556,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli sites` zeigt keine Benutzernamen mehr und auch nicht, für welche Server ein Passwort gespeichert ist; die Liste lässt sich so teilen oder protokollieren, ohne Konten preiszugeben.
 - Die verschlüsselte Passwortdatei (Master-Passwort) erzeugt Salts und Nonces jetzt direkt aus dem Zufallszahlengenerator des Systems, ohne Zwischenpuffer.
 
-## [0.2.0] – 2026-11-24
+## [0.2.0] - 2026-11-24
 
 ### English
 
@@ -578,7 +578,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli compare` und `hoplix-cli sync` (mit `--dry-run`, `--delete`, `--mirror`, `--size-only`, `--skip-hidden` und `--exclude`).
 - Die Lizenzen der verwendeten Bibliotheken liegen dem Programm bei (`THIRD-PARTY-LICENSES.txt`).
 
-## [0.1.0] – 2026-11-24
+## [0.1.0] - 2026-11-24
 
 ### English
 
