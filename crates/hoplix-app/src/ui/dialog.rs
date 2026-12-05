@@ -253,17 +253,39 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
         }
     });
 
-    opaque(
-        mouse_area(
-            center(opaque(card))
-                .id(ui::DIALOG_ID)
-                .style(|_| container::Style {
-                    background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.45))),
-                    ..container::Style::default()
-                }),
-        )
-        .on_press(Message::DialogCancelled),
-    )
+    let backdrop = mouse_area(
+        center(opaque(card))
+            .id(ui::DIALOG_ID)
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.45))),
+                ..container::Style::default()
+            }),
+    );
+    opaque(if closes_on_backdrop(dialog) {
+        backdrop.on_press(Message::DialogCancelled)
+    } else {
+        backdrop
+    })
+}
+
+// A click next to the dialog cancels it, except where cancelling has consequences beyond the
+// dialog (a whole transfer, a connection, all entered names) or while it is working; those only
+// close with their buttons or Esc.
+fn closes_on_backdrop(dialog: &Dialog) -> bool {
+    !matches!(
+        dialog,
+        Dialog::Conflict { .. }
+            | Dialog::HostKey { .. }
+            | Dialog::Prompt(_)
+            | Dialog::BatchRename(_)
+            | Dialog::MasterPassword { busy: true, .. }
+    ) && !match dialog {
+        Dialog::KeyGen(keygen) => keygen.busy,
+        Dialog::CopyId(copy) => copy.busy,
+        Dialog::ExportSites(export) => export.busy,
+        Dialog::ImportSites(import) => import.busy,
+        _ => false,
+    }
 }
 
 fn standard_buttons<'a>(
