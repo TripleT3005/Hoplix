@@ -50,6 +50,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
 - `hoplix-cli` without `--key`, `--agent` or `--password-env`: SSH servers that only accept passwords (no keyboard-interactive sign-in) got an empty password and refused the connection. The command now asks for the password on the terminal.
+- Changing a transfer setting no longer rewrites the whole transfer history, and the download and upload limits are no longer saved on every key press, but with Enter, when you leave the settings or when Hoplix closes.
+- Files dropped onto Hoplix from outside are now restored with the other unfinished transfers after a restart.
+- Keep server folder up to date: an upload you cancel in the queue is no longer counted as failed and no longer reported with the English error “cancelled”.
 
 #### Security
 
@@ -106,6 +109,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
 - `hoplix-cli` ohne `--key`, `--agent` oder `--password-env`: SSH-Server, die nur Passwörter annehmen (ohne Keyboard-Interactive-Anmeldung), bekamen ein leeres Passwort und lehnten die Verbindung ab. Der Befehl fragt jetzt im Terminal nach dem Passwort.
+- Das Ändern einer Übertragungs-Einstellung schreibt nicht mehr den ganzen Übertragungsverlauf neu, und Download- und Upload-Limit werden nicht mehr bei jedem Tastendruck gespeichert, sondern mit Enter, beim Verlassen der Einstellungen oder beim Schließen von Hoplix.
+- Von außen auf Hoplix gezogene Dateien werden nach einem Neustart mit den anderen unfertigen Übertragungen wiederhergestellt.
+- Server-Ordner aktuell halten: Ein Upload, den du in der Warteschlange abbrichst, zählt nicht mehr als fehlgeschlagen und wird nicht mehr mit dem englischen Fehler „cancelled“ gemeldet.
 
 #### Sicherheit
 

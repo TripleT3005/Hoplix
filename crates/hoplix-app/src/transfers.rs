@@ -160,25 +160,15 @@ impl Hoplix {
                 let id = snapshot.id;
                 let status = snapshot.status.clone();
                 let finished = status.is_finished();
-                let was_finished = match self.transfer_jobs.binary_search_by_key(&id, |job| job.id)
-                {
-                    Ok(index) => {
-                        let job = &mut self.transfer_jobs[index];
-                        let was = job.status.is_finished();
-                        *job = snapshot;
-                        was
-                    }
-                    Err(index) => {
-                        self.transfer_jobs.insert(index, snapshot);
-                        false
-                    }
-                };
-                if finished
-                    && !was_finished
-                    && let Some(snapshot) = self.transfer_job(id)
-                {
-                    let snapshot = snapshot.clone();
+                let position = self.transfer_jobs.binary_search_by_key(&id, |job| job.id);
+                let was_finished =
+                    position.is_ok_and(|index| self.transfer_jobs[index].status.is_finished());
+                if finished && !was_finished {
                     self.record_finished(&snapshot);
+                }
+                match position {
+                    Ok(index) => self.transfer_jobs[index] = snapshot,
+                    Err(index) => self.transfer_jobs.insert(index, snapshot),
                 }
                 self.persist(false);
                 if finished && !was_finished {
@@ -191,7 +181,9 @@ impl Hoplix {
                 }
             }
             TransferEvent::Removed(id) => {
-                self.transfer_jobs.retain(|job| job.id != id);
+                if let Ok(index) = self.transfer_jobs.binary_search_by_key(&id, |job| job.id) {
+                    self.transfer_jobs.remove(index);
+                }
                 self.transfer_targets.remove(&id);
                 self.forget_job(id);
                 self.persist(false);
@@ -273,35 +265,48 @@ impl Hoplix {
         let target_file_system = Arc::clone(&target.file_system);
         let target_path = target.path.clone();
         for source_path in sources {
-            let request = TransferRequest {
-                source: Arc::clone(&source_file_system),
+            self.queue_transfer(
+                Arc::clone(&source_file_system),
                 source_path,
-                target: Arc::clone(&target_file_system),
-                target_directory: target_path.clone(),
-                target_name: None,
-            };
-            let id = self.transfers.add_with(
-                request,
-                JobOptions {
-                    keep_modified: true,
-                    site_limits: site_limits.clone(),
-                    ..JobOptions::default()
-                },
-            );
-            self.remember_endpoints(id, endpoints.clone());
-            self.transfer_targets.insert(
-                id,
                 TransferTarget {
                     file_system: Arc::clone(&target_file_system),
                     directory: target_path.clone(),
                     direction,
                     site_limits: site_limits.clone(),
                 },
+                endpoints.clone(),
             );
         }
         self.notice = None;
         self.transfer_panel_open = true;
         Task::none()
+    }
+
+    pub(crate) fn queue_transfer(
+        &mut self,
+        source: Arc<dyn FileSystem>,
+        source_path: String,
+        target: TransferTarget,
+        endpoints: Option<Endpoints>,
+    ) -> JobId {
+        let request = TransferRequest {
+            source,
+            source_path,
+            target: Arc::clone(&target.file_system),
+            target_directory: target.directory.clone(),
+            target_name: None,
+        };
+        let id = self.transfers.add_with(
+            request,
+            JobOptions {
+                keep_modified: true,
+                site_limits: target.site_limits.clone(),
+                ..JobOptions::default()
+            },
+        );
+        self.remember_endpoints(id, endpoints);
+        self.transfer_targets.insert(id, target);
+        id
     }
 
     pub(crate) fn site_limits(&self, tabs: &[&Tab]) -> Vec<SiteLimit> {
@@ -471,9 +476,8 @@ impl Hoplix {
         }
         while let Some(conflict) = self.conflicts.pop_front() {
             let waiting = self
-                .transfer_jobs
-                .iter()
-                .any(|job| job.id == conflict.job && job.status == JobStatus::WaitingForDecision);
+                .transfer_job(conflict.job)
+                .is_some_and(|job| job.status == JobStatus::WaitingForDecision);
             if waiting {
                 self.dialog = Some(Dialog::Conflict {
                     conflict,

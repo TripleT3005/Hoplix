@@ -262,6 +262,7 @@ pub enum Message {
     ConflictAnswered(ConflictDecision),
     ConflictApplyToAll(bool),
     TransferSetting(TransferSetting),
+    SettingsSubmitted,
     ModifiersChanged(Modifiers),
     DragEntered(DropTarget),
     DragLeft(DropTarget, Option<DropTarget>),
@@ -339,7 +340,7 @@ pub struct Hoplix {
     pub sites: SiteList,
     pub(crate) known_sites: KnownSites,
     pub(crate) unreadable_files: HashSet<&'static str>,
-    pub(crate) editor_unsaved: bool,
+    pub(crate) settings_unsaved: bool,
     pub(crate) settings_save_failed: bool,
     pub site_selection: Option<SiteSelection>,
     pub site_form: Option<SiteForm>,
@@ -669,7 +670,7 @@ impl Hoplix {
             sites: SiteList::default(),
             known_sites: KnownSites::default(),
             unreadable_files: HashSet::new(),
-            editor_unsaved: false,
+            settings_unsaved: false,
             settings_save_failed: false,
             site_selection: None,
             site_form: None,
@@ -964,6 +965,7 @@ impl Hoplix {
                 return self.update_settings_navigation(message);
             }
             Message::TransferSetting(setting) => self.update_transfer_setting(setting),
+            Message::SettingsSubmitted => self.save_pending_settings(),
             message => return self.update_sites(message),
         }
         Task::none()
@@ -1130,7 +1132,7 @@ impl Hoplix {
     // Settings
 
     pub(crate) fn save_settings(&mut self) {
-        self.editor_unsaved = false;
+        self.settings_unsaved = false;
         if self.refuse_unreadable(crate::settings::FILE_NAME) {
             return;
         }
@@ -1154,7 +1156,7 @@ impl Hoplix {
     }
 
     pub(crate) fn save_pending_settings(&mut self) {
-        if self.editor_unsaved {
+        if self.settings_unsaved {
             self.save_settings();
         }
     }

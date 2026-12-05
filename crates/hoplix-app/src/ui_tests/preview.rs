@@ -4,6 +4,7 @@ use super::*;
 use crate::app::{TabId, TabMessage};
 use crate::copy_path::LINE_BREAK;
 use crate::preview::{Content, PREVIEW_BYTES, PreviewMessage, limit_bytes};
+use crate::queue_store::HistoryMessage;
 use crate::transfers::DropTarget;
 
 // Constants
@@ -233,6 +234,10 @@ fn files_dropped_onto_a_local_tab_are_copied_there() {
 
     let paths = outside_files(&harness, &["copy.txt"]);
     drop_files(&mut harness, &paths);
+    harness.send(Message::History(HistoryMessage::Flush));
+    let queue = fs::read_to_string(harness.root.config().join(hoplix_core::QUEUE_FILE))
+        .expect("the dropped file was not saved in the queue");
+    assert!(queue.contains("copy.txt"), "{queue}");
     harness.drive_transfers_until(finished);
     assert!(
         harness

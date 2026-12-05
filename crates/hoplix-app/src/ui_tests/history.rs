@@ -360,6 +360,35 @@ fn the_history_setting_stops_logging_and_limits_entries() {
     assert!(text.contains("transfer_history_limit = 1"));
 }
 
+#[test]
+fn transfer_settings_do_not_rewrite_the_history() {
+    let mut harness = local_copy("history-untouched");
+    copy_file(&mut harness, "a.txt");
+    harness.drive_transfers_until(finished);
+    flush(&mut harness);
+    let history = harness.root.config().join(HISTORY_FILE);
+    fs::write(&history, "marker").expect("writing failed");
+
+    harness.click("Settings");
+    harness.send(Message::TransferSetting(TransferSetting::DownloadLimit(
+        "25".to_string(),
+    )));
+    harness.send(Message::TransferSetting(TransferSetting::Parallel(2)));
+    harness.send(Message::TransferSetting(TransferSetting::HistoryLimit(100)));
+    assert_eq!(fs::read_to_string(&history).expect("no history"), "marker");
+
+    let settings = harness.root.config().join("settings.conf");
+    harness.send(Message::TransferSetting(TransferSetting::UploadLimit(
+        "7".to_string(),
+    )));
+    let text = fs::read_to_string(&settings).expect("settings");
+    assert!(text.contains("download_limit = 25"));
+    assert!(text.contains("upload_limit = 0"));
+    harness.send(Message::SettingsSubmitted);
+    let text = fs::read_to_string(&settings).expect("settings");
+    assert!(text.contains("upload_limit = 7"));
+}
+
 // Checksums
 
 #[test]

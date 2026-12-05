@@ -150,6 +150,31 @@ fn the_first_run_uploads_differences_and_a_closed_server_tab_stops_watching() {
 }
 
 #[test]
+fn a_cancelled_upload_is_not_counted_as_failed() {
+    let (mut harness, _) = connected("watch-cancel", Layout::Modern, |_| {});
+    harness.send(Message::RunAction(Action::WatchFolder));
+    harness.click(FIRST_UPLOAD);
+    harness.click("Start watching");
+    write_files(&harness.root.data(), &["new.txt"]);
+    settle(&mut harness);
+    let job = harness.app.transfers.snapshots()[0].id;
+    harness.send(Message::Transfer(crate::transfers::TransferAction::Cancel(
+        job,
+    )));
+    harness
+        .drive_transfers_until(|app| app.transfer_jobs.iter().all(|job| job.status.is_finished()));
+    assert_eq!(
+        harness.app.transfer_job(job).map(|job| job.status.clone()),
+        Some(hoplix_core::JobStatus::Cancelled)
+    );
+    assert_eq!(
+        harness.app.watch.as_ref().map(|watch| watch.failed),
+        Some(0)
+    );
+    assert!(harness.app.notice.is_none(), "{:?}", harness.app.notice);
+}
+
+#[test]
 fn without_the_first_upload_missing_server_folders_are_created_before_uploading() {
     let (mut harness, _) = connected("watch-parents", Layout::Modern, |root| {
         write_files(&root.data(), &["sub/old.txt", "sub/inner/keep.txt"]);
