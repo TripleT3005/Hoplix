@@ -10,7 +10,7 @@ use hoplix_core::{
 };
 
 use crate::arguments::Options;
-use crate::sync::{plan_summary, warn_skipped};
+use crate::sync::{plan_summary, warn_skipped, warn_unreadable};
 use crate::transfers::{queue_for, report_verification};
 use crate::{Opened, describe};
 
@@ -72,6 +72,9 @@ async fn initial_uploads(
         .map_err(describe)?;
     for path in &plan.rejected {
         warn_skipped(path);
+    }
+    for path in &plan.unreadable {
+        warn_unreadable(path);
     }
     println!("{}", plan_summary(&plan));
     let copies: Vec<String> = plan

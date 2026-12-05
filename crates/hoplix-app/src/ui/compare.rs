@@ -15,13 +15,14 @@ use crate::{format, theme, ui};
 const COMPARE_WIDTH: f32 = 220.0;
 const PREVIEW_LIMIT: usize = 200;
 const PREVIEW_HEIGHT: f32 = 160.0;
-const LEGEND: [Mark; 7] = [
+const LEGEND: [Mark; 8] = [
     Mark::OnlyHere,
     Mark::NewerHere,
     Mark::OlderHere,
     Mark::SizeDiffers,
     Mark::KindDiffers,
     Mark::InvalidName,
+    Mark::Unreadable,
     Mark::ContentDiffers,
 ];
 
@@ -294,7 +295,11 @@ pub fn sync_body<'a>(app: &'a Hoplix, dialog: &'a SyncDialog) -> Element<'a, Mes
 
 fn summary<'a>(app: &'a Hoplix, dialog: &SyncDialog, plan: &SyncPlan) -> Element<'a, Message> {
     let strings = &app.strings;
-    if plan.is_empty() && plan.conflicts.is_empty() && plan.rejected.is_empty() {
+    if plan.is_empty()
+        && plan.conflicts.is_empty()
+        && plan.rejected.is_empty()
+        && plan.unreadable.is_empty()
+    {
         return text(strings.get("sync.summary.nothing")).size(13).into();
     }
     let separator = strings.get("number.decimal_separator");
@@ -361,6 +366,12 @@ fn summary<'a>(app: &'a Hoplix, dialog: &SyncDialog, plan: &SyncPlan) -> Element
         lines.push(strings.format(
             "sync.summary.rejected",
             &[("count", &summary.rejected.to_string())],
+        ));
+    }
+    if summary.unreadable > 0 {
+        lines.push(strings.format(
+            "sync.summary.unreadable",
+            &[("count", &summary.unreadable.to_string())],
         ));
     }
     lines.push(strings.format(
