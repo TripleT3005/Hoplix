@@ -54,6 +54,9 @@ impl Hoplix {
         match message {
             UpdateMessage::AutomaticToggled(enabled) => {
                 self.settings.update_check = enabled;
+                if !enabled && let Some(handle) = self.update_task.take() {
+                    handle.abort();
+                }
                 self.save_settings();
             }
             UpdateMessage::CheckNow => {
@@ -73,7 +76,9 @@ impl Hoplix {
         if !self.settings.update_check || !update::is_due(self.settings.update_last_check, now) {
             return Task::none();
         }
-        self.fetch_releases(self.services.update_delay)
+        let (task, handle) = self.fetch_releases(self.services.update_delay).abortable();
+        self.update_task = Some(handle);
+        task
     }
 
     fn fetch_releases(&self, delay: Duration) -> Task<Message> {
@@ -90,6 +95,11 @@ impl Hoplix {
     }
 
     fn finish_update_check(&mut self, result: Result<String, Error>) {
+        self.update_task = None;
+        let manual = self.update_state == CheckState::Checking;
+        if !manual && !self.settings.update_check {
+            return;
+        }
         let settings = &mut self.settings;
         settings.update_last_check = Some(update::unix_seconds(SystemTime::now()));
         match result.and_then(|text| update::evaluate(&text, CURRENT_VERSION)) {

@@ -53,6 +53,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - WebDAV over HTTP (`dav://`): after signing in with Digest, Hoplix switched to Basic when an answer asked for it, so a forged answer on the way could get the password in plain text. Without TLS it now stays with Digest.
 - Questions and farewell messages from SSH servers no longer keep characters that change the writing direction, so a server cannot make a question look like a different one.
+- Switching off the automatic update check in the first seconds after start now also stops the check that was about to run; before, the request was still sent and its result saved and shown.
 - Linux: settings, sites, bookmarks, recent connections, the transfer lists, the encrypted `secrets.vault` and exported site lists are now saved readable only by your user account.
 - SCP: when the size of an upload is not known in advance, the temporary copy is now readable only by you and gets an unpredictable name, so other users of the same computer cannot read it.
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
@@ -106,6 +107,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - WebDAV über HTTP (`dav://`): Nach einer Anmeldung mit Digest wechselte Hoplix auf Basic, wenn eine Antwort das verlangte; eine unterwegs gefälschte Antwort konnte so das Passwort im Klartext bekommen. Ohne TLS bleibt es jetzt bei Digest.
 - Fragen und Abschiedsmeldungen von SSH-Servern behalten keine Zeichen mehr, die die Schreibrichtung ändern, sodass ein Server eine Frage nicht wie eine andere aussehen lassen kann.
+- Wird die automatische Update-Prüfung in den ersten Sekunden nach dem Start abgeschaltet, unterbleibt jetzt auch die anstehende Prüfung; bisher ging die Anfrage trotzdem raus, und ihr Ergebnis wurde gespeichert und angezeigt.
 - Linux: Einstellungen, Server, Lesezeichen, letzte Verbindungen, die Übertragungslisten, die verschlüsselte `secrets.vault` und exportierte Serverlisten werden jetzt nur für dein Benutzerkonto lesbar gespeichert.
 - SCP: Ist die Größe eines Uploads vorher nicht bekannt, ist die Zwischenkopie jetzt nur für dich lesbar und hat einen nicht vorhersagbaren Namen, sodass andere Benutzer desselben Computers sie nicht lesen können.
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.
