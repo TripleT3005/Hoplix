@@ -182,6 +182,12 @@ impl State {
         }
     }
 
+    // Without TLS an attacker could answer with a Basic challenge to read the password in clear
+    // text, so a connection signed in with Digest only falls back to Basic over TLS.
+    pub fn basic_allowed(&self, allow_basic: bool, encrypted: bool) -> bool {
+        allow_basic && (encrypted || !matches!(self, Self::Digest(_)))
+    }
+
     pub fn switch(&mut self, challenges: &[Challenge], allow_basic: bool) -> bool {
         match Self::choose(challenges, allow_basic) {
             Some(chosen) if !chosen.same_protection(self) => {
@@ -525,6 +531,21 @@ mod tests {
         assert!(!state.switch(&basic, true));
         assert!(!state.switch(&[], true));
         assert_eq!(state, State::Basic);
+    }
+
+    #[test]
+    fn digest_falls_back_to_basic_only_over_tls() {
+        let digest = State::choose(
+            &parse_challenges(std::iter::once("Digest realm=\"a\", nonce=\"n\"")),
+            true,
+        )
+        .expect("digest");
+
+        assert!(digest.basic_allowed(true, true));
+        assert!(!digest.basic_allowed(true, false));
+        assert!(!digest.basic_allowed(false, true));
+        assert!(State::None.basic_allowed(true, false));
+        assert!(State::Basic.basic_allowed(true, false));
     }
 
     #[test]
