@@ -232,6 +232,28 @@ async fn the_saved_password_answers_the_password_prompt() {
 }
 
 #[tokio::test]
+#[ignore = "needs an sshd with only the password method, see HOPLIX_TEST_KI_* and HOPLIX_TEST_SFTP_PORT"]
+async fn an_empty_password_is_asked_for_by_password_only_servers() {
+    let empty = Authentication::Password(String::new());
+    let params = params(Protocol::Sftp, port("HOPLIX_TEST_SFTP_PORT"), empty);
+    let authenticator = Authenticator::shared(false);
+    let prompter = Arc::clone(&authenticator) as SharedPrompter;
+    let remote = open(
+        &params,
+        &Route::default(),
+        &trust_store("password-only"),
+        Some(prompter),
+    )
+    .await
+    .expect("signing in failed");
+    browse(remote.as_ref()).await;
+    let requests = authenticator.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].host, params.label());
+    assert!(is_password_prompt(&requests[0].fields[0].text));
+}
+
+#[tokio::test]
 #[ignore = "needs an sshd with keyboard-interactive, see HOPLIX_TEST_KI_* variables"]
 async fn cancelling_and_missing_prompters_fail_clearly() {
     let params = params(Protocol::Sftp, port("HOPLIX_TEST_KI_KEY_PORT"), key());
