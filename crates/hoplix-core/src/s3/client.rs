@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::io;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -6,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use super::http::{self, Body, Connector, Head, Request};
 use super::sigv4::{self, CanonicalRequest, Credentials, EMPTY_SHA256, SERVICE, Scope};
 use super::time;
-use crate::http::transport::Connection;
+use crate::http::transport::{Activity, Connection};
 use crate::xml::{self, Element};
 use crate::{Error, ErrorKind, HashAlgorithm, Result, date_time};
 
@@ -37,6 +38,8 @@ pub(crate) struct Client {
     connector: Connector,
     idle: Mutex<Vec<Connection>>,
     skew: AtomicI64,
+    // The timeout limits connecting and each pause without data, not whole requests: parts of
+    // multipart uploads can be 128 MiB, and copies of large objects take long on the server.
     timeout: Duration,
     label: String,
 }
@@ -255,7 +258,11 @@ impl Client {
         }
     }
 
-    async fn exchange(&self, request: &Request) -> Result<(Head, Body)> {
+    async fn exchange(
+        &self,
+        request: &Request,
+        watched: &Mutex<Option<Activity>>,
+    ) -> Result<(Head, Body)> {
         loop {
             let pooled = self.idle.lock().ok().and_then(|mut idle| idle.pop());
             let reused = pooled.is_some();
@@ -269,6 +276,9 @@ impl Client {
                             .map_err(|error| self.connection_error(&error))?
                     }
                 };
+                if let Ok(mut watched) = watched.lock() {
+                    *watched = Some(connection.activity());
+                }
                 http::exchange(connection, request)
                     .await
                     .map_err(|error| self.connection_error(&error))
@@ -281,9 +291,15 @@ impl Client {
         }
     }
 
-    async fn attempt(&self, call: &Call, retried: &mut bool, stream: bool) -> Result<Outcome> {
+    async fn attempt(
+        &self,
+        call: &Call,
+        retried: &mut bool,
+        stream: bool,
+        watched: &Mutex<Option<Activity>>,
+    ) -> Result<Outcome> {
         let request = self.prepare(call, date_time::unix_seconds(SystemTime::now()));
-        let (head, body) = self.exchange(&request).await?;
+        let (head, body) = self.exchange(&request, watched).await?;
         if head.status < 300 && stream {
             return Ok(Outcome::Streaming(head, body));
         }
@@ -321,17 +337,38 @@ impl Client {
     async fn run(&self, call: &Call, stream: bool) -> Result<Outcome> {
         let mut retried = false;
         loop {
-            let outcome =
-                tokio::time::timeout(self.timeout, self.attempt(call, &mut retried, stream))
-                    .await
-                    .map_err(|_| {
-                        Error::new(
-                            ErrorKind::ConnectionFailed,
-                            format!("{}: timed out", self.label),
-                        )
-                    })??;
+            let watched = Mutex::new(None);
+            let attempt = self.attempt(call, &mut retried, stream, &watched);
+            let outcome = self.until_stalled(attempt, &watched).await?;
             if !matches!(outcome, Outcome::Retry) {
                 return Ok(outcome);
+            }
+        }
+    }
+
+    async fn until_stalled<T>(
+        &self,
+        work: impl Future<Output = Result<T>>,
+        watched: &Mutex<Option<Activity>>,
+    ) -> Result<T> {
+        let started = tokio::time::Instant::now();
+        let mut work = std::pin::pin!(work);
+        loop {
+            let last = watched
+                .lock()
+                .ok()
+                .and_then(|watched| watched.as_ref().map(Activity::last))
+                .map_or(started, |last| last.max(started));
+            let deadline = last + self.timeout;
+            if deadline <= tokio::time::Instant::now() {
+                return Err(Error::new(
+                    ErrorKind::ConnectionFailed,
+                    format!("{}: timed out", self.label),
+                ));
+            }
+            tokio::select! {
+                result = &mut work => return result,
+                () = tokio::time::sleep_until(deadline) => {}
             }
         }
     }
