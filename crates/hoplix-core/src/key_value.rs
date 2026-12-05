@@ -89,10 +89,13 @@ fn unescape(value: &str) -> String {
         match chars.next() {
             Some('n') => result.push('\n'),
             Some('\\') => result.push('\\'),
-            Some('u') if let Some((code, rest)) = unicode_escape(chars.as_str()) => {
-                result.push(code);
-                chars = rest.chars();
-            }
+            Some('u') => match unicode_escape(chars.as_str()) {
+                Some((code, rest)) => {
+                    result.push(code);
+                    chars = rest.chars();
+                }
+                None => result.push_str("\\u"),
+            },
             Some(other) => {
                 result.push('\\');
                 result.push(other);
