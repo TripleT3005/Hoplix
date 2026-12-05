@@ -254,6 +254,10 @@ pub async fn read_head(file_system: &dyn FileSystem, path: &str, limit: usize) -
     Ok(bytes)
 }
 
+pub(crate) fn differs_only_in_case(from: &str, to: &str) -> bool {
+    from != to && from.to_lowercase() == to.to_lowercase()
+}
+
 pub fn is_valid_name(name: &str) -> bool {
     let name = name.trim();
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])

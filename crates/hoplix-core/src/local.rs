@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use tokio::io::AsyncSeekExt;
 
-use crate::file_system::{Reader, Writer, invalid_name, is_safe_local_name};
+use crate::file_system::{Reader, Writer, differs_only_in_case, invalid_name, is_safe_local_name};
 use crate::{BoxFuture, Entry, EntryKind, Error, ErrorKind, FileSystem, Properties, Result};
 
 // Types
@@ -263,10 +263,7 @@ fn read_properties(path: &str) -> Result<Properties> {
 // On file systems that ignore case, `a.txt` and `A.txt` name the same entry, so changing only
 // the case of a name finds the target "taken" by the source itself.
 fn is_same_entry(from: &str, to: &str) -> bool {
-    if from == to || from.to_lowercase() != to.to_lowercase() {
-        return false;
-    }
-    same_file(Path::new(from), Path::new(to))
+    differs_only_in_case(from, to) && same_file(Path::new(from), Path::new(to))
 }
 
 #[cfg(unix)]
