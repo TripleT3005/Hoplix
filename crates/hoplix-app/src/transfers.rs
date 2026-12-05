@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use hoplix_core::{
-    ConflictDecision, ConflictPolicy, FileSystem, JobId, JobOptions, JobStatus, SiteLimit,
-    TransferEvent, TransferQueue, TransferRequest,
+    ConflictDecision, ConflictPolicy, FileSystem, JobId, JobOptions, JobSnapshot, JobStatus,
+    SiteLimit, TransferEvent, TransferQueue, TransferRequest,
 };
 use iced::futures::SinkExt;
 use iced::keyboard::Modifiers;
@@ -147,21 +147,22 @@ impl Hoplix {
                 let id = snapshot.id;
                 let status = snapshot.status.clone();
                 let finished = status.is_finished();
-                let was_finished = match self.transfer_jobs.iter_mut().find(|job| job.id == id) {
-                    Some(job) => {
+                let was_finished = match self.transfer_jobs.binary_search_by_key(&id, |job| job.id)
+                {
+                    Ok(index) => {
+                        let job = &mut self.transfer_jobs[index];
                         let was = job.status.is_finished();
                         *job = snapshot;
                         was
                     }
-                    None => {
-                        self.transfer_jobs.push(snapshot);
-                        self.transfer_jobs.sort_by_key(|job| job.id);
+                    Err(index) => {
+                        self.transfer_jobs.insert(index, snapshot);
                         false
                     }
                 };
                 if finished
                     && !was_finished
-                    && let Some(snapshot) = self.transfer_jobs.iter().find(|job| job.id == id)
+                    && let Some(snapshot) = self.transfer_job(id)
                 {
                     let snapshot = snapshot.clone();
                     self.record_finished(&snapshot);
@@ -311,6 +312,14 @@ impl Hoplix {
             }
         }
         limits
+    }
+
+    // Jobs are kept sorted by id, so lookups can use a binary search.
+    pub(crate) fn transfer_job(&self, id: JobId) -> Option<&JobSnapshot> {
+        self.transfer_jobs
+            .binary_search_by_key(&id, |job| job.id)
+            .ok()
+            .map(|index| &self.transfer_jobs[index])
     }
 
     pub fn held_by_site_limit(&self, job: JobId) -> Option<usize> {
