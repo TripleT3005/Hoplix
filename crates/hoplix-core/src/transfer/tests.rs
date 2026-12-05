@@ -305,6 +305,41 @@ async fn folders_copy_recursively() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn small_files_report_progress_without_an_event_each() {
+    const FILES: usize = 200;
+    let directory = temporary_directory("transfer", "small-files");
+    let source = directory.join("source");
+    std::fs::create_dir_all(&source).expect("creating failed");
+    for index in 0..FILES {
+        std::fs::write(source.join(format!("{index}.txt")), b"x").expect("writing failed");
+    }
+    let target = directory.join("target");
+    std::fs::create_dir_all(&target).expect("creating failed");
+
+    let queue = TransferQueue::default();
+    let mut events = start(&queue);
+    let id = queue.add(request(local(), &source, local(), &target));
+    let mut updates = 0;
+    let done = loop {
+        if let TransferEvent::Updated(snapshot) = wait_until(&mut events, |_| true).await
+            && snapshot.id == id
+        {
+            updates += 1;
+            if snapshot.status.is_finished() {
+                break snapshot;
+            }
+        }
+    };
+
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(done.files_done, FILES);
+    assert_eq!(done.transferred, FILES as u64);
+    assert_eq!(done.current_file, None);
+    assert!(updates < FILES, "{updates} updates for {FILES} files");
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn conflict_policies_apply() {
     let directory = temporary_directory("transfer", "policies");
     let source = directory.join("data.txt");
