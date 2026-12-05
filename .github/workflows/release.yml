@@ -138,41 +138,27 @@ jobs:
           output: THIRD-PARTY-LICENSES.txt
 
       - name: Package
-        shell: bash
-        run: |
-          name="Hoplix-$VERSION-${{ matrix.platform }}"
-          if [ "$RUNNER_OS" = Windows ]; then
-            name="$name-portable"
-            binaries=(target/release/hoplix.exe target/release/hoplix-cli.exe)
-          else
-            binaries=(target/release/hoplix target/release/hoplix-cli)
-          fi
-          mkdir -p "dist/$name/lang"
-          cp "${binaries[@]}" "dist/$name/"
-          cp lang/*.lang "dist/$name/lang/"
-          cp LICENSE THIRD-PARTY-LICENSES.txt README.md CHANGELOG.md "dist/$name/"
-          required=(LICENSE THIRD-PARTY-LICENSES.txt README.md CHANGELOG.md)
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp installer/hoplix.portable "dist/$name/"
-            required+=(hoplix.portable)
-          fi
-          cd dist
-          if [ "$RUNNER_OS" = Windows ]; then
-            archive="$name.zip"
-            7z a -tzip -bso0 "$archive" "$name"
-            contents=$(7z l -ba -slt "$archive" | sed -n 's/^Path = //p' | tr '\134' /)
-          else
-            archive="$name.tar.gz"
-            tar -czf "$archive" "$name"
-            contents=$(tar -tzf "$archive")
-          fi
-          for file in "${required[@]}"; do
-            if ! grep -qxF "$name/$file" <<< "$contents"; then
-              echo "::error::$archive does not contain $file"
-              exit 1
-            fi
-          done
-          rm -r "$name"
+        uses: TripleT3005/TripleT3005/actions/archive@main
+        with:
+          name: Hoplix-${{ env.VERSION }}-${{ matrix.platform }}${{ runner.os == 'Windows' && '-portable' || '' }}
+          files: |
+            target/release/hoplix${{ runner.os == 'Windows' && '.exe' || '' }}
+            target/release/hoplix-cli${{ runner.os == 'Windows' && '.exe' || '' }}
+            lang/*.lang=lang/
+            LICENSE
+            THIRD-PARTY-LICENSES.txt
+            README.md
+            CHANGELOG.md
+            ${{ runner.os == 'Windows' && 'installer/hoplix.portable' || '' }}
+          required: |
+            hoplix${{ runner.os == 'Windows' && '.exe' || '' }}
+            hoplix-cli${{ runner.os == 'Windows' && '.exe' || '' }}
+            lang/en.lang
+            LICENSE
+            THIRD-PARTY-LICENSES.txt
+            README.md
+            CHANGELOG.md
+            ${{ runner.os == 'Windows' && 'hoplix.portable' || '' }}
 
       - name: Stage Linux package files
         if: runner.os == 'Linux'
@@ -210,62 +196,28 @@ jobs:
           check-files: |
             target/release/hoplix
             target/release/hoplix-cli
+          required-files: |
+            /usr/bin/hoplix
+            /usr/bin/hoplix-cli
+            /usr/share/applications/hoplix.desktop
+            /usr/share/hoplix/lang/en.lang
+            /usr/share/hoplix/lang/de.lang
+            /usr/share/icons/hicolor/256x256/apps/hoplix.png
+          license-files: |
+            /usr/share/doc/hoplix/LICENSE
+            /usr/share/doc/hoplix/THIRD-PARTY-LICENSES.txt
+            /usr/share/doc/hoplix/copyright
+          rpm-requires: |
+            libxkbcommon.so.0
+            libc.so.6
+          install-test: "true"
 
-      - name: Check Linux packages
+      - name: Check the installed command-line tool
         if: runner.os == 'Linux'
         env:
-          package_version: ${{ steps.linux-packages.outputs.package-version }}
-          deb: ${{ steps.linux-packages.outputs.deb }}
-          rpm: ${{ steps.linux-packages.outputs.rpm }}
+          DEB: ${{ steps.linux-packages.outputs.deb }}
         run: |
-          dpkg-deb --info "$deb"
-          if [ "$(dpkg-deb --field "$deb" Version)" != "$package_version" ]; then
-            echo "::error::$deb does not have the version $package_version"
-            exit 1
-          fi
-          rpm -qpi "$rpm"
-          if [ "$(rpm -qp --queryformat '%{VERSION}' "$rpm")" != "$package_version" ]; then
-            echo "::error::$rpm does not have the version $package_version"
-            exit 1
-          fi
-          requires=$(rpm -qpR "$rpm")
-          for library in libxkbcommon.so.0 libc.so.6; do
-            if ! grep -qF "$library" <<< "$requires"; then
-              echo "::error::$rpm does not require $library"
-              exit 1
-            fi
-          done
-          files=$(rpm -qlp "$rpm")
-          for file in /usr/share/icons/hicolor/256x256/apps/hoplix.png /usr/share/hoplix/lang/de.lang /usr/share/doc/hoplix/THIRD-PARTY-LICENSES.txt; do
-            if ! grep -qxF "$file" <<< "$files"; then
-              echo "::error::$rpm does not contain $file"
-              exit 1
-            fi
-          done
-          rm -f /etc/dpkg/dpkg.cfg.d/excludes
-          apt-get install -y "$deb"
-          for file in /usr/bin/hoplix /usr/bin/hoplix-cli; do
-            if [ ! -x "$file" ]; then
-              echo "::error::The installed $deb has no executable $file"
-              exit 1
-            fi
-          done
-          for file in /usr/share/applications/hoplix.desktop /usr/share/hoplix/lang/en.lang /usr/share/doc/hoplix/THIRD-PARTY-LICENSES.txt; do
-            if [ ! -s "$file" ]; then
-              echo "::error::The installed $deb has no $file"
-              exit 1
-            fi
-          done
-          if ! desktop-file-validate /usr/share/applications/hoplix.desktop; then
-            echo "::error::The installed hoplix.desktop is not valid"
-            exit 1
-          fi
-          for binary in /usr/bin/hoplix /usr/bin/hoplix-cli; do
-            if ldd "$binary" | grep 'not found'; then
-              echo "::error::$binary has missing libraries"
-              exit 1
-            fi
-          done
+          apt-get install -y "$DEB"
           if ! /usr/bin/hoplix-cli --version | grep -qF "$VERSION"; then
             echo "::error::The installed hoplix-cli does not report $VERSION"
             exit 1
@@ -292,6 +244,14 @@ jobs:
             dist/Hoplix-${{ needs.version.outputs.version }}-windows-x64-setup.exe
             target/release/hoplix.exe
             target/release/hoplix-cli.exe
+
+      - name: Test installer
+        if: runner.os == 'Windows'
+        uses: TripleT3005/TripleT3005/actions/inno-setup-test@main
+        with:
+          installer: dist/Hoplix-${{ needs.version.outputs.version }}-windows-x64-setup.exe
+          tasks: desktopicon
+          all-users: "true"
 
       - uses: actions/upload-artifact@v7
         with:

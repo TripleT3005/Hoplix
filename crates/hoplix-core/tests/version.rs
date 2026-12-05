@@ -211,9 +211,6 @@ Version: APP_VERSION
         "version: ${{ env.VERSION }}",
         "control: installer/linux/control",
         "spec: installer/linux/hoplix.spec",
-        "package_version: ${{ steps.linux-packages.outputs.package-version }}",
-        r#"dpkg-deb --field "$deb" Version"#,
-        "rpm -qp --queryformat '%{VERSION}'",
     ] {
         assert!(
             workflow.contains(expected),
@@ -263,7 +260,7 @@ fn only_the_portable_archive_ships_the_portable_marker() {
         "{PORTABLE_MARKER} is missing"
     );
     assert!(
-        read(RELEASE_WORKFLOW).contains("cp installer/hoplix.portable \"dist/$name/\""),
+        read(RELEASE_WORKFLOW).contains("'installer/hoplix.portable'"),
         "{RELEASE_WORKFLOW} must copy the portable marker into the portable archive"
     );
     assert!(

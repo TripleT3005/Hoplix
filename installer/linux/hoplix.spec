@@ -30,4 +30,9 @@ cp -a %{_sourcedir}/root/. %{buildroot}/
 %{_datadir}/hoplix
 %{_datadir}/applications/hoplix.desktop
 %{_datadir}/icons/hicolor/*/apps/hoplix.*
-%{_docdir}/hoplix
+%dir %{_docdir}/hoplix
+%license %{_docdir}/hoplix/LICENSE
+%license %{_docdir}/hoplix/THIRD-PARTY-LICENSES.txt
+%license %{_docdir}/hoplix/copyright
+%doc %{_docdir}/hoplix/README.md
+%doc %{_docdir}/hoplix/CHANGELOG.md
