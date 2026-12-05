@@ -224,6 +224,51 @@ pub(crate) async fn watch(
         }
     };
     driver.abort();
-    println!("{uploaded} file(s) uploaded, {failed} failed");
-    result
+    let unfinished = unfinished_uploads(jobs);
+    for path in &unfinished {
+        eprintln!("aborted   {path}");
+    }
+    println!("{}", watch_summary(uploaded, failed, unfinished.len()));
+    result.and_then(|()| match unfinished.len() {
+        0 => Ok(()),
+        count => Err(format!("stopped with {count} upload(s) unfinished")),
+    })
+}
+
+fn unfinished_uploads(jobs: HashMap<JobId, String>) -> Vec<String> {
+    let mut paths: Vec<String> = jobs.into_values().collect();
+    paths.sort();
+    paths
+}
+
+fn watch_summary(uploaded: usize, failed: usize, aborted: usize) -> String {
+    let summary = format!("{uploaded} file(s) uploaded, {failed} failed");
+    if aborted == 0 {
+        summary
+    } else {
+        format!("{summary}, {aborted} aborted")
+    }
+}
+
+// Tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_unfinished_uploads_sorted() {
+        let jobs = HashMap::from([(7, "b/second.txt".to_string()), (3, "a.txt".to_string())]);
+        assert_eq!(unfinished_uploads(jobs), ["a.txt", "b/second.txt"]);
+        assert!(unfinished_uploads(HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn summary_mentions_aborted_uploads_only_when_there_are_some() {
+        assert_eq!(watch_summary(4, 1, 0), "4 file(s) uploaded, 1 failed");
+        assert_eq!(
+            watch_summary(4, 1, 2),
+            "4 file(s) uploaded, 1 failed, 2 aborted"
+        );
+    }
 }
