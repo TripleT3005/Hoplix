@@ -254,7 +254,7 @@ impl Hoplix {
     fn transfer_entries(&self, tab: &Tab) -> Vec<ContextItem> {
         let strings = &self.strings;
         let id = tab.id;
-        let can_transfer = !tab.transfer_sources().is_empty();
+        let can_transfer = tab.has_transfer_sources();
         let mut items = Vec::new();
         let other = (self.settings.layout == Layout::Classic && self.panes.len() > 1)
             .then(|| self.other_pane_tab(id))
@@ -318,7 +318,7 @@ impl Hoplix {
     fn target_is_local(&self, job: JobId) -> bool {
         self.transfer_targets
             .get(&job)
-            .is_some_and(|target| target.file_system.label().is_none())
+            .is_some_and(|target| !target.file_system.is_remote())
     }
 
     // Update
@@ -614,8 +614,8 @@ fn is_ready(tab: &Tab) -> bool {
 
 fn direction(source: &Tab, target: &Tab) -> Direction {
     match (
-        source.file_system.label().is_some(),
-        target.file_system.label().is_some(),
+        source.file_system.is_remote(),
+        target.file_system.is_remote(),
     ) {
         (true, false) => Direction::Download,
         (false, true) => Direction::Upload,

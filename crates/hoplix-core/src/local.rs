@@ -213,7 +213,14 @@ fn read_directory(path: &str) -> Result<Vec<Entry>> {
         .map(|item| {
             let name = item.file_name().to_string_lossy().into_owned();
             let is_link = item.file_type().is_ok_and(|kind| kind.is_symlink());
-            entry_from(name, is_link, fs::metadata(item.path()).ok())
+            // The entry's own metadata needs no extra call on Windows, but describes a link
+            // itself rather than its target.
+            let metadata = if is_link {
+                fs::metadata(item.path()).ok()
+            } else {
+                item.metadata().ok()
+            };
+            entry_from(name, is_link, metadata)
         })
         .collect();
     Ok(entries)
