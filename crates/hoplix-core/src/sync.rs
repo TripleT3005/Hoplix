@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -25,6 +25,7 @@ pub enum CompareStatus {
     SizeDiffers,
     KindDiffers,
     InvalidName,
+    Unreadable,
     Equal,
 }
 
@@ -108,6 +109,7 @@ pub struct SyncPlan {
     pub actions: Vec<SyncAction>,
     pub conflicts: Vec<String>,
     pub rejected: Vec<String>,
+    pub unreadable: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -120,6 +122,7 @@ pub struct SyncSummary {
     pub deletions: usize,
     pub conflicts: usize,
     pub rejected: usize,
+    pub unreadable: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -398,6 +401,7 @@ pub async fn compare(
     options: &CompareOptions,
 ) -> Result<Vec<ComparedEntry>> {
     let mut result = Vec::new();
+    let mut unreadable = HashSet::new();
     let mut pending = VecDeque::from([(
         String::new(),
         Some(left.path.clone()),
@@ -405,13 +409,27 @@ pub async fn compare(
         0,
     )]);
     while let Some((prefix, left_path, right_path, depth)) = pending.pop_front() {
-        let left_entries = match &left_path {
-            Some(path) => left.file_system.list(path).await?,
-            None => Vec::new(),
-        };
-        let right_entries = match &right_path {
-            Some(path) => right.file_system.list(path).await?,
-            None => Vec::new(),
+        let listed = async {
+            let left_entries = match &left_path {
+                Some(path) => left.file_system.list(path).await?,
+                None => Vec::new(),
+            };
+            let right_entries = match &right_path {
+                Some(path) => right.file_system.list(path).await?,
+                None => Vec::new(),
+            };
+            Ok::<_, crate::Error>((left_entries, right_entries))
+        }
+        .await;
+        // A subfolder that cannot be listed is reported instead of ending the whole comparison;
+        // nothing below it is copied or deleted.
+        let (left_entries, right_entries) = match listed {
+            Ok(entries) => entries,
+            Err(error) if depth > 0 && error.kind() == ErrorKind::PermissionDenied => {
+                unreadable.insert(prefix);
+                continue;
+            }
+            Err(error) => return Err(error),
         };
         let mut entries = compare_entries(&prefix, &left_entries, &right_entries, options);
         for entry in &mut entries {
@@ -453,6 +471,11 @@ pub async fn compare(
         }
         result.extend(entries);
     }
+    for entry in &mut result {
+        if unreadable.contains(&entry.path) {
+            entry.status = CompareStatus::Unreadable;
+        }
+    }
     result.sort_by(|a, b| compare_paths(&a.path, &b.path));
     Ok(result)
 }
@@ -472,8 +495,11 @@ pub fn refine(entries: &[ComparedEntry], options: &CompareOptions) -> Vec<Compar
             })
         })
         .map(|entry| ComparedEntry {
-            status: if entry.status == CompareStatus::InvalidName {
-                CompareStatus::InvalidName
+            status: if matches!(
+                entry.status,
+                CompareStatus::InvalidName | CompareStatus::Unreadable
+            ) {
+                entry.status
             } else {
                 options.status(entry.left.as_ref(), entry.right.as_ref())
             },
@@ -508,6 +534,7 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
     let mut copies = Vec::new();
     let mut conflicts = Vec::new();
     let mut rejected = Vec::new();
+    let mut unreadable = Vec::new();
     for entry in entries {
         if entry.is_directory() && !options.compare.recursive {
             continue;
@@ -516,6 +543,10 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
             if is_relevant(entry, options) {
                 rejected.push(entry.path.clone());
             }
+            continue;
+        }
+        if entry.status == CompareStatus::Unreadable {
+            unreadable.push(entry.path.clone());
             continue;
         }
         let decision = match options.direction {
@@ -568,6 +599,7 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
         actions,
         conflicts,
         rejected,
+        unreadable,
     }
 }
 
@@ -605,6 +637,7 @@ fn one_way(entry: &ComparedEntry, source: Side, options: &SyncOptions) -> Decisi
         CompareStatus::NewerRight
         | CompareStatus::OnlyRight
         | CompareStatus::InvalidName
+        | CompareStatus::Unreadable
         | CompareStatus::Equal => Decision::Nothing,
     }
 }
@@ -614,7 +647,9 @@ fn both_ways(entry: &ComparedEntry) -> Decision {
         CompareStatus::OnlyLeft | CompareStatus::NewerLeft => Decision::Copy(Side::Left),
         CompareStatus::OnlyRight | CompareStatus::NewerRight => Decision::Copy(Side::Right),
         CompareStatus::SizeDiffers | CompareStatus::KindDiffers => Decision::Conflict,
-        CompareStatus::InvalidName | CompareStatus::Equal => Decision::Nothing,
+        CompareStatus::InvalidName | CompareStatus::Unreadable | CompareStatus::Equal => {
+            Decision::Nothing
+        }
     }
 }
 
@@ -633,6 +668,7 @@ impl SyncPlan {
         let mut summary = SyncSummary {
             conflicts: self.conflicts.len(),
             rejected: self.rejected.len(),
+            unreadable: self.unreadable.len(),
             ..SyncSummary::default()
         };
         for action in &self.actions {

@@ -36,15 +36,23 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Windows and macOS: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
 - Changing permissions of a folder and everything in it no longer stops when the new permissions take away the right to list a folder; folders now change after their contents.
 - Windows: editor commands such as `code --wait %1`, the example in the settings, did not start, because programs like Visual Studio Code are started through a `.cmd` file. Hoplix now finds such names in `PATH` with the extensions of `PATHEXT`, like the command prompt.
+- If `settings.conf` could not be read at startup, Hoplix started with the default settings and overwrote the file with them on the next change. Like the other lists, the file is now left untouched until the next start, and Hoplix says so.
+- The editor field in the settings no longer writes `settings.conf` on every key press; the value is saved with Enter, when you leave the settings or when Hoplix closes.
+- Saving the settings no longer removes an unrelated message such as a failed transfer list, and dropping several files no longer replaces the message about the first file with the result of the next.
 - Windows: with *Follow system*, Hoplix chose its language from the regional format (dates and numbers) instead of the display language, so an English Windows with German formats showed Hoplix in German. It now follows the display languages in their order of preference.
 - `hoplix-cli`: `--key` together with `--password-env` is now rejected like the other combinations of sign-in options; before, the password was silently ignored.
 - `hoplix-cli watch` on Linux and macOS: after a sign-in question had been asked on the terminal, Ctrl+C ended the command at once with exit code 130, without the summary and without closing the connection.
 - `hoplix-cli sites import`: if a password could not be saved, the import stopped halfway and the remaining passwords were missing. Now all passwords are tried and the command reports how many could not be saved.
 - Exporting the transfer history no longer leaves a cut-off file behind when writing fails.
+- S3: a certificate you had trusted could be missed when another server with the same port had been trusted later, and a certificate trusted for a look-alike host name such as `evil-s3.example.com` could count for `s3.example.com`. Only the server itself and its subdomains (buckets) match now.
+- Adding a key to `authorized_keys` over SCP, WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
+- Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
 
 #### Security
 
+- WebDAV over HTTP (`dav://`): after signing in with Digest, Hoplix switched to Basic when an answer asked for it, so a forged answer on the way could get the password in plain text. Without TLS it now stays with Digest.
+- Questions and farewell messages from SSH servers no longer keep characters that change the writing direction, so a server cannot make a question look like a different one.
 - Linux: settings, sites, bookmarks, recent connections, the transfer lists, the encrypted `secrets.vault` and exported site lists are now saved readable only by your user account.
 - SCP: when the size of an upload is not known in advance, the temporary copy is now readable only by you and gets an unpredictable name, so other users of the same computer cannot read it.
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
@@ -81,15 +89,23 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Windows und macOS: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
 - Das Ändern der Berechtigungen eines Ordners samt Inhalt bricht nicht mehr ab, wenn die neuen Berechtigungen das Auflisten eines Ordners verbieten; Ordner werden jetzt nach ihrem Inhalt geändert.
 - Windows: Editor-Befehle wie `code --wait %1`, das Beispiel in den Einstellungen, starteten nicht, weil Programme wie Visual Studio Code über eine `.cmd`-Datei gestartet werden. Hoplix findet solche Namen jetzt wie die Eingabeaufforderung in `PATH` mit den Endungen aus `PATHEXT`.
+- Ließ sich `settings.conf` beim Start nicht lesen, startete Hoplix mit den Standardeinstellungen und überschrieb die Datei bei der nächsten Änderung damit. Wie bei den anderen Listen bleibt die Datei jetzt bis zum nächsten Start unangetastet, und Hoplix sagt das.
+- Das Editor-Feld in den Einstellungen schreibt `settings.conf` nicht mehr bei jedem Tastendruck; der Wert wird mit Enter, beim Verlassen der Einstellungen oder beim Schließen von Hoplix gespeichert.
+- Das Speichern der Einstellungen entfernt keine fremde Meldung mehr, etwa über eine nicht gespeicherte Übertragungsliste, und beim Ablegen mehrerer Dateien ersetzt das Ergebnis der nächsten Datei nicht mehr die Meldung zur ersten.
 - Windows: Mit *Wie im System* wählte Hoplix die Sprache nach dem Regionalformat (Datum und Zahlen) statt nach der Anzeigesprache, sodass ein englisches Windows mit deutschen Formaten Hoplix auf Deutsch zeigte. Jetzt folgt es den Anzeigesprachen in ihrer Reihenfolge.
 - `hoplix-cli`: `--key` zusammen mit `--password-env` wird jetzt wie die anderen Kombinationen von Anmeldeoptionen abgelehnt; bisher wurde das Passwort stillschweigend ignoriert.
 - `hoplix-cli watch` unter Linux und macOS: Nachdem im Terminal eine Anmeldefrage gestellt worden war, beendete Strg+C den Befehl sofort mit Exit-Code 130, ohne Zusammenfassung und ohne die Verbindung zu schließen.
 - `hoplix-cli sites import`: Ließ sich ein Passwort nicht speichern, brach der Import mittendrin ab und die übrigen Passwörter fehlten. Jetzt werden alle Passwörter versucht, und der Befehl meldet, wie viele nicht gespeichert werden konnten.
 - Der Export des Übertragungsverlaufs hinterlässt keine abgeschnittene Datei mehr, wenn das Schreiben fehlschlägt.
+- S3: Ein vertrautes Zertifikat konnte übersehen werden, wenn später ein anderer Server mit demselben Port vertraut wurde, und ein Zertifikat für einen ähnlichen Hostnamen wie `evil-s3.example.com` konnte für `s3.example.com` gelten. Jetzt passen nur der Server selbst und seine Subdomains (Buckets).
+- Beim Hinzufügen eines Schlüssels zu `authorized_keys` über SCP, WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
+- Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
 
 #### Sicherheit
 
+- WebDAV über HTTP (`dav://`): Nach einer Anmeldung mit Digest wechselte Hoplix auf Basic, wenn eine Antwort das verlangte; eine unterwegs gefälschte Antwort konnte so das Passwort im Klartext bekommen. Ohne TLS bleibt es jetzt bei Digest.
+- Fragen und Abschiedsmeldungen von SSH-Servern behalten keine Zeichen mehr, die die Schreibrichtung ändern, sodass ein Server eine Frage nicht wie eine andere aussehen lassen kann.
 - Linux: Einstellungen, Server, Lesezeichen, letzte Verbindungen, die Übertragungslisten, die verschlüsselte `secrets.vault` und exportierte Serverlisten werden jetzt nur für dein Benutzerkonto lesbar gespeichert.
 - SCP: Ist die Größe eines Uploads vorher nicht bekannt, ist die Zwischenkopie jetzt nur für dich lesbar und hat einen nicht vorhersagbaren Namen, sodass andere Benutzer desselben Computers sie nicht lesen können.
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.

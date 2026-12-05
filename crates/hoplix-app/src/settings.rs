@@ -15,7 +15,7 @@ use hoplix_core::{
 
 // Constants
 
-const FILE_NAME: &str = "settings.conf";
+pub(crate) const FILE_NAME: &str = "settings.conf";
 const SAME_AS_TOTAL: &str = "same";
 const ON: &str = "on";
 const OFF: &str = "off";
@@ -454,11 +454,20 @@ impl Settings {
 
     // Storage
 
+    #[cfg(test)]
     pub fn load(directory: Option<&Path>) -> Self {
-        directory
-            .and_then(|directory| fs::read_to_string(directory.join(FILE_NAME)).ok())
-            .map(|text| Self::parse(&text))
-            .unwrap_or_default()
+        Self::read(directory).unwrap_or_default()
+    }
+
+    pub fn read(directory: Option<&Path>) -> io::Result<Self> {
+        let Some(directory) = directory else {
+            return Ok(Self::default());
+        };
+        match fs::read_to_string(directory.join(FILE_NAME)) {
+            Ok(text) => Ok(Self::parse(&text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {

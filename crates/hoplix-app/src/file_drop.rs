@@ -83,6 +83,7 @@ impl Hoplix {
                     dropped: 0,
                 });
                 drop.dropped += 1;
+                let first = drop.dropped == 1;
                 let target = drop.target;
                 if drop.dropped >= drop.hovered {
                     self.file_drop = None;
@@ -90,10 +91,11 @@ impl Hoplix {
                 let result = target_tab(target, &self.panes)
                     .ok_or(Refusal::Unavailable)
                     .and_then(|tab| self.queue_dropped(path, tab));
-                self.notice = match result {
-                    Ok(()) => None,
-                    Err(refusal) => Some(self.strings.get(refusal.key()).to_string()),
-                };
+                match result {
+                    Ok(()) if first => self.notice = None,
+                    Ok(()) => {}
+                    Err(refusal) => self.notice = Some(self.strings.get(refusal.key()).to_string()),
+                }
             }
             window::Event::FilesHoveredLeft => self.file_drop = None,
             _ => {}

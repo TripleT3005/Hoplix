@@ -16,6 +16,7 @@ use crate::{Error, ErrorKind, Result};
 pub const PUBLIC_KEY_EXTENSION: &str = "pub";
 pub const AUTHORIZED_KEYS: &str = "authorized_keys";
 pub const SSH_FOLDER: &str = ".ssh";
+const AUTHORIZED_KEYS_BACKUP: &str = "authorized_keys.hoplix-backup";
 const BCRYPT_ROUNDS: u32 = 16;
 const SALT_LENGTH: usize = 16;
 const SEED_LENGTH: usize = 32;
@@ -351,28 +352,57 @@ pub async fn install_public_key(
     let Some(added) = addition(&current, key) else {
         return Ok(KeyInstall::AlreadyPresent);
     };
+    // Without appending the file is rewritten from the start; a copy of the old contents keeps the
+    // other keys if the transfer breaks off and leaves the file cut short.
+    let mut backup = None;
     if file_system.can_append() {
         let size = u64::try_from(current.len()).unwrap_or(u64::MAX);
         write_remote(file_system, &path, size, added.as_bytes(), false).await?;
     } else {
+        let copy = file_system.join(&folder, AUTHORIZED_KEYS_BACKUP);
+        write_remote(file_system, &copy, 0, current.as_bytes(), false).await?;
+        backup = Some(copy);
         let contents = format!("{current}{added}");
-        write_remote(file_system, &path, 0, contents.as_bytes(), false).await?;
-        if let Some(mode) = entry
-            .permissions
-            .filter(|_| file_system.can_set_permissions())
-        {
-            file_system.set_permissions(&path, mode).await?;
+        let rewritten = rewrite_remote(file_system, &path, contents.as_bytes(), entry.permissions);
+        if let Err(error) = rewritten.await {
+            let _ = write_remote(file_system, &path, 0, current.as_bytes(), false).await;
+            return Err(not_added(&path, backup.as_deref(), Some(&error)));
         }
     }
-    let written = read_remote(file_system, &path).await?;
-    if contains_key(&written, key) && written.starts_with(&current) {
-        Ok(KeyInstall::Added)
-    } else {
-        Err(Error::new(
-            ErrorKind::Other,
-            format!("{path}: the key could not be added"),
-        ))
+    let added = read_remote(file_system, &path)
+        .await
+        .is_ok_and(|written| contains_key(&written, key) && written.starts_with(&current));
+    if !added {
+        return Err(not_added(&path, backup.as_deref(), None));
     }
+    if let Some(copy) = &backup {
+        let _ = file_system.remove_file(copy).await;
+    }
+    Ok(KeyInstall::Added)
+}
+
+async fn rewrite_remote(
+    file_system: &dyn FileSystem,
+    path: &str,
+    contents: &[u8],
+    mode: Option<u32>,
+) -> Result<()> {
+    write_remote(file_system, path, 0, contents, false).await?;
+    if let Some(mode) = mode.filter(|_| file_system.can_set_permissions()) {
+        file_system.set_permissions(path, mode).await?;
+    }
+    Ok(())
+}
+
+fn not_added(path: &str, backup: Option<&str>, cause: Option<&Error>) -> Error {
+    let mut message = format!("{path}: the key could not be added");
+    if let Some(cause) = cause {
+        message.push_str(&format!(" ({cause})"));
+    }
+    if let Some(backup) = backup {
+        message.push_str(&format!("; the previous contents are kept in {backup}"));
+    }
+    Error::new(ErrorKind::Other, message)
 }
 
 async fn read_remote(file_system: &dyn FileSystem, path: &str) -> Result<String> {
@@ -433,6 +463,7 @@ mod tests {
     struct Home {
         root: PathBuf,
         append: bool,
+        broken: bool,
     }
 
     impl FileSystem for Home {
@@ -478,6 +509,10 @@ mod tests {
             path: &str,
             offset: u64,
         ) -> crate::BoxFuture<'_, Result<crate::Writer>> {
+            if self.broken && path.ends_with(AUTHORIZED_KEYS) {
+                let path = path.to_string();
+                return Box::pin(async move { Err(Error::new(ErrorKind::ConnectionFailed, path)) });
+            }
             LocalFileSystem.open_write(path, offset)
         }
 
@@ -686,6 +721,7 @@ mod tests {
         let home = Home {
             root: root.clone(),
             append: true,
+            broken: false,
         };
         let key = sample_key();
         assert_eq!(
@@ -731,6 +767,7 @@ mod tests {
             let home = Home {
                 root: root.clone(),
                 append,
+                broken: false,
             };
             let key = sample_key();
             assert_eq!(
@@ -741,8 +778,33 @@ mod tests {
                 fs::read_to_string(&file).expect("reading failed"),
                 format!("{other}\n{}\n", key.line)
             );
+            assert!(!root.join(".ssh").join(AUTHORIZED_KEYS_BACKUP).exists());
             let _ = fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn a_failed_rewrite_keeps_a_copy_of_the_old_keys() {
+        let root = folder("install-broken");
+        fs::create_dir_all(root.join(".ssh")).expect("creating failed");
+        let file = root.join(".ssh").join(AUTHORIZED_KEYS);
+        let other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINvMother demo@other\n";
+        fs::write(&file, other).expect("writing failed");
+        let home = Home {
+            root: root.clone(),
+            append: false,
+            broken: true,
+        };
+
+        let error = block_on(install_public_key(&home, &sample_key())).expect_err("installed");
+
+        let backup = root.join(".ssh").join(AUTHORIZED_KEYS_BACKUP);
+        assert!(error.to_string().contains(&format!(
+            "the previous contents are kept in {}",
+            backup.display()
+        )));
+        assert_eq!(fs::read_to_string(&backup).expect("reading failed"), other);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -752,6 +814,7 @@ mod tests {
         let home = Home {
             root: root.clone(),
             append: true,
+            broken: false,
         };
         let error = block_on(install_public_key(&home, &sample_key())).expect_err("installed");
         assert_eq!(error.kind(), ErrorKind::NotADirectory);

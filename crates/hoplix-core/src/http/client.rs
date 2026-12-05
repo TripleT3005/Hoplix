@@ -244,7 +244,8 @@ impl Client {
         }
         let mut state = self.auth.lock().unwrap_or_else(PoisonError::into_inner);
         if authorized {
-            return state.refresh(challenges) || state.switch(challenges, self.allow_basic);
+            let allow_basic = state.basic_allowed(self.allow_basic, self.endpoint.tls.is_some());
+            return state.refresh(challenges) || state.switch(challenges, allow_basic);
         }
         if *state != State::None {
             return true;

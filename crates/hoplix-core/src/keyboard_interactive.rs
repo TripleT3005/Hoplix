@@ -108,9 +108,21 @@ pub fn is_password_prompt(text: &str) -> bool {
         .is_some_and(|owner| !owner.is_empty() && !owner.contains(char::is_whitespace))
 }
 
+// Bidirectional formatting characters let a server reorder how its text is displayed, for
+// example to make a prompt look like a different question.
+pub(crate) fn is_bidi_control(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 pub fn clean_text(text: &str) -> String {
     text.chars()
-        .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+        .filter(|&character| {
+            !is_bidi_control(character)
+                && (!character.is_control() || matches!(character, '\n' | '\t'))
+        })
         .collect::<String>()
         .trim_end()
         .to_string()
@@ -898,5 +910,6 @@ mod tests {
             assert!(!is_password_prompt(text), "{text:?}");
         }
         assert_eq!(clean_text("a\u{7}b\n\tc\r\n"), "ab\n\tc");
+        assert_eq!(clean_text("Pass\u{202E}drow\u{2066}:\u{200F}"), "Passdrow:");
     }
 }

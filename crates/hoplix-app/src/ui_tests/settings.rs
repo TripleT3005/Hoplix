@@ -25,6 +25,30 @@ fn is_dark(harness: &Harness) -> bool {
     harness.app.theme().extended_palette().is_dark
 }
 
+// Unreadable file
+
+#[test]
+fn an_unreadable_settings_file_is_not_overwritten() {
+    let mut harness = Harness::start("settings-unreadable", Layout::Modern, |root| {
+        let file = root.config().join(crate::settings::FILE_NAME);
+        fs::remove_file(&file).expect("removing failed");
+        fs::create_dir(&file).expect("creating failed");
+    });
+    assert!(harness.app.is_unreadable(crate::settings::FILE_NAME));
+    assert!(harness.app.notice.is_some());
+
+    harness.app.settings.editor = "changed".to_string();
+    harness.app.save_settings();
+    assert!(
+        harness
+            .root
+            .config()
+            .join(crate::settings::FILE_NAME)
+            .is_dir()
+    );
+    assert!(harness.app.notice.is_some());
+}
+
 // Theme
 
 #[test]
