@@ -13,6 +13,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The Linux packages recommend the CA certificates of the system (`ca-certificates`).
 - Comparing and synchronising large folders is faster: the sync dialog stays responsive with many files, and transfers of many small files take less work to show their progress.
 - The transfer history stays smooth with thousands of entries: like the file list, it only builds the rows in view.
+- On Windows, `hoplix.exe` and `hoplix-cli.exe` no longer need the Visual C++ Redistributable, because the C runtime is now built in.
 
 #### Fixed
 
@@ -42,9 +43,6 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - SCP: when the size of an upload is not known in advance, the temporary copy is now readable only by you and gets an unpredictable name, so other users of the same computer cannot read it.
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
 - Windows: files from a server that you open or edit are now marked as downloaded from the internet, like browsers do. Windows warns before running programs and scripts among them, and Office opens such documents in Protected View.
-
-#### Security
-
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` load the system DLLs they link against only from the Windows system folder, so a DLL with the same name placed next to the program (e.g. in the downloads folder) is no longer loaded.
 
 ### Deutsch
@@ -54,6 +52,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Linux-Pakete empfehlen die CA-Zertifikate des Systems (`ca-certificates`).
 - Vergleichen und Synchronisieren großer Ordner geht schneller: Der Synchronisieren-Dialog bleibt auch bei vielen Dateien flüssig, und Übertragungen vieler kleiner Dateien brauchen weniger Aufwand für die Fortschrittsanzeige.
 - Der Übertragungsverlauf bleibt auch mit Tausenden Einträgen flüssig: Wie die Dateiliste baut er nur die sichtbaren Zeilen auf.
+- Unter Windows brauchen `hoplix.exe` und `hoplix-cli.exe` das Visual C++ Redistributable nicht mehr, weil die C-Laufzeit jetzt eingebaut ist.
 
 #### Behoben
 
@@ -83,9 +82,6 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - SCP: Ist die Größe eines Uploads vorher nicht bekannt, ist die Zwischenkopie jetzt nur für dich lesbar und hat einen nicht vorhersagbaren Namen, sodass andere Benutzer desselben Computers sie nicht lesen können.
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.
 - Windows: Dateien von einem Server, die du öffnest oder bearbeitest, werden jetzt wie bei Browsern als aus dem Internet heruntergeladen gekennzeichnet. Windows warnt, bevor darunter Programme und Skripte ausgeführt werden, und Office öffnet solche Dokumente in der geschützten Ansicht.
-
-#### Sicherheit
-
 - Unter Windows laden `hoplix.exe` und `hoplix-cli.exe` die System-DLLs, gegen die sie gelinkt sind, nur noch aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm (z. B. im Download-Ordner) wird nicht mehr geladen.
 
 ## [0.7.5] - 2026-12-04
