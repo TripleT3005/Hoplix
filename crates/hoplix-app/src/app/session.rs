@@ -4,10 +4,15 @@ use hoplix_core::{FileSystem, SortKey, SortOrder};
 use iced::{Task, window};
 
 use crate::file_list::ListState;
-use crate::session::{Offline, PreviewLayout, SavedTab, Session, TabOrigin};
+use crate::session::{Offline, PreviewLayout, SavedTab, Session, TabOrigin, WindowState};
 use crate::title_bar;
 
-use super::{Hoplix, LoadState, Message, Page, Pane, Tab, TabId};
+use super::{Hoplix, LoadState, Message, Page, Pane, Tab, TabId, WindowChange};
+
+// Constants
+
+// Windows reports this position for minimised windows.
+const MINIMIZED_POSITION: f32 = -32000.0;
 
 impl Hoplix {
     // Session
@@ -15,6 +20,7 @@ impl Hoplix {
     pub(super) fn restore_session(&mut self, session: &Session) -> Task<Message> {
         if let Some(window) = session.window {
             self.window = window;
+            self.normal_window = window;
         }
         if let Some(layout) = session.preview {
             self.preview.open = layout.open;
@@ -158,7 +164,10 @@ impl Hoplix {
             })
             .collect();
         Session {
-            window: Some(self.window),
+            window: Some(WindowState {
+                maximized: self.window.maximized,
+                ..self.normal_window
+            }),
             focused_pane: self.focused_pane,
             preview: Some(PreviewLayout {
                 open: self.preview.open,
@@ -189,10 +198,12 @@ impl Hoplix {
             window::Event::Moved(position) => {
                 self.window.x = Some(position.x);
                 self.window.y = Some(position.y);
+                return settle(id, WindowChange::Moved(position));
             }
             window::Event::Resized(size) => {
                 self.window.width = size.width;
                 self.window.height = size.height;
+                return settle(id, WindowChange::Resized(size));
             }
             window::Event::CloseRequested => {
                 return window::is_maximized(id)
@@ -211,4 +222,34 @@ impl Hoplix {
         }
         Task::none()
     }
+}
+
+// Window
+
+impl Hoplix {
+    pub(super) fn settle_window(&mut self, change: WindowChange, normal: bool) {
+        if !normal {
+            return;
+        }
+        match change {
+            WindowChange::Moved(position) if position.x > MINIMIZED_POSITION => {
+                self.normal_window.x = Some(position.x);
+                self.normal_window.y = Some(position.y);
+            }
+            WindowChange::Resized(size) if size.width > 0.0 && size.height > 0.0 => {
+                self.normal_window.width = size.width;
+                self.normal_window.height = size.height;
+            }
+            _ => {}
+        }
+    }
+}
+
+// Asks whether the window is in its normal state, as the events themselves do not say.
+fn settle(id: window::Id, change: WindowChange) -> Task<Message> {
+    window::is_maximized(id).then(move |maximized| {
+        window::is_minimized(id).map(move |minimized| {
+            Message::WindowSettled(change, !maximized && minimized != Some(true))
+        })
+    })
 }

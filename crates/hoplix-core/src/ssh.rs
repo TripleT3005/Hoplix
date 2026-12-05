@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -8,6 +9,7 @@ use russh::MethodKind;
 use russh::client::{self, AuthResult, DisconnectReason, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::Instant;
 
 use crate::connection::{
@@ -40,6 +42,68 @@ pub fn set_auto_reconnect(enabled: bool) {
 
 pub fn auto_reconnect() -> bool {
     AUTO_RECONNECT.load(Ordering::Relaxed)
+}
+
+pub(crate) trait SshSession: Send + Sync + Sized {
+    fn link(&self) -> &SshLink;
+
+    fn reestablish(target: &SshTarget) -> impl Future<Output = Result<Self>> + Send;
+}
+
+pub(crate) struct Reconnecting<S> {
+    target: SshTarget,
+    slot: AsyncMutex<Arc<S>>,
+}
+
+impl<S: SshSession> Reconnecting<S> {
+    pub fn new(target: SshTarget, session: S) -> Self {
+        Self {
+            target,
+            slot: AsyncMutex::new(Arc::new(session)),
+        }
+    }
+
+    pub fn target(&self) -> &SshTarget {
+        &self.target
+    }
+
+    pub async fn latest(&self) -> Arc<S> {
+        Arc::clone(&*self.slot.lock().await)
+    }
+
+    pub async fn current(&self) -> Result<Arc<S>> {
+        let mut slot = self.slot.lock().await;
+        if slot.link().is_closed() {
+            if !auto_reconnect() {
+                return Err(self.target.closed_error());
+            }
+            *slot = Arc::new(S::reestablish(&self.target).await?);
+        }
+        Ok(Arc::clone(&slot))
+    }
+
+    async fn reconnect(&self, stale: &Arc<S>) -> Result<Arc<S>> {
+        let mut slot = self.slot.lock().await;
+        if Arc::ptr_eq(&slot, stale) {
+            *slot = Arc::new(S::reestablish(&self.target).await?);
+        }
+        Ok(Arc::clone(&slot))
+    }
+
+    pub async fn run<T, F, Fut>(&self, operation: F) -> Result<T>
+    where
+        F: Fn(Arc<S>) -> Fut,
+        Fut: Future<Output = Result<T>>,
+    {
+        let session = self.current().await?;
+        match operation(Arc::clone(&session)).await {
+            Err(error) if error.kind() == ErrorKind::ConnectionFailed && auto_reconnect() => {
+                let session = self.reconnect(&session).await?;
+                operation(session).await
+            }
+            result => result,
+        }
+    }
 }
 
 // Types
@@ -253,6 +317,16 @@ impl SshTarget {
 
     pub fn closed_error(&self) -> Error {
         Error::new(ErrorKind::ConnectionFailed, self.params.host.clone())
+    }
+}
+
+impl SshSession for SshLink {
+    fn link(&self) -> &SshLink {
+        self
+    }
+
+    async fn reestablish(target: &SshTarget) -> Result<Self> {
+        target.reconnect().await
     }
 }
 

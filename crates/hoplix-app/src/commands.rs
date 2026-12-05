@@ -356,11 +356,7 @@ impl Hoplix {
             return Task::none();
         }
         if matches!(key, Key::Named(Named::Tab)) && !modifiers.command() && !modifiers.alt() {
-            return if modifiers.shift() {
-                operation::focus_previous()
-            } else {
-                operation::focus_next()
-            };
+            return move_focus(modifiers.shift(), self.dialog.is_some());
         }
         if self.dialog.is_some() {
             if escape {
@@ -588,7 +584,7 @@ impl Hoplix {
                 .filter(|item| {
                     visible
                         .as_ref()
-                        .is_none_or(|visible| visible.contains(item))
+                        .is_none_or(|visible| visible.binary_search(item).is_ok())
                 })
                 .collect();
             tab.anchor = Some(anchor);
@@ -651,6 +647,18 @@ pub(crate) fn reveal_offset(viewport: &Viewport, index: usize, count: usize) -> 
         Some(bottom - height)
     } else {
         None
+    }
+}
+
+// An open dialog keeps the focus, so the fields behind it cannot be reached.
+fn move_focus(backwards: bool, in_dialog: bool) -> Task<Message> {
+    use iced::advanced::widget::operation::{focusable, scope};
+    use iced::advanced::widget::{Id, operate};
+    match (in_dialog, backwards) {
+        (false, false) => operation::focus_next(),
+        (false, true) => operation::focus_previous(),
+        (true, false) => operate(scope(Id::new(ui::DIALOG_ID), focusable::focus_next())),
+        (true, true) => operate(scope(Id::new(ui::DIALOG_ID), focusable::focus_previous())),
     }
 }
 

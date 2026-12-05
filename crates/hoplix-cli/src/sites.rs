@@ -188,7 +188,8 @@ pub(crate) async fn export_sites(file: &Path, options: &Options) -> Result<(), S
     } else {
         export.to_plain_text()
     };
-    std::fs::write(file, text).map_err(|error| format!("{}: {error}", file.display()))?;
+    hoplix_core::write_atomically(file, text.as_bytes())
+        .map_err(|error| format!("{}: {error}", file.display()))?;
     println!(
         "{} site(s) exported to {}",
         export.site_count(),
@@ -278,6 +279,9 @@ fn describe_export(error: ExportError) -> String {
         ExportError::Damaged => "the site list is damaged or was changed".to_string(),
         ExportError::EmptyPassword => "the export password must not be empty".to_string(),
         ExportError::Encryption => "the site list could not be encrypted".to_string(),
+        ExportError::TooManyIterations => {
+            "the site list asks for an unusually slow key derivation and was not opened".to_string()
+        }
     }
 }
 

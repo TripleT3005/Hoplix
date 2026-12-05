@@ -4,15 +4,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::SystemTime;
 
+use ring::rand::{SecureRandom, SystemRandom};
 use russh::ChannelMsg;
 use russh::ChannelStream;
 use russh::client::Msg;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
-use tokio::sync::{Mutex as AsyncMutex, OnceCell};
+use tokio::sync::OnceCell;
 
 use crate::connection::{ConnectionParams, HostKeyApprover, HostKeyTrust};
 use crate::file_system::{Reader, Writer};
@@ -23,10 +23,8 @@ use crate::remote_shell::{
     simple_command, stat_command, touch_command,
 };
 use crate::route::Route;
-use crate::scp_protocol::{
-    self, ScpDownload, ScpUpload, TreeSummary, start_download, start_upload,
-};
-use crate::ssh::{SshLink, SshTarget, auto_reconnect, connection_error};
+use crate::scp_protocol::{ScpDownload, ScpUpload, start_download, start_upload};
+use crate::ssh::{Reconnecting, SshLink, SshTarget, connection_error};
 use crate::{
     BoxFuture, ConnectionOptions, Entry, Error, ErrorKind, FileSystem, HashAlgorithm,
     PERMISSION_BITS, Properties, Result,
@@ -41,14 +39,12 @@ const HASH_PROGRAMS: [(HashAlgorithm, &str); 3] = [
     (HashAlgorithm::Sha1, "sha1sum"),
     (HashAlgorithm::Md5, "md5sum"),
 ];
-
-static SPOOL_COUNTER: AtomicU64 = AtomicU64::new(0);
+const SPOOL_NAME_BYTES: usize = 16;
 
 // Types
 
 pub struct ScpFileSystem {
-    target: SshTarget,
-    connection: AsyncMutex<Arc<SshLink>>,
+    connection: Reconnecting<SshLink>,
     label: String,
     hashes: OnceCell<Vec<HashAlgorithm>>,
 }
@@ -85,30 +81,10 @@ impl ScpFileSystem {
         )
         .await?;
         Ok(Self {
-            target,
-            connection: AsyncMutex::new(Arc::new(link)),
+            connection: Reconnecting::new(target, link),
             label: params.label(),
             hashes: OnceCell::new(),
         })
-    }
-
-    async fn current(&self) -> Result<Arc<SshLink>> {
-        let mut slot = self.connection.lock().await;
-        if slot.is_closed() {
-            if !auto_reconnect() {
-                return Err(self.target.closed_error());
-            }
-            *slot = Arc::new(self.target.reconnect().await?);
-        }
-        Ok(Arc::clone(&slot))
-    }
-
-    async fn reconnect(&self, stale: &Arc<SshLink>) -> Result<Arc<SshLink>> {
-        let mut slot = self.connection.lock().await;
-        if Arc::ptr_eq(&slot, stale) {
-            *slot = Arc::new(self.target.reconnect().await?);
-        }
-        Ok(Arc::clone(&slot))
     }
 
     async fn run<T, F, Fut>(&self, operation: F) -> Result<T>
@@ -116,18 +92,11 @@ impl ScpFileSystem {
         F: Fn(Arc<SshLink>) -> Fut,
         Fut: Future<Output = Result<T>>,
     {
-        let link = self.current().await?;
-        match operation(Arc::clone(&link)).await {
-            Err(error) if error.kind() == ErrorKind::ConnectionFailed && auto_reconnect() => {
-                let link = self.reconnect(&link).await?;
-                operation(link).await
-            }
-            result => result,
-        }
+        self.connection.run(operation).await
     }
 
     fn host(&self) -> String {
-        self.target.params.host.clone()
+        self.connection.target().params.host.clone()
     }
 
     async fn command(&self, command: String, path: &str) -> Result<CommandOutput> {
@@ -155,26 +124,6 @@ impl ScpFileSystem {
             .ok()
             .and_then(|output| parse_listing(&output.stdout).into_iter().next());
         Ok((listed, followed))
-    }
-
-    pub async fn download_tree(&self, remote: &str, local_parent: &Path) -> Result<TreeSummary> {
-        let command = format!("scp -r -p -f -- {}", entry_argument(remote));
-        let link = self.current().await?;
-        let mut stream = open_stream(&link, &command, &self.host()).await?;
-        scp_protocol::receive_tree(&mut stream, local_parent)
-            .await
-            .map_err(|error| Error::from_io(&error, remote))
-    }
-
-    pub async fn upload_tree(&self, local: &Path, remote_parent: &str) -> Result<TreeSummary> {
-        let command = format!("scp -r -p -t -- {}", entry_argument(remote_parent));
-        let link = self.current().await?;
-        let mut stream = open_stream(&link, &command, &self.host()).await?;
-        let summary = scp_protocol::send_tree(&mut stream, local, true)
-            .await
-            .map_err(|error| Error::from_io(&error, remote_parent))?;
-        let _ = stream.shutdown().await;
-        Ok(summary)
     }
 }
 
@@ -255,14 +204,7 @@ async fn open_upload(
 
 impl SpoolUpload {
     async fn create(link: Arc<SshLink>, path: &str, host: String) -> Result<Self> {
-        let spool = std::env::temp_dir().join(format!(
-            "hoplix-scp-{}-{}.part",
-            std::process::id(),
-            SPOOL_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let file = tokio::fs::File::create(&spool)
-            .await
-            .map_err(|error| Error::from_io(&error, &spool.to_string_lossy()))?;
+        let (file, spool) = create_spool_file(&std::env::temp_dir()).await?;
         Ok(Self {
             file: Some(file),
             spool,
@@ -337,6 +279,28 @@ impl Drop for SpoolUpload {
     }
 }
 
+// The spool may hold file contents, and the temporary folder can be shared with other local
+// users, so the name must not be guessable and the file must be new and private to this user.
+async fn create_spool_file(folder: &Path) -> Result<(tokio::fs::File, PathBuf)> {
+    let mut random = [0_u8; SPOOL_NAME_BYTES];
+    SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| Error::new(ErrorKind::Other, "no random numbers available"))?;
+    let spool = folder.join(format!(
+        "hoplix-scp-{}.part",
+        data_encoding::HEXLOWER.encode(&random)
+    ));
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let file = options
+        .open(&spool)
+        .await
+        .map_err(|error| Error::from_io(&error, &spool.to_string_lossy()))?;
+    Ok((file, spool))
+}
+
 // Checksums
 
 fn parse_hash(output: &[u8]) -> Option<Vec<u8>> {
@@ -380,7 +344,7 @@ impl FileSystem for ScpFileSystem {
     }
 
     fn url(&self, path: &str) -> Option<String> {
-        Some(self.target.params.url(path))
+        Some(self.connection.target().params.url(path))
     }
 
     fn can_read_from_offset(&self) -> bool {
@@ -518,7 +482,7 @@ impl FileSystem for ScpFileSystem {
             if offset > 0 {
                 return Err(no_resume(&path));
             }
-            let link = self.current().await?;
+            let link = self.connection.current().await?;
             let spool = SpoolUpload::create(link, &path, self.host()).await?;
             Ok(Box::new(spool) as Writer)
         })
@@ -587,7 +551,7 @@ impl FileSystem for ScpFileSystem {
 
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
-            let link = Arc::clone(&*self.connection.lock().await);
+            let link = self.connection.latest().await;
             link.disconnect().await;
         })
     }
@@ -673,5 +637,24 @@ mod tests {
             [HashAlgorithm::Sha256, HashAlgorithm::Md5]
         );
         assert_eq!(no_resume("/x").kind(), ErrorKind::Unsupported);
+    }
+
+    #[tokio::test]
+    async fn spool_files_are_new_private_and_unpredictable() {
+        let folder = std::env::temp_dir();
+        let (_, first) = create_spool_file(&folder).await.unwrap();
+        let (_, second) = create_spool_file(&folder).await.unwrap();
+        assert_ne!(first, second);
+        let name = first.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("hoplix-scp-") && name.ends_with(".part"));
+        assert_eq!(name.len(), "hoplix-scp-.part".len() + 2 * SPOOL_NAME_BYTES);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&first).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        std::fs::remove_file(&first).unwrap();
+        std::fs::remove_file(&second).unwrap();
     }
 }

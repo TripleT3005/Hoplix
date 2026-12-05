@@ -73,12 +73,14 @@ pub struct SyncDialog {
     pub right_keeps_modified: bool,
     recursive_entries: bool,
     request: u64,
+    plan: Option<SyncPlan>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RunningSync {
     tabs: [TabId; 2],
     jobs: Option<Vec<JobId>>,
+    settled: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -249,11 +251,16 @@ impl SyncDialog {
         .with_modified_support(self.left_keeps_modified, self.right_keeps_modified)
     }
 
-    pub fn plan(&self) -> Option<SyncPlan> {
+    pub fn plan(&self) -> Option<&SyncPlan> {
+        self.plan.as_ref()
+    }
+
+    fn replan(&mut self) {
         let options = self.options();
-        self.entries
+        self.plan = self
+            .entries
             .as_ref()
-            .map(|entries| build_plan(&refine(entries, &options.compare), &options))
+            .map(|entries| build_plan(&refine(entries, &options.compare), &options));
     }
 
     pub fn can_start(&self) -> bool {
@@ -326,6 +333,7 @@ impl Hoplix {
                             dialog.recursive_entries = dialog.recursive;
                             dialog.entries = Some(entries);
                             dialog.error = None;
+                            dialog.replan();
                         }
                         Err(error) => dialog.error = Some(error),
                     }
@@ -349,13 +357,18 @@ impl Hoplix {
             CompareMessage::SizeOnly(value) => dialog.size_only = value,
             CompareMessage::SkipHidden(value) => dialog.skip_hidden = value,
             CompareMessage::Exclude(text) => dialog.exclude = text,
-            CompareMessage::ConfirmDeletions(value) => dialog.confirm_deletions = value,
+            CompareMessage::ConfirmDeletions(value) => {
+                dialog.confirm_deletions = value;
+                return Task::none();
+            }
             CompareMessage::SyncRecursive(value) => {
                 dialog.recursive = value;
+                dialog.replan();
                 return self.list_for_sync();
             }
             _ => {}
         }
+        dialog.replan();
         Task::none()
     }
 
@@ -459,6 +472,8 @@ impl Hoplix {
             );
             let entries = compare_entries("", &left.entries, &right.entries, &options);
             if let Some(comparison) = &mut self.compare.comparison {
+                // A recursive comparison that is still running must not overwrite this one.
+                comparison.request = next_request();
                 comparison.apply(&entries);
             }
             return Task::none();
@@ -523,6 +538,7 @@ impl Hoplix {
             right_keeps_modified: right_tab.file_system.can_set_modified(),
             recursive_entries: false,
             request: 0,
+            plan: None,
         };
         self.palette = None;
         self.dialog = Some(Dialog::Sync(Box::new(dialog)));
@@ -547,6 +563,7 @@ impl Hoplix {
             dialog.request = request;
             dialog.entries = None;
             dialog.error = None;
+            dialog.plan = None;
         }
         let options = CompareOptions {
             recursive,
@@ -562,7 +579,7 @@ impl Hoplix {
         let Some(dialog) = self.sync_dialog().cloned() else {
             return Task::none();
         };
-        let Some(plan) = dialog.plan().filter(|_| dialog.can_start()) else {
+        let Some(plan) = dialog.plan().filter(|_| dialog.can_start()).cloned() else {
             return Task::none();
         };
         let (Some(left), Some(right)) = (self.tab_by_id(dialog.left), self.tab_by_id(dialog.right))
@@ -576,6 +593,7 @@ impl Hoplix {
         self.compare.running = Some(RunningSync {
             tabs: [dialog.left, dialog.right],
             jobs: None,
+            settled: 0,
         });
         self.transfer_panel_open = true;
         self.notice = None;
@@ -608,26 +626,38 @@ impl Hoplix {
     }
 
     pub(crate) fn sync_progressed(&mut self) -> Task<Message> {
-        let Some(running) = &self.compare.running else {
+        let finished = |id: &JobId| {
+            self.transfer_job(*id)
+                .is_some_and(|job| job.status.is_finished())
+        };
+        let Some(RunningSync {
+            tabs,
+            jobs: Some(jobs),
+            settled,
+        }) = &self.compare.running
+        else {
             return Task::none();
         };
-        let Some(jobs) = &running.jobs else {
-            return Task::none();
-        };
-        let finished = jobs.iter().all(|id| {
-            self.transfer_jobs
+        // Jobs mostly finish in order, so only the jobs after the settled prefix need a look
+        // until the last one is done; the full pass then catches jobs that were retried.
+        let settled = settled
+            + jobs[*settled..]
                 .iter()
-                .any(|job| job.id == *id && job.status.is_finished())
-        });
-        if !finished {
+                .take_while(|id| finished(id))
+                .count();
+        let complete = settled == jobs.len() && jobs.iter().all(finished);
+        let failed = complete
+            && jobs.iter().any(|id| {
+                self.transfer_job(*id)
+                    .is_some_and(|job| job.status != hoplix_core::JobStatus::Completed)
+            });
+        let tabs = *tabs;
+        if !complete {
+            if let Some(running) = &mut self.compare.running {
+                running.settled = settled;
+            }
             return Task::none();
         }
-        let failed = jobs.iter().any(|id| {
-            self.transfer_jobs
-                .iter()
-                .any(|job| job.id == *id && job.status != hoplix_core::JobStatus::Completed)
-        });
-        let tabs = running.tabs;
         self.compare.running = None;
         self.notice = Some(
             self.strings
@@ -649,9 +679,8 @@ impl Hoplix {
         let done = jobs
             .iter()
             .filter(|id| {
-                self.transfer_jobs
-                    .iter()
-                    .any(|job| job.id == **id && job.status.is_finished())
+                self.transfer_job(**id)
+                    .is_some_and(|job| job.status.is_finished())
             })
             .count();
         Some(self.strings.format(
@@ -787,9 +816,12 @@ mod tests {
             right_keeps_modified: true,
             recursive_entries: false,
             request: 0,
+            plan: None,
         };
+        dialog.replan();
         assert_eq!(dialog.plan().map(|plan| plan.actions.len()), Some(1));
         dialog.right_keeps_modified = false;
+        dialog.replan();
         assert_eq!(
             dialog.options().target_ignores_modified(),
             Some(Side::Right)
@@ -797,6 +829,29 @@ mod tests {
         assert_eq!(dialog.plan().map(|plan| plan.is_empty()), Some(true));
         dialog.direction = SyncDirection::RightToLeft;
         assert_eq!(dialog.options().target_ignores_modified(), None);
+    }
+
+    #[test]
+    fn late_recursive_results_are_ignored_after_switching_back() {
+        let mut app = Hoplix::with_settings(crate::settings::Settings::default(), None);
+        for pane in 0..2 {
+            app.panes.push(crate::app::Pane::default());
+            let _ = app.open_local_tab(pane, None);
+            let tab = &mut app.panes[pane].tabs[0];
+            tab.path = format!("folder-{pane}");
+            tab.state = LoadState::Ready;
+        }
+        let (left, right) = (app.panes[0].tabs[0].id, app.panes[1].tabs[0].id);
+        let request = next_request();
+        app.compare.comparison = Some(Comparison {
+            request,
+            ..Comparison::new(left, right, false, false)
+        });
+        let _ = app.recompare();
+        let late = vec![compared("late.txt", CompareStatus::OnlyLeft)];
+        let _ = app.update_compare(CompareMessage::Compared(request, Ok(late)));
+        let comparison = app.compare.comparison.as_ref().expect("no comparison");
+        assert!(!comparison.statuses.contains_key("late.txt"));
     }
 
     #[test]

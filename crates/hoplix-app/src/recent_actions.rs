@@ -1,4 +1,4 @@
-use hoplix_core::RecentList;
+use hoplix_core::{RECENT_FILE, RecentList};
 use iced::Task;
 
 use crate::app::{Hoplix, Message, Page};
@@ -56,9 +56,10 @@ impl Hoplix {
     }
 
     pub(crate) fn load_recent(&mut self) {
-        self.recent = match &self.config_dir {
+        self.recent = match self.config_dir.clone() {
             Some(directory) if self.settings.remember_recent => {
-                RecentList::load(directory).unwrap_or_default()
+                let recent = RecentList::load(&directory);
+                self.loaded(RECENT_FILE, recent)
             }
             _ => RecentList::default(),
         };
@@ -68,6 +69,9 @@ impl Hoplix {
         let Some(directory) = &self.config_dir else {
             return;
         };
+        if self.is_unreadable(RECENT_FILE) {
+            return;
+        }
         if let Err(error) = self.recent.save(directory) {
             self.notice = Some(self.strings.format(
                 "connect.recent.save_failed",

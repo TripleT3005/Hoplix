@@ -4,7 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use hoplix_core::key_value::{self, Section};
-use hoplix_core::{BoxFuture, Entry, Error, ErrorKind, FileSystem, Reader, Result, Writer};
+use hoplix_core::{
+    BoxFuture, Entry, Error, ErrorKind, FileSystem, Reader, Result, Writer, write_atomically,
+};
 
 use crate::preview::{
     DEFAULT_WIDTH, MAX_WIDTH as PREVIEW_MAX_WIDTH, MIN_WIDTH as PREVIEW_MIN_WIDTH,
@@ -137,10 +139,7 @@ impl Session {
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {
-        fs::create_dir_all(directory)?;
-        let temporary = directory.join(format!("{SESSION_FILE}.tmp"));
-        fs::write(&temporary, self.to_text())?;
-        fs::rename(temporary, directory.join(SESSION_FILE))
+        write_atomically(&directory.join(SESSION_FILE), self.to_text().as_bytes())
     }
 }
 
