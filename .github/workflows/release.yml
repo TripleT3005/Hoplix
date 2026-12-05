@@ -12,6 +12,7 @@ on:
       - crates/*/Cargo.toml
       - installer/**
       - build/**
+      - .cargo/config.toml
       - assets/icons/**
   workflow_dispatch:
 

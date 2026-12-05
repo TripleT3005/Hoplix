@@ -11,6 +11,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Changed
 
 - The Linux packages recommend the CA certificates of the system (`ca-certificates`).
+- On Windows, `hoplix.exe` and `hoplix-cli.exe` no longer need the Visual C++ Redistributable, because the C runtime is now built in.
 
 #### Fixed
 
@@ -26,6 +27,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Geändert
 
 - Die Linux-Pakete empfehlen die CA-Zertifikate des Systems (`ca-certificates`).
+- Unter Windows brauchen `hoplix.exe` und `hoplix-cli.exe` das Visual C++ Redistributable nicht mehr, weil die C-Laufzeit jetzt eingebaut ist.
 
 #### Behoben
 
