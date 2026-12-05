@@ -105,7 +105,6 @@ pub use route::{
 };
 pub use s3::{S3_DEFAULT_REGION, S3FileSystem, S3Options, is_valid_bucket};
 pub use scp::{SCP_NO_RESUME, ScpFileSystem};
-pub use scp_protocol::TreeSummary;
 pub use search::{NameFilter, Search, SearchBatch, SearchHit, Visited, Walk};
 pub use secrets::{
     DEFAULT_ITERATIONS, Keyring, Moved, SecretBackend, SecretSlot, SecretStore, VAULT_FILE, Vault,
