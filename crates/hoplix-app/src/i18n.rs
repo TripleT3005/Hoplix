@@ -104,7 +104,7 @@ pub fn resolve(preferred: Option<&str>, available: &[LanguageInfo]) -> String {
     let candidates = preferred
         .map(str::to_string)
         .into_iter()
-        .chain(system_language());
+        .chain(system_languages());
     for candidate in candidates {
         if let Some(code) = best_match(&candidate, available) {
             return code;
@@ -137,23 +137,57 @@ fn best_match(candidate: &str, available: &[LanguageInfo]) -> Option<String> {
     None
 }
 
+// The display languages of the user in order of preference, not the regional format, which
+// only decides how dates and numbers look.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn system_language() -> Option<String> {
-    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
-    const LOCALE_NAME_MAX_LENGTH: usize = 85;
-    let mut buffer = [0u16; LOCALE_NAME_MAX_LENGTH];
-    let length = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
-    let length = usize::try_from(length).ok()?.checked_sub(1)?;
-    String::from_utf16(buffer.get(..length)?).ok()
+fn system_languages() -> Vec<String> {
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let mut count = 0;
+    let mut length = 0;
+    let sized = unsafe {
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut count,
+            std::ptr::null_mut(),
+            &mut length,
+        )
+    };
+    if sized == 0 || length == 0 {
+        return Vec::new();
+    }
+    let mut buffer = vec![0u16; length as usize];
+    let filled = unsafe {
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut count,
+            buffer.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    if filled == 0 {
+        return Vec::new();
+    }
+    split_multi_string(&buffer)
+}
+
+#[cfg(any(windows, test))]
+fn split_multi_string(buffer: &[u16]) -> Vec<String> {
+    buffer
+        .split(|&unit| unit == 0)
+        .take_while(|part| !part.is_empty())
+        .filter_map(|part| String::from_utf16(part).ok())
+        .collect()
 }
 
 #[cfg(not(windows))]
-fn system_language() -> Option<String> {
+fn system_languages() -> Vec<String> {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())
         .find(|value| !value.is_empty() && value != "C" && value != "POSIX")
+        .into_iter()
+        .collect()
 }
 
 // Files
@@ -198,6 +232,14 @@ fn info_from(file: &LanguageFile) -> LanguageInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preferred_display_languages_are_split_in_order() {
+        let buffer: Vec<u16> = "en-US\0de-DE\0\0".encode_utf16().collect();
+        assert_eq!(split_multi_string(&buffer), ["en-US", "de-DE"]);
+        assert!(split_multi_string(&[0, 0]).is_empty());
+        assert!(split_multi_string(&[]).is_empty());
+    }
 
     fn languages(codes: &[&str]) -> Vec<LanguageInfo> {
         codes
