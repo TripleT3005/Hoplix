@@ -16,6 +16,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: without the CA certificates of the system, connections over TLS (FTPS, WebDAV over HTTPS, S3) failed even for certificates you had trusted. Trusted and remembered certificates now work there too; other certificates are shown for confirmation as unknown.
 - The `.rpm` marks the license texts as licenses, so they stay installed on systems that skip documentation.
+- Windows: editor commands such as `code --wait %1`, the example in the settings, did not start, because programs like Visual Studio Code are started through a `.cmd` file. Hoplix now finds such names in `PATH` with the extensions of `PATHEXT`, like the command prompt.
 
 ### Deutsch
 
@@ -27,6 +28,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: Ohne die CA-Zertifikate des Systems scheiterten Verbindungen über TLS (FTPS, WebDAV über HTTPS, S3) auch bei Zertifikaten, die du bestätigt hattest. Bestätigte und gespeicherte Zertifikate funktionieren dort jetzt auch; andere Zertifikate werden wie unbekannte zur Bestätigung angezeigt.
 - Das `.rpm` kennzeichnet die Lizenztexte als Lizenzen, sodass sie auch auf Systemen installiert bleiben, die keine Dokumentation installieren.
+- Windows: Editor-Befehle wie `code --wait %1`, das Beispiel in den Einstellungen, starteten nicht, weil Programme wie Visual Studio Code über eine `.cmd`-Datei gestartet werden. Hoplix findet solche Namen jetzt wie die Eingabeaufforderung in `PATH` mit den Endungen aus `PATHEXT`.
 
 ## [0.7.5] - 2026-12-04
 

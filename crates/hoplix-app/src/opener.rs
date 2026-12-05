@@ -1,5 +1,5 @@
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 use hoplix_core::Error;
@@ -7,6 +7,11 @@ use hoplix_core::Error;
 // Constants
 
 const FILE_PLACEHOLDER: &str = "%1";
+#[cfg(any(windows, test))]
+const DEFAULT_EXTENSIONS: &str = ".COM;.EXE;.BAT;.CMD";
+// Command can only start programs and batch files, not scripts of other hosts in PATHEXT.
+#[cfg(any(windows, test))]
+const STARTABLE_EXTENSIONS: [&str; 4] = ["com", "exe", "bat", "cmd"];
 
 // Types
 
@@ -113,11 +118,60 @@ fn is_absolute_file(candidate: &str) -> bool {
 pub fn open(path: &Path, editor: &str) -> Result<(), Error> {
     match EditorCommand::parse(editor, is_absolute_file) {
         Some(command) => spawn(
-            Command::new(&command.program).args(command.file_arguments(path)),
+            Command::new(program_path(&command.program)).args(command.file_arguments(path)),
             &command.program,
         ),
         None => open_with_default(path),
     }
+}
+
+// Windows only appends .exe when it searches a program, so names such as code (code.cmd) are
+// looked up in PATH with the extensions of PATHEXT, like the command prompt does.
+#[cfg(windows)]
+fn program_path(program: &str) -> PathBuf {
+    let directories = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| DEFAULT_EXTENSIONS.to_string());
+    find_program(program, &directories, &extensions, Path::is_file)
+        .unwrap_or_else(|| PathBuf::from(program))
+}
+
+#[cfg(not(windows))]
+fn program_path(program: &str) -> PathBuf {
+    PathBuf::from(program)
+}
+
+#[cfg(any(windows, test))]
+fn find_program(
+    program: &str,
+    directories: &[PathBuf],
+    extensions: &str,
+    is_file: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let is_bare_name =
+        !program.contains(['/', '\\', ':']) && Path::new(program).extension().is_none();
+    if !is_bare_name {
+        return None;
+    }
+    let extensions: Vec<&str> = extensions
+        .split(';')
+        .map(|extension| extension.trim().trim_start_matches('.'))
+        .filter(|extension| {
+            STARTABLE_EXTENSIONS
+                .iter()
+                .any(|startable| startable.eq_ignore_ascii_case(extension))
+        })
+        .collect();
+    directories
+        .iter()
+        .filter(|directory| directory.is_absolute())
+        .flat_map(|directory| {
+            extensions
+                .iter()
+                .map(move |extension| directory.join(format!("{program}.{extension}")))
+        })
+        .find(|candidate| is_file(candidate))
 }
 
 fn spawn(command: &mut Command, program: &str) -> Result<(), Error> {
@@ -278,6 +332,36 @@ mod tests {
             ]
         );
         assert_eq!(arguments("diff %1 %1"), [file.clone(), file]);
+    }
+
+    // Program search
+
+    #[test]
+    fn bare_names_are_found_with_the_extensions_of_pathext() {
+        let root = if cfg!(windows) { "C:\\" } else { "/" };
+        let tools = PathBuf::from(format!("{root}tools"));
+        let code = PathBuf::from(format!("{root}code"));
+        let directories = [PathBuf::from("relative"), tools.clone(), code.clone()];
+        let existing = [
+            PathBuf::from("relative").join("code.exe"),
+            tools.join("code.js"),
+            tools.join("vim.EXE"),
+            code.join("code.CMD"),
+        ];
+        let is_file = |candidate: &Path| existing.iter().any(|file| file == candidate);
+        let extensions = ".COM;.EXE;.BAT;.JS;.CMD";
+        let find = |program: &str| find_program(program, &directories, extensions, is_file);
+        assert_eq!(find("code"), Some(code.join("code.CMD")));
+        assert_eq!(find("vim"), Some(tools.join("vim.EXE")));
+        assert_eq!(find("missing"), None);
+        assert_eq!(find("code.cmd"), None);
+        assert_eq!(find("bin/code"), None);
+        assert_eq!(find("C:code"), None);
+        assert_eq!(
+            find_program("code", &directories, DEFAULT_EXTENSIONS, is_file),
+            Some(code.join("code.CMD"))
+        );
+        assert_eq!(find_program("code", &directories, ".JS", is_file), None);
     }
 
     // Opening
