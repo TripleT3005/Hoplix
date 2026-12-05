@@ -265,10 +265,21 @@ fn toolbar<'a>(app: &'a Hoplix, tab: &'a Tab) -> Element<'a, Message> {
 fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Message> {
     let strings = &app.strings;
     let id = tab.id;
+    if tab.state == LoadState::Disconnected {
+        let message = column![
+            text(strings.get("session.disconnected")).size(15),
+            button(text(strings.get("session.reconnect")))
+                .style(theme::primary_button)
+                .on_press(Message::Reconnect(id)),
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center);
+        return container(message).center(Length::Fill).into();
+    }
     let ready = !tab.path.is_empty() && tab.state != LoadState::Loading;
     let has_single = ready && tab.selected_entry().is_some();
     let has_any = ready && !tab.selection.is_empty();
-    let can_transfer = ready && !tab.transfer_sources().is_empty();
+    let can_transfer = ready && tab.has_transfer_sources();
     let has_file = ready
         && tab
             .selected_entry()
@@ -350,17 +361,6 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
     })
     .height(Length::Shrink);
 
-    if tab.state == LoadState::Disconnected {
-        let message = column![
-            text(strings.get("session.disconnected")).size(15),
-            button(text(strings.get("session.reconnect")))
-                .style(theme::primary_button)
-                .on_press(Message::Reconnect(id)),
-        ]
-        .spacing(12)
-        .align_x(Alignment::Center);
-        return container(message).center(Length::Fill).into();
-    }
     let mut content = column![toolbar(app, tab), actions].spacing(6).padding(4);
     if let LoadState::Failed(error) = &tab.state {
         content = content.push(ui::notice(ui::error_text(strings, error)));
@@ -690,7 +690,7 @@ fn entry_list<'a>(
     let style = RowStyle {
         separator: strings.get("number.decimal_separator"),
         date_pattern: strings.get("date.format"),
-        directory_marker: if tab.file_system.label().is_some() {
+        directory_marker: if tab.file_system.is_remote() {
             '/'
         } else {
             std::path::MAIN_SEPARATOR
@@ -724,8 +724,11 @@ fn entry_list<'a>(
             &style,
             tab.id,
             (index, entry),
-            tab.is_selected(index),
-            mark,
+            RowLook {
+                selected: tab.is_selected(index),
+                even: position.is_multiple_of(2),
+                mark,
+            },
             columns,
         )
     })
@@ -744,15 +747,27 @@ struct RowStyle<'a> {
     directory_marker: char,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct RowLook {
+    selected: bool,
+    // Stripes follow the shown rows, not the entry indices, so filtered lists alternate too.
+    even: bool,
+    mark: Option<Mark>,
+}
+
 fn entry_row<'a>(
     strings: &'a Strings,
     style: &RowStyle<'_>,
     id: TabId,
     (index, entry): (usize, &'a Entry),
-    selected: bool,
-    mark: Option<Mark>,
+    look: RowLook,
     columns: Columns,
 ) -> Element<'a, Message> {
+    let RowLook {
+        selected,
+        even,
+        mark,
+    } = look;
     let size = entry
         .size
         .map(|bytes| format::size(bytes, style.separator))
@@ -832,7 +847,6 @@ fn entry_row<'a>(
         .push(marker)
         .push(cells.align_y(Alignment::Center))
         .align_y(Alignment::Center);
-    let even = index.is_multiple_of(2);
     mouse_area(rows::row_box(content).style(move |theme| match mark {
         Some(mark) => theme::compared_row(theme, selected, even, mark),
         None => theme::row(theme, selected, even),

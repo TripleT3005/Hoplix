@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -353,19 +353,19 @@ pub fn compare_entries(
             format!("{prefix}/{name}")
         }
     };
+    let (left, right) = (by_name(left), by_name(right));
     let mut names: Vec<&str> = left
-        .iter()
-        .chain(right)
-        .map(|entry| entry.name.as_str())
+        .keys()
+        .chain(right.keys().filter(|name| !left.contains_key(*name)))
+        .copied()
         .filter(|name| options.includes(name, &path_of(name)))
         .collect();
     names.sort_unstable();
-    names.dedup();
     let mut result: Vec<ComparedEntry> = names
         .into_iter()
         .map(|name| {
-            let left = left.iter().find(|entry| entry.name == name).cloned();
-            let right = right.iter().find(|entry| entry.name == name).cloned();
+            let left = left.get(name).copied().cloned();
+            let right = right.get(name).copied().cloned();
             let status = options.status(left.as_ref(), right.as_ref());
             ComparedEntry {
                 path: path_of(name),
@@ -382,6 +382,14 @@ pub fn compare_entries(
             .then_with(|| compare_names(&a.name, &b.name))
     });
     result
+}
+
+fn by_name(entries: &[Entry]) -> HashMap<&str, &Entry> {
+    let mut map = HashMap::with_capacity(entries.len());
+    for entry in entries {
+        map.entry(entry.name.as_str()).or_insert(entry);
+    }
+    map
 }
 
 pub async fn compare(

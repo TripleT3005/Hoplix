@@ -96,6 +96,37 @@ fn stale_listings_are_ignored_and_failures_keep_entries() {
 }
 
 #[test]
+fn refreshing_keeps_the_selection_and_cursor_on_the_same_entries() {
+    let mut app = app_with_layout(Layout::Modern);
+    let _ = app.navigate(1, "/folder".to_string());
+    let request = app.panes[0].tabs[0].request;
+    app.finish_listing(
+        1,
+        request,
+        "/folder".to_string(),
+        Ok(vec![file("b"), file("c")]),
+    );
+    let tab = &mut app.panes[0].tabs[0];
+    tab.selection = vec![1];
+    tab.cursor = Some(1);
+
+    let _ = app.navigate(1, "/folder".to_string());
+    let request = app.panes[0].tabs[0].request;
+    let entries = vec![file("a"), file("b"), file("c")];
+    app.finish_listing(1, request, "/folder".to_string(), Ok(entries));
+    let tab = &app.panes[0].tabs[0];
+    assert_eq!(tab.selection, [2]);
+    assert_eq!(tab.cursor, Some(2));
+
+    let _ = app.navigate(1, "/folder".to_string());
+    let request = app.panes[0].tabs[0].request;
+    app.finish_listing(1, request, "/folder".to_string(), Ok(vec![file("a")]));
+    let tab = &app.panes[0].tabs[0];
+    assert!(tab.selection.is_empty());
+    assert_eq!(tab.cursor, Some(0));
+}
+
+#[test]
 fn sorting_toggles_the_order() {
     let mut app = app_with_layout(Layout::Modern);
     app.panes[0].tabs[0].entries = vec![file("a"), file("b")];
@@ -285,4 +316,42 @@ async fn operations_change_the_local_file_system() {
         .expect("deleting failed");
     assert!(!directory.join("renamed").exists());
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+// Window
+
+#[test]
+fn the_session_keeps_the_normal_window_geometry() {
+    let mut app = app_with_layout(Layout::Classic);
+    let _ = app.update(Message::WindowSettled(
+        WindowChange::Resized(Size::new(1000.0, 700.0)),
+        true,
+    ));
+    let _ = app.update(Message::WindowSettled(
+        WindowChange::Moved(Point::new(40.0, 30.0)),
+        true,
+    ));
+    let _ = app.update(Message::WindowSettled(
+        WindowChange::Resized(Size::new(1920.0, 1080.0)),
+        false,
+    ));
+    let _ = app.update(Message::WindowSettled(
+        WindowChange::Moved(Point::new(-8.0, -8.0)),
+        false,
+    ));
+    let _ = app.update(Message::WindowSettled(
+        WindowChange::Resized(Size::new(0.0, 0.0)),
+        true,
+    ));
+    let _ = app.update(Message::WindowSettled(
+        WindowChange::Moved(Point::new(-32000.0, -32000.0)),
+        true,
+    ));
+    app.window.maximized = true;
+    let window = app.session().window.expect("no window state");
+    assert_eq!(
+        (window.width, window.height, window.x, window.y),
+        (1000.0, 700.0, Some(40.0), Some(30.0))
+    );
+    assert!(window.maximized);
 }

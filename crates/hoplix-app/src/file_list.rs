@@ -388,10 +388,7 @@ impl Hoplix {
     fn choose_bookmark(&mut self, id: TabId, choice: BookmarkChoice) -> Task<Message> {
         match choice {
             BookmarkChoice::Open(path) => {
-                if let Some((pane, index)) = self.locate(id) {
-                    self.panes[pane].active = index;
-                    self.focused_pane = pane;
-                }
+                self.activate_tab(id);
                 self.navigate(id, path)
             }
             BookmarkChoice::Add => {
