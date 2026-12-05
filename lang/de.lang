@@ -318,6 +318,7 @@ sites.exchange.newer = Die Datei stammt von einer neueren Hoplix-Version. Aktual
 sites.exchange.wrong_password = Das Passwort ist falsch.
 sites.exchange.damaged = Die Datei ist beschädigt oder wurde verändert.
 sites.exchange.encryption = Die Datei konnte nicht verschlüsselt werden.
+sites.exchange.too_costly = Die Datei verlangt eine ungewöhnlich langsame Passwortprüfung und wurde nicht geöffnet. Sie stammt wahrscheinlich nicht von Hoplix.
 sites.export.title = Server exportieren
 sites.export.text = Speichere Server in einer Datei, zum Beispiel um sie auf einen anderen Computer zu übertragen.
 sites.export.all = Alle Server ({count})

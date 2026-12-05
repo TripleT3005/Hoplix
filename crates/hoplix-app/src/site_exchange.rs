@@ -432,6 +432,7 @@ pub fn error_text(strings: &Strings, error: &ExchangeError) -> String {
                 ExportError::WrongPassword => "sites.exchange.wrong_password",
                 ExportError::Damaged => "sites.exchange.damaged",
                 ExportError::EmptyPassword | ExportError::Encryption => "sites.exchange.encryption",
+                ExportError::TooManyIterations => "sites.exchange.too_costly",
             })
             .to_string(),
         ExchangeError::Secrets(error) => strings.format(
