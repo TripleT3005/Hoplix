@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 
 use crate::key_value::{self, Section};
-use crate::sites::write_atomically;
+use crate::storage::write_atomically;
 
 // Constants
 

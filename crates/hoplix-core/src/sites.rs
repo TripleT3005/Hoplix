@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::key_value::{self, Section};
 use crate::options::{self, ConnectionOptions, FileNameEncoding, FtpMode};
+use crate::storage::write_atomically;
 use crate::{
     ANONYMOUS_USER, Bookmarks, ConnectionParams, Protocol, Route, S3Options, SiteJump, SiteProxy,
     jump_secret_name, proxy_secret_name, secret_name,
@@ -523,22 +524,12 @@ fn is_valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-pub(crate) fn write_atomically(path: &Path, content: &[u8]) -> io::Result<()> {
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory)?;
-    }
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let temporary = PathBuf::from(temporary);
-    fs::write(&temporary, content)?;
-    fs::rename(&temporary, path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::test_password;
     use crate::{Authentication, JumpHost, Proxy, ProxyKind};
+    use std::path::PathBuf;
 
     fn site(name: &str, folder: &str) -> Site {
         Site {

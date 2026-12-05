@@ -188,7 +188,8 @@ pub(crate) async fn export_sites(file: &Path, options: &Options) -> Result<(), S
     } else {
         export.to_plain_text()
     };
-    std::fs::write(file, text).map_err(|error| format!("{}: {error}", file.display()))?;
+    hoplix_core::write_atomically(file, text.as_bytes())
+        .map_err(|error| format!("{}: {error}", file.display()))?;
     println!(
         "{} site(s) exported to {}",
         export.site_count(),

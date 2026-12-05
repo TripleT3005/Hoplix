@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use crate::key_value::{self, Section};
-use crate::sites::write_atomically;
+use crate::storage::{remove_if_present, write_atomically};
 use crate::{TransferDirection, Verification};
 
 // Constants
@@ -223,10 +223,7 @@ impl History {
     pub fn save(&self, directory: &Path) -> io::Result<()> {
         let path = directory.join(HISTORY_FILE);
         if self.entries.is_empty() {
-            return match fs::remove_file(&path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-                _ => Ok(()),
-            };
+            return remove_if_present(&path);
         }
         write_atomically(&path, self.to_text().as_bytes())
     }

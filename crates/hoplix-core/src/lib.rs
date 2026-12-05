@@ -37,6 +37,7 @@ mod sites;
 mod ssh;
 mod ssh_agent;
 mod ssh_keys;
+mod storage;
 mod sync;
 mod transfer;
 pub mod update;
@@ -128,6 +129,7 @@ pub use ssh_keys::{
     existing_key_files, generate_key, install_public_key, key_file_name, parse_public_key,
     private_key_path, public_key_fingerprint, public_key_path, read_public_key,
 };
+pub use storage::{remove_if_present, write_atomically};
 pub use sync::{
     CompareOptions, CompareStatus, ComparedEntry, DEFAULT_TIME_TOLERANCE, Pattern, Side,
     SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan, SyncSummary,
