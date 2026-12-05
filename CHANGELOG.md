@@ -24,6 +24,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Hoplix remembers the normal size and position of the window, even when it is closed maximised or after it was minimised.
 - Properties: calculating the folder size stops when the changes are applied, and no longer stays at “Calculating…” when the tab is gone.
 - The Tab key keeps the focus inside an open dialog instead of moving it to the fields behind it.
+- Windows and macOS: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
+- Changing permissions of a folder and everything in it no longer stops when the new permissions take away the right to list a folder; folders now change after their contents.
 
 ### Deutsch
 
@@ -43,6 +45,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Hoplix merkt sich die normale Größe und Position des Fensters, auch wenn es maximiert geschlossen oder vorher minimiert wurde.
 - Eigenschaften: Das Berechnen der Ordnergröße endet, wenn die Änderungen übernommen werden, und bleibt nicht mehr bei „Wird berechnet …“ stehen, wenn der Tab nicht mehr da ist.
 - Die Tab-Taste hält den Fokus in einem offenen Dialog, statt ihn auf die Felder dahinter zu setzen.
+- Windows und macOS: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
+- Das Ändern der Berechtigungen eines Ordners samt Inhalt bricht nicht mehr ab, wenn die neuen Berechtigungen das Auflisten eines Ordners verbieten; Ordner werden jetzt nach ihrem Inhalt geändert.
 
 ## [0.7.5] - 2026-12-04
 

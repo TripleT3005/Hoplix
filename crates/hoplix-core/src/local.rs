@@ -80,7 +80,7 @@ impl FileSystem for LocalFileSystem {
     fn rename(&self, from: &str, to: &str) -> BoxFuture<'_, Result<()>> {
         let (from, to) = (from.to_string(), to.to_string());
         Box::pin(blocking(move || {
-            if fs::symlink_metadata(&to).is_ok() {
+            if fs::symlink_metadata(&to).is_ok() && !is_same_entry(&from, &to) {
                 return Err(Error::new(ErrorKind::AlreadyExists, to));
             }
             fs::rename(&from, &to).map_err(|error| Error::from_io(&error, &from))
@@ -260,6 +260,32 @@ fn read_properties(path: &str) -> Result<Properties> {
     Ok(properties)
 }
 
+// On file systems that ignore case, `a.txt` and `A.txt` name the same entry, so changing only
+// the case of a name finds the target "taken" by the source itself.
+fn is_same_entry(from: &str, to: &str) -> bool {
+    if from == to || from.to_lowercase() != to.to_lowercase() {
+        return false;
+    }
+    same_file(Path::new(from), Path::new(to))
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 #[cfg(unix)]
 fn change_permissions(path: &str, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -401,6 +427,30 @@ mod tests {
             .await
             .expect_err("overwrote a file");
         assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+
+        let lower = text(&directory.join("case.txt"));
+        let upper = text(&directory.join("CASE.txt"));
+        fs::write(&lower, b"x").expect("writing failed");
+        file_system
+            .rename(&lower, &upper)
+            .await
+            .expect("changing the case failed");
+        let names: Vec<String> = fs::read_dir(&directory)
+            .expect("listing failed")
+            .filter_map(|item| item.ok())
+            .map(|item| item.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.contains(&"CASE.txt".to_string()), "{names:?}");
+        assert!(!names.contains(&"case.txt".to_string()), "{names:?}");
+        fs::write(&lower, b"y").expect("writing failed");
+        let case_sensitive = fs::read(&upper).expect("reading failed") == b"x";
+        if case_sensitive {
+            let error = file_system
+                .rename(&lower, &upper)
+                .await
+                .expect_err("overwrote a file that differs in case");
+            assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        }
 
         fs::create_dir_all(directory.join("renamed/a/b")).expect("creating failed");
         fs::write(directory.join("renamed/a/b/deep.txt"), b"x").expect("writing failed");
