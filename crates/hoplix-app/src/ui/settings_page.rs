@@ -495,7 +495,7 @@ fn editor(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
                     &app.settings.editor,
                 )
                 .on_input(|editor| Message::Edit(EditMessage::EditorEdited(editor)))
-                .on_submit(Message::Edit(EditMessage::EditorSubmitted))
+                .on_submit(Message::SettingsSubmitted)
                 .padding(6)
                 .width(Length::Fill)
                 .into(),
@@ -663,6 +663,7 @@ fn speed_limit<'a>(
     row![
         text_input(strings.get("settings.limit.unlimited"), &value)
             .on_input(move |text| Message::TransferSetting(amount(text)))
+            .on_submit(Message::SettingsSubmitted)
             .padding(6)
             .width(AMOUNT_WIDTH),
         pick_list(units, current, move |choice| {

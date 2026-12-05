@@ -532,7 +532,8 @@ impl Hoplix {
                 }
             }
             JobStatus::Failed(error) => self.watch_failed(&path, error),
-            _ => self.watch_failed(&path, &Error::new(ErrorKind::Other, "cancelled")),
+            // Only the user cancels a job, in the queue, so this is neither an error nor news.
+            _ => {}
         }
     }
 

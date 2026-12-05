@@ -11,6 +11,7 @@ on:
       - Cargo.lock
       - crates/*/Cargo.toml
       - installer/**
+      - lang/**
       - build/**
       - .cargo/config.toml
       - assets/icons/**
