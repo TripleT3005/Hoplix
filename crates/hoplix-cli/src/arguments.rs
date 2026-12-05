@@ -455,7 +455,15 @@ fn check_keys(command: &mut Command, options: &mut Options) -> Result<(), String
 }
 
 fn check_route(options: &Options) -> Result<(), String> {
-    if options.agent && (options.key.is_some() || options.password_env.is_some()) {
+    let sign_in_methods = [
+        options.agent,
+        options.key.is_some(),
+        options.password_env.is_some(),
+    ]
+    .iter()
+    .filter(|flag| **flag)
+    .count();
+    if sign_in_methods > 1 {
         return Err("use only one of --agent, --key and --password-env".to_string());
     }
     let jump_methods = [
@@ -1039,6 +1047,7 @@ mod tests {
         assert!(run(&["ls", "-r", "x"]).is_err());
         assert!(run(&["get", "a", "b", "--resume", "--keep-both"]).is_err());
         assert!(run(&["ls", "x", "--agent", "--key", "id"]).is_err());
+        assert!(run(&["ls", "x", "--key", "id", "--password-env", "PASS"]).is_err());
         assert!(run(&["ls", "sftp://host/x"]).is_err());
     }
 

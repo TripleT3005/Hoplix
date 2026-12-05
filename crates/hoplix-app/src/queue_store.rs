@@ -517,18 +517,20 @@ impl Hoplix {
         }
         let text = self.history_export(csv);
         let count = self.visible_history().len();
-        self.history.notice = Some(match std::fs::write(&path, text) {
-            Ok(()) => self.strings.format(
-                "history.export.done",
-                &[
-                    ("count", &count.to_string()),
-                    ("path", &path.to_string_lossy()),
-                ],
-            ),
-            Err(error) => self
-                .strings
-                .format("history.export.failed", &[("detail", &error.to_string())]),
-        });
+        self.history.notice = Some(
+            match hoplix_core::write_atomically(&path, text.as_bytes()) {
+                Ok(()) => self.strings.format(
+                    "history.export.done",
+                    &[
+                        ("count", &count.to_string()),
+                        ("path", &path.to_string_lossy()),
+                    ],
+                ),
+                Err(error) => self
+                    .strings
+                    .format("history.export.failed", &[("detail", &error.to_string())]),
+            },
+        );
     }
 }
 
