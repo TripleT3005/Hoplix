@@ -9,6 +9,9 @@ impl Hoplix {
     // Connections
 
     pub(crate) fn connect(&mut self, trust: Option<HostKeyTrust>) -> Task<Message> {
+        if self.connect_form.connecting {
+            return Task::none();
+        }
         let route = self.connect_form.to_route();
         let params = match self
             .connect_form

@@ -847,7 +847,13 @@ impl Hoplix {
             Message::Compare(message) => return self.update_compare(message),
             Message::Watch(message) => return self.update_watch(message),
             Message::BatchRename(message) => return self.update_batch_rename(message),
-            Message::ConnectField(field) => self.connect_form.edit(field),
+            // The running connection reads the form when it finishes, so it stays as it was.
+            Message::ConnectField(field)
+                if !self.connect_form.connecting || matches!(field, Field::ToggleAdvanced) =>
+            {
+                self.connect_form.edit(field);
+            }
+            Message::ConnectField(_) => {}
             Message::ConnectSubmitted => return self.connect(None),
             Message::Connected(result) => return self.finish_connect(result),
             Message::HostKeyAnswered(answer) => return self.answer_host_key(answer),

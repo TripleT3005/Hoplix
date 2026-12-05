@@ -207,6 +207,30 @@ fn existing_keys_are_only_replaced_after_confirming() {
 }
 
 #[test]
+fn a_failed_generation_keeps_the_passphrase() {
+    let mut harness = site_editor("keys-retry");
+    harness.click("Generate…");
+    let blocked = harness.root.data().join("blocked");
+    fs::write(&blocked, "not a folder").expect("writing failed");
+    fill_id(&mut harness, KEY_FOLDER_INPUT, &text_of(&blocked));
+    let passphrase = test_password();
+    fill_id(&mut harness, KEY_PASSPHRASE_INPUT, &passphrase);
+    fill_id(&mut harness, KEY_CONFIRM_INPUT, &passphrase);
+    harness.click("Generate key");
+    assert!(keygen(&harness).error.is_some());
+    assert!(keygen(&harness).generated.is_none());
+    assert_eq!(keygen(&harness).passphrase, passphrase);
+    assert_eq!(keygen(&harness).confirm, passphrase);
+
+    let folder = text_of(&harness.root.data().join("projects"));
+    fill_id(&mut harness, KEY_FOLDER_INPUT, &folder);
+    harness.click("Generate key");
+    assert!(keygen(&harness).generated.is_some());
+    assert!(keygen(&harness).passphrase.is_empty());
+    assert!(keygen(&harness).confirm.is_empty());
+}
+
+#[test]
 fn the_key_folder_is_chosen_in_the_folder_chooser() {
     let mut harness = site_editor("keys-folder");
     harness.click("Generate…");
