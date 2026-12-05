@@ -15,6 +15,7 @@ use crate::{
 #[derive(Debug, Default)]
 struct MemoryFileSystem {
     folders: HashMap<String, Vec<Entry>>,
+    locked: Vec<String>,
     upload_times: bool,
 }
 
@@ -26,6 +27,11 @@ impl MemoryFileSystem {
 
     fn with(mut self, folder: &str, entries: Vec<Entry>) -> Self {
         self.folders.insert(folder.to_string(), entries);
+        self
+    }
+
+    fn locked(mut self, folder: &str) -> Self {
+        self.locked.push(folder.to_string());
         self
     }
 }
@@ -41,6 +47,10 @@ impl FileSystem for MemoryFileSystem {
     }
 
     fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
+        if self.locked.iter().any(|locked| locked == path) {
+            let path = path.to_string();
+            return Box::pin(async move { Err(Error::new(ErrorKind::PermissionDenied, path)) });
+        }
         let found = self
             .folders
             .get(path)
@@ -576,6 +586,46 @@ async fn fake_trees_compare_recursively() {
         ]
     );
     assert_eq!(refine(&tree, &CompareOptions::default()).len(), 3);
+}
+
+#[tokio::test]
+async fn unreadable_subfolders_are_reported_and_left_alone() {
+    let left = MemoryFileSystem::default()
+        .with("/l", vec![folder("locked"), file("top.txt", 3, 50)])
+        .locked("/l/locked");
+    let right = MemoryFileSystem::default()
+        .with("/r", vec![folder("locked"), file("top.txt", 3, 0)])
+        .with("/r/locked", vec![file("kept.txt", 1, 0)]);
+    let left = SyncEndpoint::new(Arc::new(left), "/l");
+    let right = SyncEndpoint::new(Arc::new(right), "/r");
+    let sync = options(SyncDirection::LeftToRight, SyncMode::Mirror, true);
+
+    let tree = compare(&left, &right, &sync.compare)
+        .await
+        .expect("comparing failed");
+    assert_eq!(
+        statuses(&tree),
+        [
+            ("locked", CompareStatus::Unreadable),
+            ("top.txt", CompareStatus::NewerLeft),
+        ]
+    );
+    assert_eq!(statuses(&refine(&tree, &sync.compare)), statuses(&tree));
+
+    let plan = build_plan(&tree, &sync);
+    assert_eq!(plan.unreadable, ["locked"]);
+    assert_eq!(plan.summary().unreadable, 1);
+    assert!(plan.actions.iter().all(|action| !matches!(
+        action,
+        SyncAction::Delete { .. } | SyncAction::CreateDirectory { .. }
+    )));
+    assert_eq!(plan.actions.len(), 1);
+
+    let locked_root = SyncEndpoint::new(Arc::new(MemoryFileSystem::default().locked("/l")), "/l");
+    let error = compare(&locked_root, &right, &sync.compare)
+        .await
+        .expect_err("compared");
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied);
 }
 
 // Planning

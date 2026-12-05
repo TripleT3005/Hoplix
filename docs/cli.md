@@ -66,7 +66,7 @@ S3 targets are written `s3://bucket/folder/file` and need `--access-key <id>` an
 
 ## compare and sync
 
-`compare <a> <b> [-r]` prints one line per difference (`only-first`, `only-second`, `newer-first`, `newer-second`, `size`, `type`, `invalid-name`) and a summary. `sync <from> <to> [-r]` copies new and newer files from `<from>` so that `<to>` matches it and creates `<to>` with all missing parent folders if it does not exist; `--mirror` also replaces files that are newer in `<to>`, `--delete` additionally deletes what is missing in `<from>`, `--dry-run` only lists the plan. Both take `--size-only`, `--skip-hidden` and `--exclude <pattern>` (several times).
+`compare <a> <b> [-r]` prints one line per difference (`only-first`, `only-second`, `newer-first`, `newer-second`, `size`, `type`, `invalid-name`, `unreadable` for a subfolder that cannot be listed) and a summary. A subfolder that cannot be read does not stop the comparison; `sync` leaves it alone, reports it and ends with exit code 1. `sync <from> <to> [-r]` copies new and newer files from `<from>` so that `<to>` matches it and creates `<to>` with all missing parent folders if it does not exist; `--mirror` also replaces files that are newer in `<to>`, `--delete` additionally deletes what is missing in `<from>`, `--dry-run` only lists the plan. Both take `--size-only`, `--skip-hidden` and `--exclude <pattern>` (several times).
 
 ## watch
 

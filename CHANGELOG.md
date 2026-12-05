@@ -42,6 +42,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Exporting the transfer history no longer leaves a cut-off file behind when writing fails.
 - S3: a certificate you had trusted could be missed when another server with the same port had been trusted later, and a certificate trusted for a look-alike host name such as `evil-s3.example.com` could count for `s3.example.com`. Only the server itself and its subdomains (buckets) match now.
 - Adding a key to `authorized_keys` over SCP, WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
+- Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
 
 #### Security
@@ -90,6 +91,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Der Export des Übertragungsverlaufs hinterlässt keine abgeschnittene Datei mehr, wenn das Schreiben fehlschlägt.
 - S3: Ein vertrautes Zertifikat konnte übersehen werden, wenn später ein anderer Server mit demselben Port vertraut wurde, und ein Zertifikat für einen ähnlichen Hostnamen wie `evil-s3.example.com` konnte für `s3.example.com` gelten. Jetzt passen nur der Server selbst und seine Subdomains (Buckets).
 - Beim Hinzufügen eines Schlüssels zu `authorized_keys` über SCP, WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
+- Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
 
 #### Sicherheit

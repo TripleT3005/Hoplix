@@ -89,6 +89,7 @@ fn status_word(status: CompareStatus) -> &'static str {
         CompareStatus::SizeDiffers => "size",
         CompareStatus::KindDiffers => "type",
         CompareStatus::InvalidName => "invalid-name",
+        CompareStatus::Unreadable => "unreadable",
         CompareStatus::Equal => "equal",
     }
 }
@@ -153,12 +154,19 @@ pub(crate) async fn synchronise(
         for path in &plan.rejected {
             warn_skipped(path);
         }
+        for path in &plan.unreadable {
+            warn_unreadable(path);
+        }
     }
     let rejected = || {
-        if plan.rejected.is_empty() || options.dry_run {
+        if options.dry_run {
             Ok(())
-        } else {
+        } else if !plan.rejected.is_empty() {
             Err(skipped_summary(plan.rejected.len()))
+        } else if !plan.unreadable.is_empty() {
+            Err(unreadable_summary(plan.unreadable.len()))
+        } else {
+            Ok(())
         }
     };
     if options.dry_run || plan.is_empty() {
@@ -181,6 +189,14 @@ pub(crate) async fn synchronise(
 
 pub(crate) fn warn_skipped(path: &str) {
     eprintln!("hoplix-cli: skipped, the name is not allowed here: {path}");
+}
+
+pub(crate) fn warn_unreadable(path: &str) {
+    eprintln!("hoplix-cli: skipped, the folder cannot be read: {path}");
+}
+
+pub(crate) fn unreadable_summary(count: usize) -> String {
+    format!("{count} folder(s) were skipped because they cannot be read")
 }
 
 pub(crate) fn skipped_summary(count: usize) -> String {
@@ -304,6 +320,11 @@ pub(crate) fn plan_lines(plan: &SyncPlan) -> Vec<String> {
             .iter()
             .map(|path| format!("skip      {path} (name not allowed here)")),
     );
+    lines.extend(
+        plan.unreadable
+            .iter()
+            .map(|path| format!("skip      {path}/ (folder cannot be read)")),
+    );
     lines
 }
 
@@ -320,6 +341,12 @@ pub(crate) fn plan_summary(plan: &SyncPlan) -> String {
         text.push_str(&format!(
             ", {} skipped because the name is not allowed here",
             summary.rejected
+        ));
+    }
+    if summary.unreadable > 0 {
+        text.push_str(&format!(
+            ", {} folder(s) skipped because they cannot be read",
+            summary.unreadable
         ));
     }
     text
