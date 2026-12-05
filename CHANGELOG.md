@@ -16,6 +16,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: without the CA certificates of the system, connections over TLS (FTPS, WebDAV over HTTPS, S3) failed even for certificates you had trusted. Trusted and remembered certificates now work there too; other certificates are shown for confirmation as unknown.
 - The `.rpm` marks the license texts as licenses, so they stay installed on systems that skip documentation.
+- Values that start or end with spaces, such as passwords in exported site lists, local folders of sites or paths of unfinished transfers, are now saved exactly. Before, these spaces were lost when the file was read again.
 
 ### Deutsch
 
@@ -27,6 +28,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Linux: Ohne die CA-Zertifikate des Systems scheiterten Verbindungen über TLS (FTPS, WebDAV über HTTPS, S3) auch bei Zertifikaten, die du bestätigt hattest. Bestätigte und gespeicherte Zertifikate funktionieren dort jetzt auch; andere Zertifikate werden wie unbekannte zur Bestätigung angezeigt.
 - Das `.rpm` kennzeichnet die Lizenztexte als Lizenzen, sodass sie auch auf Systemen installiert bleiben, die keine Dokumentation installieren.
+- Werte, die mit Leerzeichen beginnen oder enden, etwa Passwörter in exportierten Serverlisten, lokale Ordner von Servern oder Pfade unfertiger Übertragungen, werden jetzt genau gespeichert. Bisher gingen diese Leerzeichen beim erneuten Einlesen verloren.
 
 ## [0.7.5] - 2026-12-04
 
