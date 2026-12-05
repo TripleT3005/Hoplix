@@ -147,14 +147,20 @@ pub async fn set_permissions_with(
     change: PermissionChange,
 ) -> Result<usize> {
     let root = file_system.metadata(path).await?;
-    let mut changed = 0;
-    if change.applies_to(&root, true) {
-        file_system.set_permissions(path, change.mode).await?;
-        changed += 1;
-    }
+    let changes_root = change.applies_to(&root, true);
     if !change.recursive || !root.is_directory() || root.is_link {
-        return Ok(changed);
+        if !changes_root {
+            return Ok(0);
+        }
+        file_system.set_permissions(path, change.mode).await?;
+        return Ok(1);
     }
+    // Folders change after the walk, deepest first, as a new mode may no longer allow listing.
+    let mut folders = Vec::new();
+    if changes_root {
+        folders.push(path.to_string());
+    }
+    let mut changed = 0;
     let mut walk = Walk::new(Arc::clone(&file_system), path, None);
     while let Some(visited) = walk.next().await {
         for entry in visited.result? {
@@ -162,9 +168,17 @@ pub async fn set_permissions_with(
                 continue;
             }
             let child = file_system.join(&visited.directory, &entry.name);
-            file_system.set_permissions(&child, change.mode).await?;
-            changed += 1;
+            if entry.is_directory() {
+                folders.push(child);
+            } else {
+                file_system.set_permissions(&child, change.mode).await?;
+                changed += 1;
+            }
         }
+    }
+    for folder in folders.iter().rev() {
+        file_system.set_permissions(folder, change.mode).await?;
+        changed += 1;
     }
     Ok(changed)
 }
@@ -319,5 +333,48 @@ mod tests {
         assert_eq!(properties.permissions, Some(0o600));
         assert!(properties.owner.is_some());
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn folders_change_after_their_contents_were_listed() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-chmod-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join("sub/deeper")).expect("creating failed");
+        std::fs::write(directory.join("sub/deeper/file.txt"), b"x").expect("writing failed");
+        let file_system: Arc<dyn FileSystem> = Arc::new(LocalFileSystem);
+        let root = directory.to_string_lossy().into_owned();
+        let result = set_permissions_with(
+            Arc::clone(&file_system),
+            &root,
+            PermissionChange {
+                mode: 0o600,
+                recursive: true,
+                files: true,
+                folders: true,
+            },
+        )
+        .await;
+        let mode = |path: &std::path::Path| {
+            std::fs::symlink_metadata(path)
+                .expect("metadata failed")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        // Each folder has to be opened again before the next one can be read.
+        let modes = ["", "sub", "sub/deeper"].map(|folder| {
+            let path = directory.join(folder);
+            let found = mode(&path);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                .expect("restoring failed");
+            found
+        });
+        let file = mode(&directory.join("sub/deeper/file.txt"));
+        std::fs::remove_dir_all(&directory).expect("cleaning up failed");
+        assert_eq!(result.expect("changing failed"), 4);
+        assert_eq!(modes, [0o600; 3]);
+        assert_eq!(file, 0o600);
     }
 }
