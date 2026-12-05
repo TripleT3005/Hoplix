@@ -34,6 +34,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Signing in with a passphrase-protected SSH key no longer holds up other connections and transfers while the key is decrypted.
 - Windows and macOS: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
 - Changing permissions of a folder and everything in it no longer stops when the new permissions take away the right to list a folder; folders now change after their contents.
+- Windows: editor commands such as `code --wait %1`, the example in the settings, did not start, because programs like Visual Studio Code are started through a `.cmd` file. Hoplix now finds such names in `PATH` with the extensions of `PATHEXT`, like the command prompt.
 
 #### Security
 
@@ -69,6 +70,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Anmeldung mit einem SSH-Schlüssel mit Passphrase hält andere Verbindungen und Übertragungen nicht mehr auf, während der Schlüssel entschlüsselt wird.
 - Windows und macOS: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
 - Das Ändern der Berechtigungen eines Ordners samt Inhalt bricht nicht mehr ab, wenn die neuen Berechtigungen das Auflisten eines Ordners verbieten; Ordner werden jetzt nach ihrem Inhalt geändert.
+- Windows: Editor-Befehle wie `code --wait %1`, das Beispiel in den Einstellungen, starteten nicht, weil Programme wie Visual Studio Code über eine `.cmd`-Datei gestartet werden. Hoplix findet solche Namen jetzt wie die Eingabeaufforderung in `PATH` mit den Endungen aus `PATHEXT`.
 
 #### Sicherheit
 
