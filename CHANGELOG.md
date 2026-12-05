@@ -49,6 +49,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Adding a key to `authorized_keys` over SCP, WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
 - Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
+- Changing a transfer setting no longer rewrites the whole transfer history, and the download and upload limits are no longer saved on every key press, but with Enter, when you leave the settings or when Hoplix closes.
+- Files dropped onto Hoplix from outside are now restored with the other unfinished transfers after a restart.
+- Keep server folder up to date: an upload you cancel in the queue is no longer counted as failed and no longer reported with the English error “cancelled”.
 
 #### Security
 
@@ -104,6 +107,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Beim Hinzufügen eines Schlüssels zu `authorized_keys` über SCP, WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
 - Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
+- Das Ändern einer Übertragungs-Einstellung schreibt nicht mehr den ganzen Übertragungsverlauf neu, und Download- und Upload-Limit werden nicht mehr bei jedem Tastendruck gespeichert, sondern mit Enter, beim Verlassen der Einstellungen oder beim Schließen von Hoplix.
+- Von außen auf Hoplix gezogene Dateien werden nach einem Neustart mit den anderen unfertigen Übertragungen wiederhergestellt.
+- Server-Ordner aktuell halten: Ein Upload, den du in der Warteschlange abbrichst, zählt nicht mehr als fehlgeschlagen und wird nicht mehr mit dem englischen Fehler „cancelled“ gemeldet.
 
 #### Sicherheit
 

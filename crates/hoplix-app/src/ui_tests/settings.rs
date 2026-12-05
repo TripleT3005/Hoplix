@@ -240,6 +240,8 @@ fn transfer_limits_update_the_queue_and_persist() {
             upload: Some(750 * 1024 * 1024),
         }
     );
+    assert_eq!(saved(&harness).upload_limit.amount, 0);
+    harness.key(Named::Enter);
     assert_eq!(
         saved(&harness).download_limit,
         SpeedLimit {
@@ -251,6 +253,8 @@ fn transfer_limits_update_the_queue_and_persist() {
 
     harness.fill("Upload limit", "");
     assert_eq!(harness.app.transfers.speed_limits().upload, None);
+    assert_eq!(saved(&harness).upload_limit.amount, 750);
+    harness.send(Message::ShowPage(Page::Browser));
     assert_eq!(saved(&harness).upload_limit.amount, 0);
 }
 

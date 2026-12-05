@@ -218,7 +218,7 @@ impl Hoplix {
     }
 
     fn transfer_items(&self, job: JobId) -> Vec<ContextItem> {
-        let Some(snapshot) = self.transfer_jobs.iter().find(|item| item.id == job) else {
+        let Some(snapshot) = self.transfer_job(job) else {
             return Vec::new();
         };
         let strings = &self.strings;
