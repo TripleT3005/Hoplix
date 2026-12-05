@@ -4,10 +4,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::SystemTime;
 
+use ring::rand::{SecureRandom, SystemRandom};
 use russh::ChannelMsg;
 use russh::ChannelStream;
 use russh::client::Msg;
@@ -41,8 +41,7 @@ const HASH_PROGRAMS: [(HashAlgorithm, &str); 3] = [
     (HashAlgorithm::Sha1, "sha1sum"),
     (HashAlgorithm::Md5, "md5sum"),
 ];
-
-static SPOOL_COUNTER: AtomicU64 = AtomicU64::new(0);
+const SPOOL_NAME_BYTES: usize = 16;
 
 // Types
 
@@ -255,14 +254,7 @@ async fn open_upload(
 
 impl SpoolUpload {
     async fn create(link: Arc<SshLink>, path: &str, host: String) -> Result<Self> {
-        let spool = std::env::temp_dir().join(format!(
-            "hoplix-scp-{}-{}.part",
-            std::process::id(),
-            SPOOL_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let file = tokio::fs::File::create(&spool)
-            .await
-            .map_err(|error| Error::from_io(&error, &spool.to_string_lossy()))?;
+        let (file, spool) = create_spool_file(&std::env::temp_dir()).await?;
         Ok(Self {
             file: Some(file),
             spool,
@@ -335,6 +327,28 @@ impl Drop for SpoolUpload {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.spool);
     }
+}
+
+// The spool may hold file contents, and the temporary folder can be shared with other local
+// users, so the name must not be guessable and the file must be new and private to this user.
+async fn create_spool_file(folder: &Path) -> Result<(tokio::fs::File, PathBuf)> {
+    let mut random = [0_u8; SPOOL_NAME_BYTES];
+    SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| Error::new(ErrorKind::Other, "no random numbers available"))?;
+    let spool = folder.join(format!(
+        "hoplix-scp-{}.part",
+        data_encoding::HEXLOWER.encode(&random)
+    ));
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let file = options
+        .open(&spool)
+        .await
+        .map_err(|error| Error::from_io(&error, &spool.to_string_lossy()))?;
+    Ok((file, spool))
 }
 
 // Checksums
@@ -673,5 +687,24 @@ mod tests {
             [HashAlgorithm::Sha256, HashAlgorithm::Md5]
         );
         assert_eq!(no_resume("/x").kind(), ErrorKind::Unsupported);
+    }
+
+    #[tokio::test]
+    async fn spool_files_are_new_private_and_unpredictable() {
+        let folder = std::env::temp_dir();
+        let (_, first) = create_spool_file(&folder).await.unwrap();
+        let (_, second) = create_spool_file(&folder).await.unwrap();
+        assert_ne!(first, second);
+        let name = first.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("hoplix-scp-") && name.ends_with(".part"));
+        assert_eq!(name.len(), "hoplix-scp-.part".len() + 2 * SPOOL_NAME_BYTES);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&first).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        std::fs::remove_file(&first).unwrap();
+        std::fs::remove_file(&second).unwrap();
     }
 }
