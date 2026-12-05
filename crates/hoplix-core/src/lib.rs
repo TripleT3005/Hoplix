@@ -22,12 +22,9 @@ mod proxy;
 mod queue_file;
 mod rate;
 mod recent;
-mod remote_shell;
 mod rename;
 mod route;
 mod s3;
-mod scp;
-mod scp_protocol;
 mod search;
 mod secrets;
 mod sftp;
@@ -105,7 +102,6 @@ pub use route::{
     connect_via_with,
 };
 pub use s3::{S3_DEFAULT_REGION, S3FileSystem, S3Options, is_valid_bucket};
-pub use scp::{SCP_NO_RESUME, ScpFileSystem};
 pub use search::{NameFilter, Search, SearchBatch, SearchHit, Visited, Walk};
 pub use secrets::{
     DEFAULT_ITERATIONS, Keyring, Moved, SecretBackend, SecretSlot, VAULT_FILE, Vault,

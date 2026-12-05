@@ -322,7 +322,7 @@ pub(crate) fn authentication(
 ) -> Result<Authentication, String> {
     if options.agent {
         if !remote.protocol.supports_key_files() {
-            return Err("--agent only works with SFTP and SCP".to_string());
+            return Err("--agent only works with SFTP".to_string());
         }
         return Ok(Authentication::Agent);
     }

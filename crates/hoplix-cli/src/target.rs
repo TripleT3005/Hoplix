@@ -8,6 +8,7 @@ use percent_encoding::percent_decode_str;
 const SITE_SCHEME: &str = "site";
 const MISSING_USER: &str = "missing user name in the address";
 const INVALID_ADDRESS: &str = "invalid address, write IPv6 addresses as [::1]:port";
+const SCP_REMOVED: &str = "scp:// is no longer supported, use sftp:// instead";
 pub(crate) const PASSWORD_IN_ADDRESS: &str = "do not put a password into the address, use --password-env <name> (write : in a user name as %3A)";
 
 // Types
@@ -49,6 +50,9 @@ impl Target {
         };
         if scheme.eq_ignore_ascii_case(SITE_SCHEME) {
             return SiteTarget::parse(rest).map(Self::Site);
+        }
+        if scheme.eq_ignore_ascii_case("scp") {
+            return Err(SCP_REMOVED.to_string());
         }
         let protocol = Protocol::ALL
             .into_iter()
@@ -282,13 +286,13 @@ mod tests {
     }
 
     #[test]
-    fn scp_urls_need_a_user_and_use_the_ssh_port() {
-        let target = remote("scp://demo@files.example.test/~/a%20b");
-        assert_eq!(target.protocol, Protocol::Scp);
-        assert_eq!(target.port, 22);
-        assert_eq!(target.path, RemotePath::Home("a b".to_string()));
-        assert_eq!(remote("SCP://demo@[::1]:2222/srv").port, 2222);
-        assert!(Target::parse("scp://files.example.test/srv").is_err());
+    fn scp_urls_point_to_sftp() {
+        for text in [
+            "scp://demo@files.example.test/srv",
+            "SCP://demo:MARKER@host/x",
+        ] {
+            assert_eq!(Target::parse(text), Err(SCP_REMOVED.to_string()));
+        }
     }
 
     #[test]
@@ -401,7 +405,7 @@ mod tests {
 
     #[test]
     fn passwords_in_addresses_are_rejected_and_escaped_colons_are_kept() {
-        for scheme in ["sftp", "scp", "ftp", "ftpes", "ftps", "dav", "davs"] {
+        for scheme in ["sftp", "ftp", "ftpes", "ftps", "dav", "davs"] {
             let text = format!("{scheme}://demo:MARKER@host/x");
             assert_eq!(Target::parse(&text), Err(PASSWORD_IN_ADDRESS.to_string()));
         }

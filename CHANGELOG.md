@@ -16,6 +16,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The transfer history stays smooth with thousands of entries: like the file list, it only builds the rows in view.
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` no longer need the Visual C++ Redistributable, because the C runtime is now built in.
 
+#### Removed
+
+- SCP is no longer offered, in the app and in `hoplix-cli`. It was rarely used, needs a POSIX shell and GNU `ls` on the server and cannot resume transfers; OpenSSH itself copies over SFTP since version 9.0. Sites, recent connections and unfinished transfers saved with SCP now connect over SFTP with the same sign-in, jump host and proxy. `hoplix-cli` refuses `scp://` addresses and points to `sftp://`.
+
 #### Fixed
 
 - Linux: without the CA certificates of the system, connections over TLS (FTPS, WebDAV over HTTPS, S3) failed even for certificates you had trusted. Trusted and remembered certificates now work there too; other certificates are shown for confirmation as unknown.
@@ -46,7 +50,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli sites import`: if a password could not be saved, the import stopped halfway and the remaining passwords were missing. Now all passwords are tried and the command reports how many could not be saved.
 - Exporting the transfer history no longer leaves a cut-off file behind when writing fails.
 - S3: a certificate you had trusted could be missed when another server with the same port had been trusted later, and a certificate trusted for a look-alike host name such as `evil-s3.example.com` could count for `s3.example.com`. Only the server itself and its subdomains (buckets) match now.
-- Adding a key to `authorized_keys` over SCP, WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
+- Adding a key to `authorized_keys` over WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
 - Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
 - `hoplix-cli` without `--key`, `--agent` or `--password-env`: SSH servers that only accept passwords (no keyboard-interactive sign-in) got an empty password and refused the connection. The command now asks for the password on the terminal.
@@ -57,7 +61,6 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Questions and farewell messages from SSH servers no longer keep characters that change the writing direction, so a server cannot make a question look like a different one.
 - Switching off the automatic update check in the first seconds after start now also stops the check that was about to run; before, the request was still sent and its result saved and shown.
 - Linux: settings, sites, bookmarks, recent connections, the transfer lists, the encrypted `secrets.vault` and exported site lists are now saved readable only by your user account.
-- SCP: when the size of an upload is not known in advance, the temporary copy is now readable only by you and gets an unpredictable name, so other users of the same computer cannot read it.
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
 - Windows: files from a server that you open or edit are now marked as downloaded from the internet, like browsers do. Windows warns before running programs and scripts among them, and Office opens such documents in Protected View.
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` load the system DLLs they link against only from the Windows system folder, so a DLL with the same name placed next to the program (e.g. in the downloads folder) is no longer loaded.
@@ -71,6 +74,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Vergleichen und Synchronisieren großer Ordner geht schneller: Der Synchronisieren-Dialog bleibt auch bei vielen Dateien flüssig, und Übertragungen vieler kleiner Dateien brauchen weniger Aufwand für die Fortschrittsanzeige.
 - Der Übertragungsverlauf bleibt auch mit Tausenden Einträgen flüssig: Wie die Dateiliste baut er nur die sichtbaren Zeilen auf.
 - Unter Windows brauchen `hoplix.exe` und `hoplix-cli.exe` das Visual C++ Redistributable nicht mehr, weil die C-Laufzeit jetzt eingebaut ist.
+
+#### Entfernt
+
+- SCP wird nicht mehr angeboten, weder in der App noch in `hoplix-cli`. Es wurde kaum genutzt, braucht auf dem Server eine POSIX-Shell und GNU `ls` und kann Übertragungen nicht fortsetzen; OpenSSH selbst kopiert seit Version 9.0 über SFTP. Mit SCP gespeicherte Server, letzte Verbindungen und unvollständige Übertragungen verbinden sich jetzt über SFTP mit derselben Anmeldung, demselben Jump-Host und Proxy. `hoplix-cli` lehnt `scp://`-Adressen ab und verweist auf `sftp://`.
 
 #### Behoben
 
@@ -102,7 +109,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli sites import`: Ließ sich ein Passwort nicht speichern, brach der Import mittendrin ab und die übrigen Passwörter fehlten. Jetzt werden alle Passwörter versucht, und der Befehl meldet, wie viele nicht gespeichert werden konnten.
 - Der Export des Übertragungsverlaufs hinterlässt keine abgeschnittene Datei mehr, wenn das Schreiben fehlschlägt.
 - S3: Ein vertrautes Zertifikat konnte übersehen werden, wenn später ein anderer Server mit demselben Port vertraut wurde, und ein Zertifikat für einen ähnlichen Hostnamen wie `evil-s3.example.com` konnte für `s3.example.com` gelten. Jetzt passen nur der Server selbst und seine Subdomains (Buckets).
-- Beim Hinzufügen eines Schlüssels zu `authorized_keys` über SCP, WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
+- Beim Hinzufügen eines Schlüssels zu `authorized_keys` über WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
 - Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
 - `hoplix-cli` ohne `--key`, `--agent` oder `--password-env`: SSH-Server, die nur Passwörter annehmen (ohne Keyboard-Interactive-Anmeldung), bekamen ein leeres Passwort und lehnten die Verbindung ab. Der Befehl fragt jetzt im Terminal nach dem Passwort.
@@ -113,7 +120,6 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Fragen und Abschiedsmeldungen von SSH-Servern behalten keine Zeichen mehr, die die Schreibrichtung ändern, sodass ein Server eine Frage nicht wie eine andere aussehen lassen kann.
 - Wird die automatische Update-Prüfung in den ersten Sekunden nach dem Start abgeschaltet, unterbleibt jetzt auch die anstehende Prüfung; bisher ging die Anfrage trotzdem raus, und ihr Ergebnis wurde gespeichert und angezeigt.
 - Linux: Einstellungen, Server, Lesezeichen, letzte Verbindungen, die Übertragungslisten, die verschlüsselte `secrets.vault` und exportierte Serverlisten werden jetzt nur für dein Benutzerkonto lesbar gespeichert.
-- SCP: Ist die Größe eines Uploads vorher nicht bekannt, ist die Zwischenkopie jetzt nur für dich lesbar und hat einen nicht vorhersagbaren Namen, sodass andere Benutzer desselben Computers sie nicht lesen können.
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.
 - Windows: Dateien von einem Server, die du öffnest oder bearbeitest, werden jetzt wie bei Browsern als aus dem Internet heruntergeladen gekennzeichnet. Windows warnt, bevor darunter Programme und Skripte ausgeführt werden, und Office öffnet solche Dokumente in der geschützten Ansicht.
 - Unter Windows laden `hoplix.exe` und `hoplix-cli.exe` die System-DLLs, gegen die sie gelinkt sind, nur noch aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm (z. B. im Download-Ordner) wird nicht mehr geladen.

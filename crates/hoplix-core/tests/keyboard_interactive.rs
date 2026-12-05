@@ -165,28 +165,26 @@ async fn browse(file_system: &dyn FileSystem) {
 
 #[tokio::test]
 #[ignore = "needs an sshd with keyboard-interactive, see HOPLIX_TEST_KI_* variables"]
-async fn a_key_and_a_one_time_code_sign_in_for_sftp_and_scp() {
-    for protocol in [Protocol::Sftp, Protocol::Scp] {
-        let params = params(protocol, port("HOPLIX_TEST_KI_KEY_PORT"), key());
-        let authenticator = Authenticator::shared(false);
-        let prompter = Arc::clone(&authenticator) as SharedPrompter;
-        let remote = open(
-            &params,
-            &Route::default(),
-            &trust_store("key"),
-            Some(prompter),
-        )
-        .await
-        .expect("signing in failed");
-        browse(remote.as_ref()).await;
-        let requests = authenticator.requests();
-        assert_eq!(requests.len(), 1, "{requests:?}");
-        assert!(!requests[0].jump);
-        assert_eq!(requests[0].host, params.label());
-        assert_eq!(requests[0].fields.len(), 1);
-        assert!(!requests[0].fields[0].echo);
-        assert!(!is_password_prompt(&requests[0].fields[0].text));
-    }
+async fn a_key_and_a_one_time_code_sign_in() {
+    let params = params(Protocol::Sftp, port("HOPLIX_TEST_KI_KEY_PORT"), key());
+    let authenticator = Authenticator::shared(false);
+    let prompter = Arc::clone(&authenticator) as SharedPrompter;
+    let remote = open(
+        &params,
+        &Route::default(),
+        &trust_store("key"),
+        Some(prompter),
+    )
+    .await
+    .expect("signing in failed");
+    browse(remote.as_ref()).await;
+    let requests = authenticator.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(!requests[0].jump);
+    assert_eq!(requests[0].host, params.label());
+    assert_eq!(requests[0].fields.len(), 1);
+    assert!(!requests[0].fields[0].echo);
+    assert!(!is_password_prompt(&requests[0].fields[0].text));
 }
 
 #[tokio::test]
@@ -214,7 +212,7 @@ async fn the_saved_password_answers_the_password_prompt() {
     assert!(!is_password_prompt(&requests[0].fields[0].text));
 
     let empty = Authentication::Password(String::new());
-    let params = self::params(Protocol::Scp, port("HOPLIX_TEST_KI_PASSWORD_PORT"), empty);
+    let params = self::params(Protocol::Sftp, port("HOPLIX_TEST_KI_PASSWORD_PORT"), empty);
     let authenticator = Authenticator::shared(false);
     let prompter = Arc::clone(&authenticator) as SharedPrompter;
     let remote = open(
@@ -291,7 +289,7 @@ async fn jump_hosts_ask_with_their_own_name() {
         relay: None,
     };
     let target = ConnectionParams {
-        protocol: Protocol::Scp,
+        protocol: Protocol::Sftp,
         host: "127.0.0.1".to_string(),
         port: port("HOPLIX_TEST_KI_PASSWORD_PORT"),
         username: variable("HOPLIX_TEST_KI_USER"),
