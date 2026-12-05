@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
@@ -7,6 +8,8 @@ use hoplix_core::Error;
 // Constants
 
 const FILE_PLACEHOLDER: &str = "%1";
+#[cfg(windows)]
+const INTERNET_ZONE: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
 #[cfg(any(windows, test))]
 const DEFAULT_EXTENSIONS: &str = ".COM;.EXE;.BAT;.CMD";
 // Command can only start programs and batch files, not scripts of other hosts in PATHEXT.
@@ -194,6 +197,20 @@ fn reap(_child: Child) {}
 
 // Platform
 
+// Like browsers, mark copies from a server as coming from the internet, so that Windows warns
+// before running programs and scripts and Office opens documents in Protected View.
+#[cfg(windows)]
+pub fn mark_as_downloaded(path: &Path) -> io::Result<()> {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    std::fs::write(stream, INTERNET_ZONE)
+}
+
+#[cfg(not(windows))]
+pub fn mark_as_downloaded(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn open_with_default(path: &Path) -> Result<(), Error> {
@@ -365,6 +382,26 @@ mod tests {
     }
 
     // Opening
+
+    #[cfg(windows)]
+    #[test]
+    fn downloaded_copies_are_marked_as_from_the_internet() {
+        let folder =
+            std::env::temp_dir().join(format!("hoplix-opener-zone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("creating failed");
+        let file = folder.join("setup.exe");
+        std::fs::write(&file, b"content").expect("writing failed");
+        mark_as_downloaded(&file).expect("marking failed");
+        let mut stream = file.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        assert_eq!(
+            std::fs::read_to_string(stream).expect("no zone"),
+            "[ZoneTransfer]\r\nZoneId=3\r\n"
+        );
+        assert_eq!(std::fs::read(&file).expect("reading failed"), b"content");
+        std::fs::remove_dir_all(folder).expect("cleaning up failed");
+    }
 
     #[test]
     fn missing_editors_are_reported() {
