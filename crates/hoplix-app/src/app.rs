@@ -14,7 +14,7 @@ use hoplix_core::{
 use iced::keyboard::{Key, Modifiers};
 use iced::theme::Mode;
 use iced::widget::scrollable::Viewport;
-use iced::{Element, Point, Subscription, Task, Theme, window};
+use iced::{Element, Point, Size, Subscription, Task, Theme, window};
 
 use crate::appearance::{AccentEditor, AccentMessage};
 use crate::batch_rename::{BatchRenameDialog, BatchRenameMessage};
@@ -200,6 +200,12 @@ pub enum MenuMessage {
     Choose(Box<Message>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WindowChange {
+    Moved(Point),
+    Resized(Size),
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Menu(MenuMessage),
@@ -275,6 +281,7 @@ pub enum Message {
     Reconnect(TabId),
     Window(window::Id, window::Event),
     WindowClosing(window::Id, bool),
+    WindowSettled(WindowChange, bool),
     Edit(EditMessage),
     Update(UpdateMessage),
     RecentSelected(usize),
@@ -355,6 +362,8 @@ pub struct Hoplix {
     pub compare: CompareState,
     pub watch: Option<FolderWatch>,
     pub(crate) window: WindowState,
+    // The size and position to restore, kept while the window is maximised or minimised.
+    pub(crate) normal_window: WindowState,
     window_id: Option<window::Id>,
     pub(crate) reconnect: Option<(TabId, String)>,
     pub(crate) trusted: Vec<HostKeyTrust>,
@@ -640,6 +649,7 @@ impl Hoplix {
             compare: CompareState::default(),
             watch: None,
             window: WindowState::default(),
+            normal_window: WindowState::default(),
             window_id: None,
             reconnect: None,
             trusted: Vec::new(),
@@ -865,6 +875,7 @@ impl Hoplix {
             | Message::PaletteClosed) => return self.update_palette(message),
             Message::Reconnect(id) => return self.reconnect_tab(id),
             Message::Window(id, event) => return self.track_window(id, event),
+            Message::WindowSettled(change, normal) => self.settle_window(change, normal),
             Message::WindowClosing(id, maximized) => {
                 self.window.maximized = maximized;
                 self.save_session();

@@ -25,6 +25,12 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - S3: uploads of larger files failed on slow connections, and renaming or moving large objects could fail, because the connection timeout (30 seconds by default) limited each whole request. It now only applies to connecting and to pauses in which no data flows.
 - Values that start or end with spaces, such as passwords in exported site lists, local folders of sites or paths of unfinished transfers, are now saved exactly. Before, these spaces were lost when the file was read again.
 - WebDAV and S3: names that contain a backslash, such as `a\b.txt`, were shown shortened to the part after the backslash, and actions on such an entry could hit another file. They are now shown and used in full.
+- Filtered file lists alternate their row colours again; before, hidden entries could leave two rows of the same colour next to each other.
+- Switching off “Include subfolders” in a comparison could be overwritten by the result of the recursive comparison that was still running.
+- After a folder is refreshed, the keyboard cursor stays on the same file instead of the same row number.
+- Hoplix remembers the normal size and position of the window, even when it is closed maximised or after it was minimised.
+- Properties: calculating the folder size stops when the changes are applied, and no longer stays at “Calculating…” when the tab is gone.
+- The Tab key keeps the focus inside an open dialog instead of moving it to the fields behind it.
 
 #### Security
 
@@ -51,6 +57,12 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - S3: Uploads größerer Dateien scheiterten bei langsamen Verbindungen, und Umbenennen oder Verschieben großer Objekte konnte scheitern, weil das Verbindungs-Timeout (standardmäßig 30 Sekunden) jede ganze Anfrage begrenzte. Es gilt jetzt nur noch für den Verbindungsaufbau und für Pausen, in denen keine Daten fließen.
 - Werte, die mit Leerzeichen beginnen oder enden, etwa Passwörter in exportierten Serverlisten, lokale Ordner von Servern oder Pfade unfertiger Übertragungen, werden jetzt genau gespeichert. Bisher gingen diese Leerzeichen beim erneuten Einlesen verloren.
 - WebDAV und S3: Namen mit einem Backslash, etwa `a\b.txt`, wurden auf den Teil nach dem Backslash gekürzt angezeigt, und Aktionen auf einem solchen Eintrag konnten eine andere Datei treffen. Sie werden jetzt vollständig angezeigt und verwendet.
+- Gefilterte Dateilisten wechseln ihre Zeilenfarben wieder ab; vorher konnten ausgeblendete Einträge zwei gleichfarbige Zeilen nebeneinander hinterlassen.
+- Das Ausschalten von „Unterordner einbeziehen“ in einem Vergleich konnte vom Ergebnis des noch laufenden rekursiven Vergleichs überschrieben werden.
+- Nach dem Aktualisieren eines Ordners bleibt der Tastaturcursor auf derselben Datei statt auf derselben Zeilennummer.
+- Hoplix merkt sich die normale Größe und Position des Fensters, auch wenn es maximiert geschlossen oder vorher minimiert wurde.
+- Eigenschaften: Das Berechnen der Ordnergröße endet, wenn die Änderungen übernommen werden, und bleibt nicht mehr bei „Wird berechnet …“ stehen, wenn der Tab nicht mehr da ist.
+- Die Tab-Taste hält den Fokus in einem offenen Dialog, statt ihn auf die Felder dahinter zu setzen.
 
 #### Sicherheit
 

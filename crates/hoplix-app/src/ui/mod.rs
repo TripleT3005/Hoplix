@@ -38,6 +38,7 @@ use crate::updates::UpdateMessage;
 // Constants
 
 pub const OVERFLOW_LABEL: &str = "…";
+pub const DIALOG_ID: &str = "dialog";
 const BAR_SPACING: f32 = 8.0;
 const BUTTON_PADDING: f32 = 20.0;
 const BUTTON_CHAR_WIDTH: f32 = 16.0 * 0.6;

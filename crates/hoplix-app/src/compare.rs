@@ -472,6 +472,8 @@ impl Hoplix {
             );
             let entries = compare_entries("", &left.entries, &right.entries, &options);
             if let Some(comparison) = &mut self.compare.comparison {
+                // A recursive comparison that is still running must not overwrite this one.
+                comparison.request = next_request();
                 comparison.apply(&entries);
             }
             return Task::none();
@@ -827,6 +829,29 @@ mod tests {
         assert_eq!(dialog.plan().map(|plan| plan.is_empty()), Some(true));
         dialog.direction = SyncDirection::RightToLeft;
         assert_eq!(dialog.options().target_ignores_modified(), None);
+    }
+
+    #[test]
+    fn late_recursive_results_are_ignored_after_switching_back() {
+        let mut app = Hoplix::with_settings(crate::settings::Settings::default(), None);
+        for pane in 0..2 {
+            app.panes.push(crate::app::Pane::default());
+            let _ = app.open_local_tab(pane, None);
+            let tab = &mut app.panes[pane].tabs[0];
+            tab.path = format!("folder-{pane}");
+            tab.state = LoadState::Ready;
+        }
+        let (left, right) = (app.panes[0].tabs[0].id, app.panes[1].tabs[0].id);
+        let request = next_request();
+        app.compare.comparison = Some(Comparison {
+            request,
+            ..Comparison::new(left, right, false, false)
+        });
+        let _ = app.recompare();
+        let late = vec![compared("late.txt", CompareStatus::OnlyLeft)];
+        let _ = app.update_compare(CompareMessage::Compared(request, Ok(late)));
+        let comparison = app.compare.comparison.as_ref().expect("no comparison");
+        assert!(!comparison.statuses.contains_key("late.txt"));
     }
 
     #[test]

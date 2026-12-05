@@ -254,10 +254,14 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
     });
 
     opaque(
-        mouse_area(center(opaque(card)).style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.45))),
-            ..container::Style::default()
-        }))
+        mouse_area(
+            center(opaque(card))
+                .id(ui::DIALOG_ID)
+                .style(|_| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.45))),
+                    ..container::Style::default()
+                }),
+        )
         .on_press(Message::DialogCancelled),
     )
 }

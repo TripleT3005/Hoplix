@@ -279,6 +279,24 @@ fn clicking_outside_a_dialog_cancels_it() {
 }
 
 #[test]
+fn tab_keeps_the_focus_inside_an_open_dialog() {
+    let mut harness = with_files("dialog-tab", &["a.txt"]);
+    let path = harness.tab().path_input.clone();
+    harness.click("New folder");
+    harness.type_text("new");
+    for _ in 0..3 {
+        harness.key(Named::Tab);
+        harness.type_text("x");
+    }
+    assert_eq!(harness.tab().path_input, path);
+    let name = match &harness.app.dialog {
+        Some(Dialog::NewFolder { name, .. }) => name.clone(),
+        other => panic!("the dialog closed: {other:?}"),
+    };
+    assert!(name.starts_with("new"), "{name:?}");
+}
+
+#[test]
 fn unknown_paths_show_an_error_and_keep_the_listing() {
     let mut harness = with_files("missing-path", &["a.txt"]);
     let id = harness.tab().id;
