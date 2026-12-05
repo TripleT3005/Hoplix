@@ -10,14 +10,14 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::{RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
 use tokio::io::AsyncSeekExt;
-use tokio::sync::{Mutex as AsyncMutex, OnceCell};
+use tokio::sync::OnceCell;
 
 use crate::connection::{ConnectionParams, HostKeyApprover, HostKeyTrust};
 use crate::file_system::{Reader, Writer};
 use crate::keyboard_interactive::SharedPrompter;
 use crate::posix_path;
 use crate::route::Route;
-use crate::ssh::{HostKeyCheck, SshLink, SshTarget, auto_reconnect, connection_error};
+use crate::ssh::{HostKeyCheck, Reconnecting, SshLink, SshSession, SshTarget, connection_error};
 use crate::{
     BoxFuture, ConnectionOptions, Entry, EntryKind, Error, ErrorKind, FileSystem, HashAlgorithm,
     PERMISSION_BITS, Properties, Result,
@@ -26,8 +26,7 @@ use crate::{
 // Types
 
 pub struct SftpFileSystem {
-    target: SshTarget,
-    connection: AsyncMutex<Arc<Connection>>,
+    connection: Reconnecting<Connection>,
     label: String,
 }
 
@@ -103,34 +102,9 @@ impl SftpFileSystem {
         .await?;
         let connection = open_sftp(link, &params.host).await?;
         Ok(Self {
-            target,
-            connection: AsyncMutex::new(Arc::new(connection)),
+            connection: Reconnecting::new(target, connection),
             label: params.label(),
         })
-    }
-
-    async fn current(&self) -> Result<Arc<Connection>> {
-        let mut slot = self.connection.lock().await;
-        if slot.link.is_closed() {
-            if !auto_reconnect() {
-                return Err(self.target.closed_error());
-            }
-            *slot = Arc::new(self.reestablish().await?);
-        }
-        Ok(Arc::clone(&slot))
-    }
-
-    async fn reconnect(&self, stale: &Arc<Connection>) -> Result<Arc<Connection>> {
-        let mut slot = self.connection.lock().await;
-        if Arc::ptr_eq(&slot, stale) {
-            *slot = Arc::new(self.reestablish().await?);
-        }
-        Ok(Arc::clone(&slot))
-    }
-
-    async fn reestablish(&self) -> Result<Connection> {
-        let link = self.target.reconnect().await?;
-        open_sftp(link, &self.target.params.host).await
     }
 
     async fn run<T, F, Fut>(&self, operation: F) -> Result<T>
@@ -138,14 +112,18 @@ impl SftpFileSystem {
         F: Fn(Arc<Connection>) -> Fut,
         Fut: Future<Output = Result<T>>,
     {
-        let connection = self.current().await?;
-        match operation(Arc::clone(&connection)).await {
-            Err(error) if error.kind() == ErrorKind::ConnectionFailed && auto_reconnect() => {
-                let connection = self.reconnect(&connection).await?;
-                operation(connection).await
-            }
-            result => result,
-        }
+        self.connection.run(operation).await
+    }
+}
+
+impl SshSession for Connection {
+    fn link(&self) -> &SshLink {
+        &self.link
+    }
+
+    async fn reestablish(target: &SshTarget) -> Result<Self> {
+        let link = target.reconnect().await?;
+        open_sftp(link, &target.params.host).await
     }
 }
 
@@ -177,7 +155,7 @@ impl FileSystem for SftpFileSystem {
     }
 
     fn url(&self, path: &str) -> Option<String> {
-        Some(self.target.params.url(path))
+        Some(self.connection.target().params.url(path))
     }
 
     fn home(&self) -> BoxFuture<'_, Result<String>> {
@@ -203,17 +181,7 @@ impl FileSystem for SftpFileSystem {
         Box::pin(self.run(move |connection| {
             let path = path.clone();
             async move {
-                let session = &connection.session;
-                let link = session
-                    .symlink_metadata(path.as_str())
-                    .await
-                    .map_err(|error| sftp_error(&error, &path))?;
-                let is_link = link.is_symlink();
-                let attributes = if is_link {
-                    session.metadata(path.as_str()).await.unwrap_or(link)
-                } else {
-                    link
-                };
+                let (attributes, is_link) = stat_following(&connection.session, &path).await?;
                 Ok(entry_from(
                     posix_path::file_name(&path).to_string(),
                     &attributes,
@@ -382,17 +350,7 @@ impl FileSystem for SftpFileSystem {
         Box::pin(self.run(move |connection| {
             let path = path.clone();
             async move {
-                let session = &connection.session;
-                let link = session
-                    .symlink_metadata(path.as_str())
-                    .await
-                    .map_err(|error| sftp_error(&error, &path))?;
-                let is_link = link.is_symlink();
-                let attributes = if is_link {
-                    session.metadata(path.as_str()).await.unwrap_or(link)
-                } else {
-                    link
-                };
+                let (attributes, is_link) = stat_following(&connection.session, &path).await?;
                 Ok(properties_from(
                     posix_path::file_name(&path).to_string(),
                     &attributes,
@@ -426,7 +384,7 @@ impl FileSystem for SftpFileSystem {
 
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
-            let connection = Arc::clone(&*self.connection.lock().await);
+            let connection = self.connection.latest().await;
             let _ = connection.session.close().await;
             connection.link.disconnect().await;
         })
@@ -434,7 +392,7 @@ impl FileSystem for SftpFileSystem {
 
     fn checksum_algorithms(&self) -> BoxFuture<'_, Vec<HashAlgorithm>> {
         Box::pin(async {
-            let Ok(connection) = self.current().await else {
+            let Ok(connection) = self.connection.current().await else {
                 return Vec::new();
             };
             connection.hash_channel().await.algorithms()
@@ -444,7 +402,7 @@ impl FileSystem for SftpFileSystem {
     fn checksum(&self, path: &str, algorithm: HashAlgorithm) -> BoxFuture<'_, Result<Vec<u8>>> {
         let path = path.to_string();
         Box::pin(async move {
-            let connection = self.current().await?;
+            let connection = self.connection.current().await?;
             let channel = connection.hash_channel().await;
             let Some(session) = &channel.session else {
                 return Err(crate::checksum::unsupported(&path));
@@ -624,6 +582,18 @@ async fn list_directory(session: &SftpSession, path: &str) -> Result<Vec<Entry>>
         result.push(entry_from(name, &attributes, is_link));
     }
     Ok(result)
+}
+
+async fn stat_following(session: &SftpSession, path: &str) -> Result<(FileAttributes, bool)> {
+    let link = session
+        .symlink_metadata(path)
+        .await
+        .map_err(|error| sftp_error(&error, path))?;
+    if !link.is_symlink() {
+        return Ok((link, false));
+    }
+    let followed = session.metadata(path).await.unwrap_or(link);
+    Ok((followed, true))
 }
 
 impl fmt::Debug for SftpFileSystem {

@@ -12,7 +12,7 @@ use russh::ChannelMsg;
 use russh::ChannelStream;
 use russh::client::Msg;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
-use tokio::sync::{Mutex as AsyncMutex, OnceCell};
+use tokio::sync::OnceCell;
 
 use crate::connection::{ConnectionParams, HostKeyApprover, HostKeyTrust};
 use crate::file_system::{Reader, Writer};
@@ -24,7 +24,7 @@ use crate::remote_shell::{
 };
 use crate::route::Route;
 use crate::scp_protocol::{ScpDownload, ScpUpload, start_download, start_upload};
-use crate::ssh::{SshLink, SshTarget, auto_reconnect, connection_error};
+use crate::ssh::{Reconnecting, SshLink, SshTarget, connection_error};
 use crate::{
     BoxFuture, ConnectionOptions, Entry, Error, ErrorKind, FileSystem, HashAlgorithm,
     PERMISSION_BITS, Properties, Result,
@@ -44,8 +44,7 @@ const SPOOL_NAME_BYTES: usize = 16;
 // Types
 
 pub struct ScpFileSystem {
-    target: SshTarget,
-    connection: AsyncMutex<Arc<SshLink>>,
+    connection: Reconnecting<SshLink>,
     label: String,
     hashes: OnceCell<Vec<HashAlgorithm>>,
 }
@@ -82,30 +81,10 @@ impl ScpFileSystem {
         )
         .await?;
         Ok(Self {
-            target,
-            connection: AsyncMutex::new(Arc::new(link)),
+            connection: Reconnecting::new(target, link),
             label: params.label(),
             hashes: OnceCell::new(),
         })
-    }
-
-    async fn current(&self) -> Result<Arc<SshLink>> {
-        let mut slot = self.connection.lock().await;
-        if slot.is_closed() {
-            if !auto_reconnect() {
-                return Err(self.target.closed_error());
-            }
-            *slot = Arc::new(self.target.reconnect().await?);
-        }
-        Ok(Arc::clone(&slot))
-    }
-
-    async fn reconnect(&self, stale: &Arc<SshLink>) -> Result<Arc<SshLink>> {
-        let mut slot = self.connection.lock().await;
-        if Arc::ptr_eq(&slot, stale) {
-            *slot = Arc::new(self.target.reconnect().await?);
-        }
-        Ok(Arc::clone(&slot))
     }
 
     async fn run<T, F, Fut>(&self, operation: F) -> Result<T>
@@ -113,18 +92,11 @@ impl ScpFileSystem {
         F: Fn(Arc<SshLink>) -> Fut,
         Fut: Future<Output = Result<T>>,
     {
-        let link = self.current().await?;
-        match operation(Arc::clone(&link)).await {
-            Err(error) if error.kind() == ErrorKind::ConnectionFailed && auto_reconnect() => {
-                let link = self.reconnect(&link).await?;
-                operation(link).await
-            }
-            result => result,
-        }
+        self.connection.run(operation).await
     }
 
     fn host(&self) -> String {
-        self.target.params.host.clone()
+        self.connection.target().params.host.clone()
     }
 
     async fn command(&self, command: String, path: &str) -> Result<CommandOutput> {
@@ -372,7 +344,7 @@ impl FileSystem for ScpFileSystem {
     }
 
     fn url(&self, path: &str) -> Option<String> {
-        Some(self.target.params.url(path))
+        Some(self.connection.target().params.url(path))
     }
 
     fn can_read_from_offset(&self) -> bool {
@@ -510,7 +482,7 @@ impl FileSystem for ScpFileSystem {
             if offset > 0 {
                 return Err(no_resume(&path));
             }
-            let link = self.current().await?;
+            let link = self.connection.current().await?;
             let spool = SpoolUpload::create(link, &path, self.host()).await?;
             Ok(Box::new(spool) as Writer)
         })
@@ -579,7 +551,7 @@ impl FileSystem for ScpFileSystem {
 
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
-            let link = Arc::clone(&*self.connection.lock().await);
+            let link = self.connection.latest().await;
             link.disconnect().await;
         })
     }
