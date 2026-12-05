@@ -339,6 +339,8 @@ pub struct Hoplix {
     pub sites: SiteList,
     pub(crate) known_sites: KnownSites,
     pub(crate) unreadable_files: HashSet<&'static str>,
+    pub(crate) editor_unsaved: bool,
+    pub(crate) settings_save_failed: bool,
     pub site_selection: Option<SiteSelection>,
     pub site_form: Option<SiteForm>,
     pub secret_backend: SecretBackend,
@@ -607,7 +609,8 @@ impl Hoplix {
     }
 
     pub(crate) fn load(config_dir: Option<PathBuf>, services: Services) -> (Self, Task<Message>) {
-        let settings = Settings::load(config_dir.as_deref());
+        let read = Settings::read(config_dir.as_deref());
+        let settings = read.as_ref().map(Settings::clone).unwrap_or_default();
         let languages = i18n::available_languages();
         let strings = i18n::load(&i18n::resolve(settings.language.as_deref(), &languages));
         let mut app = Self::with_settings(settings, config_dir);
@@ -616,6 +619,9 @@ impl Hoplix {
         app.apply_transfer_settings();
         app.languages = languages;
         app.strings = strings;
+        if let Err(error) = read {
+            app.loaded::<()>(crate::settings::FILE_NAME, Err(error));
+        }
         if let Some(directory) = app.config_dir.clone() {
             let sites = SiteList::load(&directory);
             app.sites = app.loaded(SITES_FILE, sites);
@@ -662,6 +668,8 @@ impl Hoplix {
             sites: SiteList::default(),
             known_sites: KnownSites::default(),
             unreadable_files: HashSet::new(),
+            editor_unsaved: false,
+            settings_save_failed: false,
             site_selection: None,
             site_form: None,
             secret_backend,
@@ -755,6 +763,9 @@ impl Hoplix {
         let page = self.page;
         let notice = self.notice.clone();
         let task = self.handle(message);
+        if page == Page::Settings && self.page != page {
+            self.save_pending_settings();
+        }
         if self.page != page && self.notice == notice {
             self.notice = None;
         }
@@ -911,6 +922,7 @@ impl Hoplix {
             Message::WindowSettled(change, normal) => self.settle_window(change, normal),
             Message::WindowClosing(id, maximized) => {
                 self.window.maximized = maximized;
+                self.save_pending_settings();
                 self.save_session();
                 self.persist(true);
                 self.remove_edit_folder();
@@ -1116,13 +1128,33 @@ impl Hoplix {
     // Settings
 
     pub(crate) fn save_settings(&mut self) {
+        self.editor_unsaved = false;
+        if self.refuse_unreadable(crate::settings::FILE_NAME) {
+            return;
+        }
         let Some(directory) = &self.config_dir else {
             return;
         };
-        self.notice = self.settings.save(directory).err().map(|error| {
-            self.strings
-                .format("settings.save_failed", &[("detail", &error.to_string())])
-        });
+        match self.settings.save(directory) {
+            Ok(()) if self.settings_save_failed => {
+                self.settings_save_failed = false;
+                self.notice = None;
+            }
+            Ok(()) => {}
+            Err(error) => {
+                self.settings_save_failed = true;
+                self.notice = Some(
+                    self.strings
+                        .format("settings.save_failed", &[("detail", &error.to_string())]),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn save_pending_settings(&mut self) {
+        if self.editor_unsaved {
+            self.save_settings();
+        }
     }
 }
 
