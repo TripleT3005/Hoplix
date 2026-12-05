@@ -317,6 +317,7 @@ sites.exchange.newer = The file was made by a newer version of Hoplix. Update Ho
 sites.exchange.wrong_password = The password is wrong.
 sites.exchange.damaged = The file is damaged or was changed.
 sites.exchange.encryption = The file could not be encrypted.
+sites.exchange.too_costly = The file asks for an unusually slow password check and was not opened. It was probably not made by Hoplix.
 sites.export.title = Export sites
 sites.export.text = Save sites to a file, for example to move them to another computer.
 sites.export.all = All sites ({count})
