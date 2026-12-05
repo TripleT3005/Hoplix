@@ -10,7 +10,7 @@ use ring::pbkdf2;
 use ring::rand::{self, SystemRandom};
 
 use crate::key_value::{self, from_hex, to_hex};
-use crate::sites::write_atomically;
+use crate::storage::write_atomically;
 use crate::{Error, ErrorKind, Result};
 
 // Constants

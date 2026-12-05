@@ -19,6 +19,11 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - If the saved sites, bookmarks, recent connections, transfer history or unfinished transfers could not be read at startup, for example because another program locked the file, Hoplix replaced them with an empty list on the next save, and unlocking the saved passwords with the master password deleted those of all sites. Hoplix now leaves such a file untouched until the next start and says so.
 - Sites added with `hoplix-cli` while the app is open are no longer lost when the app saves its sites, and their passwords saved in `secrets.vault` are kept.
 - If changing the master password failed while saving, `secrets.vault` could afterwards be saved with the new password although the change was reported as failed. The old password now stays valid.
+- Settings, sites, bookmarks, saved passwords and the other lists Hoplix keeps are written to disk completely before they replace the previous version, so a power failure or crash right after saving no longer leaves an empty or partly written file.
+
+#### Security
+
+- Linux: settings, sites, bookmarks, recent connections, the transfer lists, the encrypted `secrets.vault` and exported site lists are now saved readable only by your user account.
 
 ### Deutsch
 
@@ -33,6 +38,11 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Konnten die gespeicherten Server, Lesezeichen, letzten Verbindungen, der Übertragungsverlauf oder die unfertigen Übertragungen beim Start nicht gelesen werden, etwa weil ein anderes Programm die Datei gesperrt hatte, ersetzte Hoplix sie beim nächsten Speichern durch eine leere Liste, und das Entsperren der gespeicherten Passwörter mit dem Master-Passwort löschte die Passwörter aller Server. Hoplix lässt eine solche Datei jetzt bis zum nächsten Start unverändert und weist darauf hin.
 - Server, die mit `hoplix-cli` hinzugefügt werden, während die App geöffnet ist, gehen nicht mehr verloren, wenn die App ihre Server speichert, und ihre in `secrets.vault` gespeicherten Passwörter bleiben erhalten.
 - Scheiterte das Ändern des Master-Passworts beim Speichern, konnte `secrets.vault` danach mit dem neuen Passwort gespeichert werden, obwohl die Änderung als gescheitert gemeldet wurde. Das alte Passwort bleibt jetzt gültig.
+- Einstellungen, Server, Lesezeichen, gespeicherte Passwörter und die übrigen Listen von Hoplix werden vollständig auf den Datenträger geschrieben, bevor sie die vorherige Fassung ersetzen. Ein Stromausfall oder Absturz direkt nach dem Speichern hinterlässt so keine leere oder halb geschriebene Datei mehr.
+
+#### Sicherheit
+
+- Linux: Einstellungen, Server, Lesezeichen, letzte Verbindungen, die Übertragungslisten, die verschlüsselte `secrets.vault` und exportierte Serverlisten werden jetzt nur für dein Benutzerkonto lesbar gespeichert.
 
 ## [0.7.5] - 2026-12-04
 

@@ -10,7 +10,7 @@ use crate::preview::DEFAULT_LIMIT_MIB;
 use crate::shortcuts::{self, Keymap};
 use hoplix_core::{
     ChecksumMode, DEFAULT_HISTORY_LIMIT, DEFAULT_PARALLELISM, DEFAULT_RETRIES, DEFAULT_RETRY_DELAY,
-    MAX_HISTORY_LIMIT, RetryPolicy, SpeedLimits, key_value,
+    MAX_HISTORY_LIMIT, RetryPolicy, SpeedLimits, key_value, write_atomically,
 };
 
 // Constants
@@ -462,10 +462,7 @@ impl Settings {
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {
-        fs::create_dir_all(directory)?;
-        let temporary = directory.join(format!("{FILE_NAME}.tmp"));
-        fs::write(&temporary, self.to_text())?;
-        fs::rename(temporary, directory.join(FILE_NAME))
+        write_atomically(&directory.join(FILE_NAME), self.to_text().as_bytes())
     }
 }
 
