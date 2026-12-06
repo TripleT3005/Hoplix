@@ -20,6 +20,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch`: the summary when it stops also counts the files it skipped because the server has them under a name that differs only in upper and lower case. `hoplix-cli help` and the command line documentation now describe this skipping for `get`, `put`, `cp`, `sync` and `watch`.
 - FTP: when a server refuses a file for lack of space, the error message now also shows the server's reply, so you can tell a full disk from an exceeded quota.
 - Replacing many existing files needs fewer requests: the check for another spelling asks a server that tells upper and lower case apart once per folder instead of once per file, and stays fast in folders with many thousand files. Batch renaming only in upper and lower case on a server that ignores case lists the folder once instead of once per file.
+- Batch renaming: the preview keeps up with typing when the search text starts with `*`, such as `* (1)`. With many thousand files the window no longer stalls on every key press.
 
 #### Removed
 
@@ -115,6 +116,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch`: Die Zusammenfassung beim Beenden zählt auch die Dateien, die übersprungen wurden, weil der Server sie unter einem Namen hat, der sich nur in Groß- und Kleinschreibung unterscheidet. `hoplix-cli help` und die Dokumentation der Kommandozeile beschreiben dieses Überspringen jetzt für `get`, `put`, `cp`, `sync` und `watch`.
 - FTP: Lehnt ein Server eine Datei wegen fehlenden Platzes ab, zeigt die Fehlermeldung jetzt auch die Antwort des Servers, sodass man eine volle Festplatte von einer überschrittenen Quota unterscheiden kann.
 - Das Ersetzen vieler vorhandener Dateien braucht weniger Anfragen: Die Prüfung auf eine andere Schreibweise fragt einen Server, der Groß- und Kleinschreibung unterscheidet, einmal pro Ordner statt einmal pro Datei und bleibt auch in Ordnern mit vielen Tausend Dateien schnell. Mehrere umbenennen nur in Groß- und Kleinschreibung listet auf einem Server, der sie nicht unterscheidet, den Ordner einmal statt einmal pro Datei.
+- Stapel-Umbenennen: Die Vorschau folgt der Eingabe auch dann flüssig, wenn der Suchtext mit `*` beginnt, etwa `* (1)`. Bei vielen tausend Dateien stockt das Fenster nicht mehr bei jedem Tastendruck.
 
 #### Entfernt
 
