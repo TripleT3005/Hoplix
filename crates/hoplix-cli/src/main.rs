@@ -196,9 +196,9 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
         ErrorKind::ChecksumMismatch => {
             format!("the checksum of the copy does not match the original: {detail}")
         }
-        ErrorKind::InsufficientStorage => format!(
-            "the server refused the file: it is too large or there is not enough space: {detail}"
-        ),
+        ErrorKind::InsufficientStorage => {
+            format!("the file does not fit: it is too large or there is not enough space: {detail}")
+        }
         ErrorKind::InvalidName => format!("skipped, the name is not allowed here: {detail}"),
         ErrorKind::Unsupported => format!("not supported here: {detail}"),
         ErrorKind::Other => detail.to_string(),
