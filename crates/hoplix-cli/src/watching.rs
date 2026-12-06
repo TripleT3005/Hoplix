@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use hoplix_core::{
     ConflictPolicy, DEFAULT_PARALLELISM, JobId, JobOptions, JobStatus, LocalFileSystem, Pattern,
     SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, TransferEvent, TransferQueue,
-    WatchChange, WatchOptions, Watcher,
+    WatchChange, WatchOptions, Watcher, shown_name,
 };
 
 use crate::arguments::Options;
@@ -99,6 +99,14 @@ pub(crate) fn check_local_folder(local: &str) -> Result<(), String> {
     }
 }
 
+fn start_line(local: &str, remote: &str, interval: Duration) -> String {
+    format!(
+        "watching {local} for {} every {} s, press Ctrl+C to stop",
+        shown_name(remote),
+        interval.as_secs()
+    )
+}
+
 pub(crate) async fn watch(
     local: &str,
     target: &Opened,
@@ -124,10 +132,7 @@ pub(crate) async fn watch(
         .file_system
         .url(&remote.path)
         .unwrap_or_else(|| remote.path.clone());
-    println!(
-        "watching {local} for {name} every {} s, press Ctrl+C to stop",
-        interval.as_secs()
-    );
+    println!("{}", start_line(local, &name, interval));
     let queue = queue_for(target.max_transfers.unwrap_or(DEFAULT_PARALLELISM), options);
     let mut events = queue.subscribe();
     let driver = tokio::spawn(queue.clone().drive());
@@ -300,6 +305,18 @@ mod tests {
         assert_eq!(
             check_local_folder(&missing),
             Err(format!("{missing} is not a folder"))
+        );
+    }
+
+    #[test]
+    fn the_start_line_masks_the_server_folder() {
+        assert_eq!(
+            start_line(
+                "backup",
+                "sftp://demo@files.example.test/home\u{1b}[2J",
+                Duration::from_secs(5)
+            ),
+            r"watching backup for sftp://demo@files.example.test/home\u{1b}[2J every 5 s, press Ctrl+C to stop"
         );
     }
 

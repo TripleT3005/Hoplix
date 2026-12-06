@@ -381,6 +381,19 @@ fn unknown_paths_show_an_error_and_keep_the_listing() {
 }
 
 #[test]
+fn quoted_paths_in_the_path_field_list_the_folder() {
+    let mut harness = with_files("quoted-path", &["docs/inner.txt", "a.txt"]);
+    let id = harness.tab().id;
+    let input = harness.input_bounds(&crate::ui::path_input_id(id));
+    let target = text_of(&harness.root.data().join("docs"));
+    harness.fill_at(input.center(), &format!(" \"{target}\" "));
+    harness.key(Named::Enter);
+    assert_eq!(harness.tab().state, LoadState::Ready);
+    assert_eq!(harness.tab().path, target);
+    assert_eq!(harness.names(), ["inner.txt"]);
+}
+
+#[test]
 fn enter_confirms_the_delete_dialog() {
     let mut harness = with_files("delete-enter", &["a.txt", "b.txt"]);
     harness.click("b.txt");

@@ -910,3 +910,56 @@ fn server_names_are_printed_without_control_characters() {
         ]
     );
 }
+
+#[test]
+fn copied_lines_mask_the_target() {
+    let job = JobSnapshot {
+        target_path: "dir\u{1b}x".to_string(),
+        ..finished(1000, 400, 0)
+    };
+    assert_eq!(
+        crate::transfers::copied_to_line(&job),
+        r"1 file(s), 600 bytes copied to dir\u{1b}x"
+    );
+    assert_eq!(
+        completed_line(&job),
+        r"1 file(s), 600 bytes copied to dir\u{1b}x (resumed after 400 bytes that were already there)"
+    );
+}
+
+#[test]
+fn server_paths_in_messages_are_masked() {
+    let opened = |path: &str| Opened {
+        file_system: Arc::new(Spellings),
+        path: path.to_string(),
+        max_transfers: None,
+    };
+    let options = Options::default();
+    assert_eq!(
+        block_on(transfer(
+            &opened("/home\u{1b}[2J"),
+            &opened("/backup"),
+            false,
+            &options
+        )),
+        Err(r"/home\u{1b}[2J is a folder: add -r to copy it".to_string())
+    );
+    assert_eq!(
+        block_on(transfer(
+            &opened("/home"),
+            &opened("/backup\u{7}/Report.txt"),
+            true,
+            &options
+        )),
+        Err(r"/backup\u{7}/Report.txt is a file, not a folder".to_string())
+    );
+    assert_eq!(
+        block_on(folder(&opened("/backup\u{7}/Report.txt"))).map(|_| ()),
+        Err(r"/backup\u{7}/Report.txt is not a folder".to_string())
+    );
+    let endpoint = SyncEndpoint::new(Arc::new(Spellings), "/home\u{9b}2K".to_string());
+    assert_eq!(
+        crate::sync::times_note(&endpoint),
+        r"/home\u{9b}2K cannot keep modification times; files that are newer there are compared by size"
+    );
+}

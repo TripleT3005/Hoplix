@@ -31,12 +31,18 @@ pub(crate) async fn transfer(
         .await
         .map_err(describe)?;
     if entry.is_directory() && !recursive {
-        return Err(format!("{} is a folder: add -r to copy it", source.path));
+        return Err(format!(
+            "{} is a folder: add -r to copy it",
+            shown_name(&source.path)
+        ));
     }
     let (directory, name) = match target.file_system.metadata(&target.path).await {
         Ok(existing) if existing.is_directory() => (target.path.clone(), None),
         Ok(_) if entry.is_directory() => {
-            return Err(format!("{} is a file, not a folder", target.path));
+            return Err(format!(
+                "{} is a file, not a folder",
+                shown_name(&target.path)
+            ));
         }
         Ok(_) => split(target),
         Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -121,12 +127,7 @@ pub(crate) async fn transfer(
                 for path in &job.rejected {
                     warn_skipped(path);
                 }
-                println!(
-                    "{} file(s), {} bytes copied to {}",
-                    job.files_done - job.skipped,
-                    job.transferred,
-                    job.target_path
-                );
+                println!("{}", copied_to_line(&job));
                 break Err(skipped_summary(job.rejected.len()));
             }
             JobStatus::Failed(error) => {
@@ -323,26 +324,29 @@ fn split(target: &Opened) -> (String, Option<String>) {
     (directory, Some(name))
 }
 
+pub(crate) fn copied_to_line(job: &JobSnapshot) -> String {
+    format!(
+        "{} file(s), {} bytes copied to {}",
+        job.files_done - job.skipped,
+        job.transferred.saturating_sub(job.existing_bytes),
+        shown_name(&job.target_path)
+    )
+}
+
 pub(crate) fn completed_line(job: &JobSnapshot) -> String {
-    let copied = job.files_done - job.skipped;
-    let bytes = job.transferred.saturating_sub(job.existing_bytes);
+    let copied = copied_to_line(job);
     if job.skipped > 0 {
         format!(
-            "{copied} file(s), {bytes} bytes copied to {}, {} skipped because they already exist",
-            shown_name(&job.target_path),
+            "{copied}, {} skipped because they already exist",
             job.skipped
         )
     } else if job.existing_bytes > 0 {
         format!(
-            "{copied} file(s), {bytes} bytes copied to {} (resumed after {} bytes that were already there)",
-            shown_name(&job.target_path),
+            "{copied} (resumed after {} bytes that were already there)",
             job.existing_bytes
         )
     } else {
-        format!(
-            "{copied} file(s), {bytes} bytes copied to {}",
-            shown_name(&job.target_path)
-        )
+        copied
     }
 }
 
