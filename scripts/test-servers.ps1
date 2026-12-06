@@ -52,7 +52,7 @@ $volumes = @{
 }
 
 $portDescriptions = @{
-    'servers'          = 'SFTP/SCP 2222, keyboard-interactive 2223 (key + code) and 2224 (password + code), FTP/FTPES 2221, FTPS 2990, passive 40000-40019, WebDAV 2280 (HTTP) and 2443 (HTTPS), S3 (moto) 2900'
+    'servers'          = 'SFTP 2222, keyboard-interactive 2223 (key + code) and 2224 (password + code), FTP/FTPES 2221, FTPS 2990, passive 40000-40019, WebDAV 2280 (HTTP) and 2443 (HTTPS), S3 (moto) 2900'
     'nextcloud-apache' = 'Nextcloud with Apache 2380 (HTTP) and 2381 (HTTPS)'
     'nextcloud-nginx'  = 'Nextcloud with nginx and PHP-FPM 2382 (HTTP) and 2383 (HTTPS)'
     's3'               = 'S3 (Garage) 2910'

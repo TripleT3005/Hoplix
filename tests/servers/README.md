@@ -4,7 +4,7 @@ Docker containers with every server the ignored integration tests and manual tes
 
 | Service | Container | Profile | What it is |
 | --- | --- | --- | --- |
-| `servers` | `hoplix-test-servers` | `servers` | Built from [Dockerfile](Dockerfile) on `debian:13` with Debian packages only: OpenSSH (SFTP, SCP, keyboard-interactive with TOTP through `libpam-google-authenticator`), vsftpd (FTP, FTPES, FTPS), Apache with `mod_dav` (WebDAV over HTTP and HTTPS) and moto (S3) |
+| `servers` | `hoplix-test-servers` | `servers` | Built from [Dockerfile](Dockerfile) on `debian:13` with Debian packages only: OpenSSH (SFTP, keyboard-interactive with TOTP through `libpam-google-authenticator`), vsftpd (FTP, FTPES, FTPS), Apache with `mod_dav` (WebDAV over HTTP and HTTPS) and moto (S3) |
 | `nextcloud-apache` | `hoplix-test-nextcloud` | `nextcloud`, `nextcloud-apache` | `nextcloud:stable-apache` with SQLite and HTTPS |
 | `nextcloud-fpm` | `hoplix-test-nextcloud-fpm` | `nextcloud`, `nextcloud-nginx` | `nextcloud:stable-fpm` with SQLite |
 | `nextcloud-nginx` | `hoplix-test-nextcloud-nginx` | `nextcloud`, `nextcloud-nginx` | `nginx:stable` in front of `nextcloud-fpm`, configured like the [official Nextcloud example](https://docs.nextcloud.com/server/latest/admin_manual/installation/nginx.html) |
@@ -21,7 +21,7 @@ Run the helper from the repository root in Windows PowerShell:
 ```powershell
 .\scripts\test-servers.ps1 start     # build the image if needed, create and start the servers container
 .\scripts\test-servers.ps1 env       # set the variables of all existing test.env files in this session
-cargo test -p hoplix-core --test sftp --test scp --test keyboard_interactive --test ftp --test restore -- --ignored --test-threads=1
+cargo test -p hoplix-core --test sftp --test keyboard_interactive --test ftp --test restore -- --ignored --test-threads=1
 .\scripts\test-servers.ps1 stop      # stop the container, it is kept for the next start
 ```
 
@@ -54,7 +54,7 @@ All ports are published on `127.0.0.1` only. The ports of `servers` use the same
 
 | Port | Server |
 | --- | --- |
-| 2222 | SFTP and SCP, password or key (`demo`) |
+| 2222 | SFTP, password or key (`demo`) |
 | 2223 | SSH with key, then a one-time code by keyboard-interactive |
 | 2224 | SSH with password and one-time code by keyboard-interactive |
 | 2221 | FTP and FTPES (explicit TLS, optional) |

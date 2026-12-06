@@ -456,6 +456,16 @@ impl Harness {
         self.click_at(target.center());
     }
 
+    /// Clicks the last match, which belongs to an open dialog when the page behind it shows
+    /// the same text.
+    pub fn click_topmost(&mut self, text: &str) {
+        let bounds = self.find_all(text);
+        let target = bounds
+            .last()
+            .unwrap_or_else(|| panic!("{text:?} not found in {:?}", self.texts()));
+        self.click_at(target.center());
+    }
+
     pub fn click_with(&mut self, text: &str, modifiers: Modifiers) {
         let position = self.center(text);
         self.move_to(position);

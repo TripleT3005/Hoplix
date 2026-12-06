@@ -360,14 +360,28 @@ pub async fn install_public_key(
         write_remote(file_system, &path, size, added.as_bytes(), false).await?;
     } else {
         let copy = file_system.join(&folder, AUTHORIZED_KEYS_BACKUP);
-        write_remote(file_system, &copy, 0, current.as_bytes(), false).await?;
-        backup = Some(copy);
+        // A backup left by an earlier attempt may hold the only intact copy of the keys, while
+        // `current` may be the cut-short file; it must not be overwritten.
+        match file_system.metadata(&copy).await {
+            Ok(_) => return Err(earlier_backup(&path, &copy)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        if let Err(error) = write_remote(file_system, &copy, 0, current.as_bytes(), false).await {
+            let _ = file_system.remove_file(&copy).await;
+            return Err(error);
+        }
         let contents = format!("{current}{added}");
         let rewritten = rewrite_remote(file_system, &path, contents.as_bytes(), entry.permissions);
         if let Err(error) = rewritten.await {
-            let _ = write_remote(file_system, &path, 0, current.as_bytes(), false).await;
-            return Err(not_added(&path, backup.as_deref(), Some(&error)));
+            let restored = write_remote(file_system, &path, 0, current.as_bytes(), false).await;
+            if restored.is_ok() {
+                let _ = file_system.remove_file(&copy).await;
+                return Err(not_added(&path, None, Some(&error)));
+            }
+            return Err(not_added(&path, Some(&copy), Some(&error)));
         }
+        backup = Some(copy);
     }
     let added = read_remote(file_system, &path)
         .await
@@ -403,6 +417,16 @@ fn not_added(path: &str, backup: Option<&str>, cause: Option<&Error>) -> Error {
         message.push_str(&format!("; the previous contents are kept in {backup}"));
     }
     Error::new(ErrorKind::Other, message)
+}
+
+fn earlier_backup(path: &str, backup: &str) -> Error {
+    Error::new(
+        ErrorKind::Other,
+        format!(
+            "{path}: the key could not be added; {backup} from an earlier attempt may hold the \
+             only complete copy of the keys, check it and remove it first"
+        ),
+    )
 }
 
 async fn read_remote(file_system: &dyn FileSystem, path: &str) -> Result<String> {
@@ -453,6 +477,8 @@ async fn write_remote(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::LocalFileSystem;
     use crate::test_support::test_password;
@@ -463,7 +489,7 @@ mod tests {
     struct Home {
         root: PathBuf,
         append: bool,
-        broken: bool,
+        failing_writes: AtomicUsize,
     }
 
     impl FileSystem for Home {
@@ -509,7 +535,9 @@ mod tests {
             path: &str,
             offset: u64,
         ) -> crate::BoxFuture<'_, Result<crate::Writer>> {
-            if self.broken && path.ends_with(AUTHORIZED_KEYS) {
+            let failing = self.failing_writes.load(Ordering::SeqCst);
+            if failing > 0 && path.ends_with(AUTHORIZED_KEYS) {
+                self.failing_writes.store(failing - 1, Ordering::SeqCst);
                 let path = path.to_string();
                 return Box::pin(async move { Err(Error::new(ErrorKind::ConnectionFailed, path)) });
             }
@@ -721,7 +749,7 @@ mod tests {
         let home = Home {
             root: root.clone(),
             append: true,
-            broken: false,
+            failing_writes: AtomicUsize::new(0),
         };
         let key = sample_key();
         assert_eq!(
@@ -767,7 +795,7 @@ mod tests {
             let home = Home {
                 root: root.clone(),
                 append,
-                broken: false,
+                failing_writes: AtomicUsize::new(0),
             };
             let key = sample_key();
             assert_eq!(
@@ -793,7 +821,7 @@ mod tests {
         let home = Home {
             root: root.clone(),
             append: false,
-            broken: true,
+            failing_writes: AtomicUsize::new(usize::MAX),
         };
 
         let error = block_on(install_public_key(&home, &sample_key())).expect_err("installed");
@@ -804,6 +832,38 @@ mod tests {
             backup.display()
         )));
         assert_eq!(fs::read_to_string(&backup).expect("reading failed"), other);
+
+        let cut_short = "ssh-ed25519 AAAAC3Nza";
+        fs::write(&file, cut_short).expect("writing failed");
+        let error = block_on(install_public_key(&home, &sample_key())).expect_err("installed");
+
+        assert!(error.to_string().contains("from an earlier attempt"));
+        assert_eq!(fs::read_to_string(&backup).expect("reading failed"), other);
+        assert_eq!(
+            fs::read_to_string(&file).expect("reading failed"),
+            cut_short
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_restored_file_needs_no_backup() {
+        let root = folder("install-restored");
+        fs::create_dir_all(root.join(".ssh")).expect("creating failed");
+        let file = root.join(".ssh").join(AUTHORIZED_KEYS);
+        let other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINvMother demo@other\n";
+        fs::write(&file, other).expect("writing failed");
+        let home = Home {
+            root: root.clone(),
+            append: false,
+            failing_writes: AtomicUsize::new(1),
+        };
+
+        let error = block_on(install_public_key(&home, &sample_key())).expect_err("installed");
+
+        assert!(!error.to_string().contains("previous contents are kept"));
+        assert!(!root.join(".ssh").join(AUTHORIZED_KEYS_BACKUP).exists());
+        assert_eq!(fs::read_to_string(&file).expect("reading failed"), other);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -814,7 +874,7 @@ mod tests {
         let home = Home {
             root: root.clone(),
             append: true,
-            broken: false,
+            failing_writes: AtomicUsize::new(0),
         };
         let error = block_on(install_public_key(&home, &sample_key())).expect_err("installed");
         assert_eq!(error.kind(), ErrorKind::NotADirectory);

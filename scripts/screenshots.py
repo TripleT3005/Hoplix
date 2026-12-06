@@ -76,7 +76,7 @@ MANAGER_SITES = [
     {"en": "Shared documents", "de": "Gemeinsame Dokumente", "folder": "project", "protocol": "davs", "host": "dav.example.test", "port": 443, "user": "demo"},
     {"en": "Home NAS", "de": "NAS zu Hause", "folder": "private", "protocol": "sftp", "host": "nas.example.test", "port": 22, "user": "demo", "auth": "agent"},
     {"en": "Photo backup", "de": "Fotosicherung", "folder": "private", "protocol": "s3", "host": "storage.example.test", "port": 443, "user": "DEMOACCESSKEY", "bucket": "photos"},
-    {"en": "Build server", "de": "Build-Server", "folder": "work", "protocol": "scp", "host": "build.example.test", "port": 22, "user": "deploy", "auth": "key"},
+    {"en": "Build server", "de": "Build-Server", "folder": "work", "protocol": "sftp", "host": "build.example.test", "port": 22, "user": "deploy", "auth": "key"},
     {"en": "Intranet files", "de": "Intranet-Dateien", "folder": "work", "protocol": "davs", "host": "intranet.example.test", "port": 443, "user": "demo"},
     {"en": "Legacy archive", "de": "Altes Archiv", "folder": "work", "protocol": "ftps", "host": "archive.example.test", "port": 990, "user": "demo"},
 ]
