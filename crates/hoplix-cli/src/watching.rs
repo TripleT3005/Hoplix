@@ -141,7 +141,7 @@ pub(crate) async fn watch(
             }
         }
     }
-    let (mut uploaded, mut failed) = (0usize, 0usize);
+    let (mut uploaded, mut skipped, mut failed) = (0usize, 0usize, 0usize);
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     crate::prompt::caller_handles_interrupt();
@@ -192,6 +192,7 @@ pub(crate) async fn watch(
                         match &job.status {
                             JobStatus::Completed if job.skipped > 0 => {
                                 let path = finish_upload(&queue, &mut jobs, job.id);
+                                skipped += 1;
                                 println!("skipped   {path}");
                             }
                             JobStatus::Completed => {
@@ -238,7 +239,10 @@ pub(crate) async fn watch(
     for path in &unfinished {
         eprintln!("aborted   {path}");
     }
-    println!("{}", watch_summary(uploaded, failed, unfinished.len()));
+    println!(
+        "{}",
+        watch_summary(uploaded, skipped, failed, unfinished.len())
+    );
     result.and_then(|()| match unfinished.len() {
         0 => Ok(()),
         count => Err(format!("stopped with {count} upload(s) unfinished")),
@@ -269,13 +273,16 @@ fn unfinished_uploads(jobs: HashMap<JobId, String>) -> Vec<String> {
     paths
 }
 
-fn watch_summary(uploaded: usize, failed: usize, aborted: usize) -> String {
-    let summary = format!("{uploaded} file(s) uploaded, {failed} failed");
-    if aborted == 0 {
-        summary
-    } else {
-        format!("{summary}, {aborted} aborted")
+fn watch_summary(uploaded: usize, skipped: usize, failed: usize, aborted: usize) -> String {
+    let mut summary = format!("{uploaded} file(s) uploaded");
+    if skipped > 0 {
+        summary.push_str(&format!(", {skipped} skipped"));
     }
+    summary.push_str(&format!(", {failed} failed"));
+    if aborted > 0 {
+        summary.push_str(&format!(", {aborted} aborted"));
+    }
+    summary
 }
 
 // Tests
@@ -491,11 +498,15 @@ mod tests {
     }
 
     #[test]
-    fn summary_mentions_aborted_uploads_only_when_there_are_some() {
-        assert_eq!(watch_summary(4, 1, 0), "4 file(s) uploaded, 1 failed");
+    fn summary_mentions_skipped_and_aborted_uploads_only_when_there_are_some() {
+        assert_eq!(watch_summary(4, 0, 1, 0), "4 file(s) uploaded, 1 failed");
         assert_eq!(
-            watch_summary(4, 1, 2),
+            watch_summary(4, 0, 1, 2),
             "4 file(s) uploaded, 1 failed, 2 aborted"
+        );
+        assert_eq!(
+            watch_summary(4, 3, 1, 2),
+            "4 file(s) uploaded, 3 skipped, 1 failed, 2 aborted"
         );
     }
 }

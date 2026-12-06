@@ -113,7 +113,7 @@ impl SecretSlot {
 
 // Vault access
 
-pub async fn create_vault(directory: PathBuf, password: String) -> Result<Vault> {
+pub(crate) async fn create_vault(directory: PathBuf, password: String) -> Result<Vault> {
     tokio::task::spawn_blocking(move || Vault::create(&directory, &password))
         .await
         .map_err(|error| Error::new(ErrorKind::Other, error.to_string()))?
@@ -133,7 +133,7 @@ pub async fn change_master_password(mut vault: Vault, password: String) -> Resul
 
 // Moving secrets
 
-pub async fn move_to_vault(
+pub(crate) async fn move_to_vault(
     keyring: &Keyring,
     mut vault: Vault,
     names: &[String],

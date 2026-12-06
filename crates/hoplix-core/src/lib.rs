@@ -103,8 +103,8 @@ pub use route::{
 pub use search::{NameFilter, Search, SearchBatch, SearchHit, Visited, Walk};
 pub use secrets::{
     DEFAULT_ITERATIONS, Keyring, Moved, SecretBackend, SecretSlot, VAULT_FILE, Vault,
-    change_master_password, create_vault, create_vault_from_keyring, jump_secret_name,
-    move_to_keyring, move_to_vault, proxy_secret_name, secret_name, site_id_of, unlock_vault,
+    change_master_password, create_vault_from_keyring, jump_secret_name, move_to_keyring,
+    proxy_secret_name, secret_name, site_id_of, unlock_vault,
 };
 pub use sftp::SftpFileSystem;
 pub use site_export::{

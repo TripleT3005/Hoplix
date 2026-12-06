@@ -285,6 +285,19 @@ fn replies_map_to_error_kinds() {
         ))),
         ErrorKind::ConnectionFailed
     );
+    let detail = |error: FtpError| ftp_error(&error, "/x").detail().to_string();
+    assert_eq!(
+        detail(reply(452, "Quota exceeded")),
+        "/x (452 Quota exceeded)"
+    );
+    assert_eq!(
+        detail(FtpError::UnexpectedResponse(Response::new(
+            Status::from(552),
+            Vec::new()
+        ))),
+        "/x"
+    );
+    assert_eq!(detail(reply(550, "No such file or directory")), "/x");
 }
 // Transfers
 
@@ -453,7 +466,10 @@ async fn full_servers_are_reported_as_out_of_space() {
         panic!("upload succeeded");
     };
     assert_eq!(error.kind(), ErrorKind::InsufficientStorage, "{error}");
-    assert_eq!(error.detail(), "/upload-0.bin");
+    assert_eq!(
+        error.detail(),
+        "/upload-0.bin (552 Exceeded storage allocation.)"
+    );
 }
 
 // Connection options
