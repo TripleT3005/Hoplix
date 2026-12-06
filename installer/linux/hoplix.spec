@@ -3,7 +3,7 @@
 Name: hoplix
 Version: APP_VERSION
 Release: 1
-Summary: File transfer client for SFTP, FTP(S), WebDAV and S3
+Summary: File transfer client for SFTP, FTP(S) and WebDAV
 License: GPL-3.0-or-later
 URL: APP_URL
 Requires: libxkbcommon.so.0()(64bit)

@@ -4,7 +4,7 @@ param(
     [ValidateSet('start', 'stop', 'env', 'status', 'rebuild', 'reset')]
     [string] $Command,
 
-    [ValidateSet('servers', 'nextcloud', 'nextcloud-apache', 'nextcloud-nginx', 's3', 'desktop', 'packages', 'all')]
+    [ValidateSet('servers', 'nextcloud', 'nextcloud-apache', 'nextcloud-nginx', 'desktop', 'packages', 'all')]
     [string] $Profile = 'servers'
 )
 
@@ -18,7 +18,6 @@ $profiles = [ordered]@{
     'servers'          = @('servers')
     'nextcloud-apache' = @('nextcloud-apache')
     'nextcloud-nginx'  = @('nextcloud-fpm', 'nextcloud-nginx')
-    's3'               = @('s3')
     'desktop'          = @('desktop')
     'packages'         = @('debian12', 'debian13', 'fedora')
 }
@@ -29,7 +28,6 @@ $containers = @{
     'nextcloud-apache' = 'hoplix-test-nextcloud'
     'nextcloud-fpm'    = 'hoplix-test-nextcloud-fpm'
     'nextcloud-nginx'  = 'hoplix-test-nextcloud-nginx'
-    's3'               = 'hoplix-test-s3'
     'desktop'          = 'hoplix-test-desktop'
     'debian12'         = 'hoplix-test-debian12'
     'debian13'         = 'hoplix-test-debian13'
@@ -41,21 +39,18 @@ $stateFolders = @{
     'nextcloud-apache' = '.hoplix-test-nextcloud'
     'nextcloud-fpm'    = '.hoplix-test-nextcloud-nginx'
     'nextcloud-nginx'  = '.hoplix-test-nextcloud-nginx'
-    's3'               = '.hoplix-test-s3'
     'desktop'          = '.hoplix-test-desktop'
 }
 
 $volumes = @{
     'nextcloud-apache' = @('nextcloud-apache-data')
     'nextcloud-fpm'    = @('nextcloud-nginx-data')
-    's3'               = @('s3-meta', 's3-data')
 }
 
 $portDescriptions = @{
-    'servers'          = 'SFTP 2222, keyboard-interactive 2223 (key + code) and 2224 (password + code), FTP/FTPES 2221, FTPS 2990, passive 40000-40019, WebDAV 2280 (HTTP) and 2443 (HTTPS), S3 (moto) 2900'
+    'servers'          = 'SFTP 2222, keyboard-interactive 2223 (key + code) and 2224 (password + code), FTP/FTPES 2221, FTPS 2990, passive 40000-40019 and WebDAV 2280 (HTTP) and 2443 (HTTPS)'
     'nextcloud-apache' = 'Nextcloud with Apache 2380 (HTTP) and 2381 (HTTPS)'
     'nextcloud-nginx'  = 'Nextcloud with nginx and PHP-FPM 2382 (HTTP) and 2383 (HTTPS)'
-    's3'               = 'S3 (Garage) 2910'
     'desktop'          = 'RDP 3390'
 }
 
@@ -123,7 +118,7 @@ function Assert-NoStandaloneContainers {
 # Environment
 
 function Import-TestEnvironment {
-    $names = @('.hoplix-test-servers', '.hoplix-test-nextcloud', '.hoplix-test-nextcloud-nginx', '.hoplix-test-s3')
+    $names = @('.hoplix-test-servers', '.hoplix-test-nextcloud', '.hoplix-test-nextcloud-nginx')
     $count = 0
     $files = 0
     foreach ($name in $names) {

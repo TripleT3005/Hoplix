@@ -628,6 +628,12 @@ impl Hoplix {
             let sites = SiteList::load(&directory);
             app.sites = app.loaded(SITES_FILE, sites);
             app.known_sites = app.sites.known();
+            if !app.sites.retired.is_empty() && app.notice.is_none() {
+                app.notice = Some(app.strings.format(
+                    "storage.retired_sites",
+                    &[("count", &app.sites.retired.len().to_string())],
+                ));
+            }
         }
         app.load_recent();
         app.load_history();

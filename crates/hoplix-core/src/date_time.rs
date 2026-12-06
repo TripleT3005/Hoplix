@@ -63,20 +63,6 @@ pub(crate) fn seconds_from_utc(
 
 // Parsing
 
-pub(crate) fn parse_iso8601(text: &str) -> Option<i64> {
-    let (date, time) = text.trim().split_once('T')?;
-    let mut date_parts = date.split('-').map(|part| part.parse::<i64>().ok());
-    let year = date_parts.next()??;
-    let month = date_parts.next()??;
-    let day = date_parts.next()??;
-    if date_parts.next().is_some() {
-        return None;
-    }
-    let time = time.strip_suffix('Z').unwrap_or(time);
-    let (hour, minute, second) = parse_clock(time.split(['.', '+']).next()?)?;
-    seconds_from_utc(year, month, day, hour, minute, second)
-}
-
 pub(crate) fn parse_http_date(text: &str) -> Option<i64> {
     let mut month = None;
     let mut day = None;
@@ -130,23 +116,6 @@ mod tests {
     use super::*;
 
     const MARCH_15: i64 = 1_773_579_600;
-
-    #[test]
-    fn iso_dates_parse() {
-        assert_eq!(parse_iso8601("2026-03-15T13:00:00.000Z"), Some(MARCH_15));
-        assert_eq!(parse_iso8601("2026-03-15T13:00:00Z"), Some(MARCH_15));
-        assert_eq!(parse_iso8601("2026-03-15T13:00:00"), Some(MARCH_15));
-        for text in [
-            "",
-            "2026-13-15T13:00:00Z",
-            "2026-02-30T13:00:00Z",
-            "2026-03-15",
-            "2026-03-15T25:00:00Z",
-            "2026-03-15-01T13:00:00Z",
-        ] {
-            assert_eq!(parse_iso8601(text), None, "{text}");
-        }
-    }
 
     #[test]
     fn http_dates_parse() {

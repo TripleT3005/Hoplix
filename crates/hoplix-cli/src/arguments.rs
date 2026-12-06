@@ -13,7 +13,6 @@ pub const MAX_INTERVAL: u32 = 60;
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
 const MAX_RATE: u64 = 1_000_000 * MIB;
-const ENDPOINT_FORMAT: &str = "--endpoint needs https://host[:port] or http://host[:port]";
 const SECRET_OPTIONS: [&str; 10] = [
     "--password",
     "--from-password",
@@ -94,13 +93,6 @@ pub struct JumpTarget {
     pub port: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Endpoint {
-    pub host: String,
-    pub port: Option<u16>,
-    pub plain_http: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Options {
     pub key: Option<PathBuf>,
@@ -143,12 +135,6 @@ pub struct Options {
     pub include_passwords: bool,
     pub folder: Option<String>,
     pub depth: Option<usize>,
-    pub endpoint: Option<Endpoint>,
-    pub region: Option<String>,
-    pub path_style: bool,
-    pub access_key: Option<String>,
-    pub secret_env: Option<String>,
-    pub session_token_env: Option<String>,
     pub comment: Option<String>,
     pub overwrite: bool,
 }
@@ -160,15 +146,6 @@ pub struct Invocation {
 }
 
 impl Options {
-    pub fn sign_in_variable(&self, s3: bool) -> Option<&str> {
-        let (own, other) = if s3 {
-            (&self.secret_env, &self.password_env)
-        } else {
-            (&self.password_env, &self.secret_env)
-        };
-        own.as_deref().or(other.as_deref())
-    }
-
     pub fn for_second_target(&self) -> Self {
         let mut options = self.clone();
         if let Some(name) = &self.to_password_env {
@@ -208,7 +185,6 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     let mut command = command_from(&positional, recursive)?;
     check_keys(&mut command, &mut options)?;
     check_route(&options)?;
-    check_s3(&command, &options)?;
     check_scope(&command, &options, recursive)?;
     check_transfer_options(&command, &options)?;
     Ok(Invocation { command, options })
@@ -294,14 +270,6 @@ fn read_option(
         "--depth" => {
             let depth = number("--depth", &value("--depth")?, 1, u32::MAX)?;
             options.depth = Some(usize::try_from(depth).unwrap_or(usize::MAX));
-        }
-        "--endpoint" => options.endpoint = Some(endpoint(&value("--endpoint")?)?),
-        "--region" => options.region = Some(value("--region")?),
-        "--path-style" => options.path_style = true,
-        "--access-key" => options.access_key = Some(value("--access-key")?),
-        "--secret-env" => options.secret_env = Some(value("--secret-env")?),
-        "--session-token-env" => {
-            options.session_token_env = Some(value("--session-token-env")?);
         }
         "--comment" => options.comment = Some(value("--comment")?),
         "--overwrite" => options.overwrite = true,
@@ -507,63 +475,6 @@ fn check_route(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-fn check_s3(command: &Command, options: &Options) -> Result<(), String> {
-    let s3_options = options.endpoint.is_some()
-        || options.region.is_some()
-        || options.path_style
-        || options.access_key.is_some()
-        || options.secret_env.is_some()
-        || options.session_token_env.is_some();
-    let targets = command.targets();
-    let s3_target = targets.iter().any(|target| match target {
-        Target::Remote(remote) => remote.protocol.is_s3(),
-        Target::Site(_) => true,
-        Target::Local(_) => false,
-    });
-    if s3_options && !s3_target {
-        return Err(
-            "--endpoint, --region, --path-style, --access-key, --secret-env and --session-token-env only work with s3:// targets"
-                .to_string(),
-        );
-    }
-    let direct = targets
-        .iter()
-        .any(|target| matches!(target, Target::Remote(remote) if remote.protocol.is_s3()));
-    if direct && (options.access_key.is_none() || options.secret_env.is_none()) {
-        return Err("s3:// targets need --access-key <id> and --secret-env <name>".to_string());
-    }
-    if targets.len() < 2 && options.secret_env.is_some() && options.password_env.is_some() {
-        return Err("use only one of --secret-env and --password-env".to_string());
-    }
-    Ok(())
-}
-
-impl Command {
-    pub fn targets(&self) -> Vec<&Target> {
-        match self {
-            Self::List(target)
-            | Self::Stat(target)
-            | Self::MakeDirectory(target)
-            | Self::Remove { target, .. }
-            | Self::Chmod { target, .. }
-            | Self::Find { target, .. }
-            | Self::Rename { target, .. }
-            | Self::CopyId { target, .. } => vec![target],
-            Self::Copy { from, to, .. } | Self::Move { from, to } | Self::Sync { from, to, .. } => {
-                vec![from, to]
-            }
-            Self::Compare { left, right, .. } => vec![left, right],
-            Self::Watch { remote, .. } => vec![remote],
-            Self::Help
-            | Self::Version
-            | Self::Sites
-            | Self::ExportSites(_)
-            | Self::ImportSites(_)
-            | Self::KeyGen(_) => Vec::new(),
-        }
-    }
-}
-
 fn unsupported_option(argument: &str) -> String {
     let name = argument.split('=').next().unwrap_or_default();
     if SECRET_OPTIONS.contains(&name) {
@@ -576,32 +487,6 @@ fn unsupported_option(argument: &str) -> String {
     }
     let short: String = name.chars().take(2).collect();
     with_word("unknown option", &short)
-}
-
-fn endpoint(text: &str) -> Result<Endpoint, String> {
-    let lower = text.trim().to_ascii_lowercase();
-    let (plain_http, rest) = if let Some(rest) = lower.strip_prefix("http://") {
-        (true, rest)
-    } else if let Some(rest) = lower.strip_prefix("https://") {
-        (false, rest)
-    } else if lower.contains("://") {
-        return Err(ENDPOINT_FORMAT.to_string());
-    } else {
-        (false, lower.as_str())
-    };
-    let authority = rest.strip_suffix('/').unwrap_or(rest);
-    if authority.contains(['/', '@', '?', '#']) {
-        return Err(ENDPOINT_FORMAT.to_string());
-    }
-    let (host, port) = split_host_port(authority, 0)?;
-    if host.is_empty() {
-        return Err("missing host in --endpoint".to_string());
-    }
-    Ok(Endpoint {
-        host,
-        port: (port > 0).then_some(port),
-        plain_http,
-    })
 }
 
 fn jump_target(text: &str) -> Result<JumpTarget, String> {
@@ -871,8 +756,6 @@ questions are asked there. --password-env answers the 'Password:' question
 once per attempt, also when the server starts over after a wrong code.
 Saved sites are targets too: site://<name>/path (encode / in group/name as %2F).
 They use the saved password or passphrase unless you pass --password-env or --key.
-S3 buckets are targets like s3://bucket/folder/file (Amazon S3 or a compatible
-server, see S3 below). Folders are key prefixes ending in /.
 
 Options:
   --key <file>              Sign in with this private key file (copy-id: the
@@ -914,23 +797,6 @@ the jump host and proxy saved with a site):
   --proxy-user <name>       Sign in to the proxy with this user name
   --proxy-password-env <name>
                             Read the proxy password from this environment variable
-
-S3:
-  --endpoint <url>          The server: https://host[:port] (default) or
-                            http://host[:port] for local test servers only (not
-                            encrypted); default: Amazon S3 in --region
-  --region <name>           The region used for signing (default us-east-1)
-  --path-style              Address the bucket in the path (host/bucket/key)
-                            instead of the host name (bucket.host/key); most
-                            local servers such as MinIO need this
-  --access-key <id>         The access key ID
-  --secret-env <name>       Read the secret access key from this environment
-                            variable (saved S3 sites use the saved secret).
-                            In cp, sync and compare between S3 and another
-                            server, --secret-env is used for S3 and
-                            --password-env for the other server
-  --session-token-env <name>
-                            Read a temporary session token from this variable
 
 Transfers:
   --resume                  Continue interrupted files (existing smaller files are
@@ -1556,134 +1422,6 @@ mod tests {
     }
 
     #[test]
-    fn s3_options_are_parsed_and_checked() {
-        let invocation = run(&[
-            "ls",
-            "s3://demo-bucket/backups",
-            "--endpoint",
-            "http://192.168.1.5:9000/",
-            "--region",
-            "eu-central-1",
-            "--path-style",
-            "--access-key",
-            "demo-access",
-            "--secret-env",
-            "DEMO_SECRET",
-            "--session-token-env",
-            "DEMO_TOKEN",
-        ])
-        .expect("valid");
-        let options = invocation.options;
-        assert_eq!(
-            options.endpoint,
-            Some(Endpoint {
-                host: "192.168.1.5".to_string(),
-                port: Some(9000),
-                plain_http: true,
-            })
-        );
-        assert_eq!(options.region.as_deref(), Some("eu-central-1"));
-        assert!(options.path_style);
-        assert_eq!(options.access_key.as_deref(), Some("demo-access"));
-        assert_eq!(options.secret_env.as_deref(), Some("DEMO_SECRET"));
-        assert_eq!(options.session_token_env.as_deref(), Some("DEMO_TOKEN"));
-        assert_eq!(
-            endpoint("S3.Example.Test"),
-            Ok(Endpoint {
-                host: "s3.example.test".to_string(),
-                port: None,
-                plain_http: false,
-            })
-        );
-        assert_eq!(
-            endpoint("https://[::1]:9443").map(|e| e.port),
-            Ok(Some(9443))
-        );
-        for text in [
-            "ftp://host",
-            "https://user@host",
-            "https://host/path",
-            "https://",
-        ] {
-            assert!(endpoint(text).is_err(), "{text}");
-        }
-
-        let error = run(&["ls", "s3://demo-bucket/"]).expect_err("accepted");
-        assert!(error.contains("--access-key"), "{error}");
-        let error = run(&["ls", "/tmp", "--region", "eu-west-1"]).expect_err("accepted");
-        assert!(error.contains("only work with s3://"), "{error}");
-        assert!(run(&["ls", "site://Storage", "--secret-env", "DEMO_SECRET"]).is_ok());
-        assert!(
-            run(&[
-                "ls",
-                "site://Storage",
-                "--secret-env",
-                "A",
-                "--password-env",
-                "B"
-            ])
-            .is_err()
-        );
-        assert!(run(&["ls", "s3://demo-bucket/", "--secret"]).is_err());
-        assert!(USAGE.contains("--path-style"));
-    }
-
-    #[test]
-    fn two_targets_take_secret_and_password_variables() {
-        let invocation = run(&[
-            "cp",
-            "--verify",
-            "dav://demo@files.example.test:8080/files/docs/readme.txt",
-            "s3://demo-bucket/from-dav.txt",
-            "--password-env",
-            "DEMO_DAV",
-            "--endpoint",
-            "http://s3.example.test:5000",
-            "--path-style",
-            "--access-key",
-            "demo-access",
-            "--secret-env",
-            "DEMO_S3",
-        ])
-        .expect("valid");
-        let options = invocation.options;
-        assert_eq!(options.sign_in_variable(true), Some("DEMO_S3"));
-        assert_eq!(options.sign_in_variable(false), Some("DEMO_DAV"));
-
-        let invocation = run(&[
-            "sync",
-            "s3://demo-bucket/backups",
-            "sftp://demo@files.example.test/backups",
-            "--access-key",
-            "demo-access",
-            "--secret-env",
-            "DEMO_S3",
-            "--session-token-env",
-            "DEMO_TOKEN",
-            "--password-env",
-            "DEMO_SFTP",
-        ])
-        .expect("valid");
-        let options = invocation.options;
-        assert_eq!(options.sign_in_variable(true), Some("DEMO_S3"));
-        assert_eq!(options.sign_in_variable(false), Some("DEMO_SFTP"));
-        assert_eq!(options.session_token_env.as_deref(), Some("DEMO_TOKEN"));
-
-        assert!(
-            run(&[
-                "compare",
-                "site://Storage",
-                "site://Web",
-                "--secret-env",
-                "DEMO_S3",
-                "--password-env",
-                "DEMO_SFTP",
-            ])
-            .is_ok()
-        );
-    }
-
-    #[test]
     fn the_second_target_can_have_its_own_password() {
         let invocation = run(&[
             "cp",
@@ -1700,7 +1438,6 @@ mod tests {
         assert_eq!(options.to_password_env.as_deref(), Some("DEMO_TWO"));
         let second = options.for_second_target();
         assert_eq!(second.password_env.as_deref(), Some("DEMO_TWO"));
-        assert_eq!(second.sign_in_variable(false), Some("DEMO_TWO"));
 
         let options = run(&[
             "sync",
@@ -1765,9 +1502,6 @@ mod tests {
             &["ls", "--proxy", "demo:MARKER@http://host:1080", "x"],
             &["ls", "--proxy", "http://demo:MARKER/rest", "x"],
             &["ls", "--proxy", "http://demo:MARKER", "x"],
-            &["ls", "--endpoint", "https://demo:MARKER@host", "x"],
-            &["ls", "--endpoint", "ftp://demo:MARKER@host", "x"],
-            &["ls", "--endpoint", "demo:MARKER", "x"],
         ] {
             let error = run(arguments).expect_err("accepted").to_lowercase();
             assert!(!error.contains("marker"), "{arguments:?}");
@@ -1782,6 +1516,10 @@ mod tests {
             (&["ls", "-xyz", "x"], "unknown option: -x"),
             (&["frobnicate", "x"], "unknown command: frobnicate"),
             (&["ls", "gopher://host/"], "unsupported protocol: gopher"),
+            (
+                &["ls", "--endpoint", "x", "y"],
+                "unknown option: --endpoint",
+            ),
             (
                 &["ls", "--proxy", "ftp://host", "x"],
                 "unsupported proxy type: ftp",
@@ -1805,41 +1543,6 @@ mod tests {
         assert_eq!(text.lines().count(), 2);
         let error = run(&["ls", "sftp://demo@host/~/50%off"]).expect_err("accepted");
         assert!(error.contains("write % as %25"), "{error}");
-    }
-
-    #[test]
-    fn one_variable_still_signs_in_to_every_site() {
-        let invocation =
-            run(&["ls", "site://Storage", "--password-env", "DEMO_PASS"]).expect("valid");
-        assert_eq!(invocation.options.sign_in_variable(true), Some("DEMO_PASS"));
-        assert_eq!(
-            invocation.options.sign_in_variable(false),
-            Some("DEMO_PASS")
-        );
-        let invocation = run(&["ls", "site://Storage", "--secret-env", "DEMO_S3"]).expect("valid");
-        assert_eq!(invocation.options.sign_in_variable(true), Some("DEMO_S3"));
-        assert_eq!(invocation.options.sign_in_variable(false), Some("DEMO_S3"));
-        assert_eq!(Options::default().sign_in_variable(true), None);
-
-        let error = run(&[
-            "ls",
-            "s3://demo-bucket/",
-            "--access-key",
-            "demo-access",
-            "--password-env",
-            "DEMO_PASS",
-        ])
-        .expect_err("accepted");
-        assert!(error.contains("--secret-env"), "{error}");
-        let error = run(&[
-            "cp",
-            "/tmp/a",
-            "sftp://demo@files.example.test/a",
-            "--secret-env",
-            "DEMO_S3",
-        ])
-        .expect_err("accepted");
-        assert!(error.contains("only work with s3://"), "{error}");
     }
 
     #[test]

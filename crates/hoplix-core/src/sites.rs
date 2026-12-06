@@ -9,7 +9,7 @@ use crate::key_value::{self, Section};
 use crate::options::{self, ConnectionOptions, FileNameEncoding, FtpMode};
 use crate::storage::write_atomically;
 use crate::{
-    ANONYMOUS_USER, Bookmarks, ConnectionParams, Protocol, Route, S3Options, SiteJump, SiteProxy,
+    ANONYMOUS_USER, Bookmarks, ConnectionParams, Protocol, Route, SiteJump, SiteProxy,
     jump_secret_name, proxy_secret_name, secret_name,
 };
 
@@ -18,6 +18,7 @@ use crate::{
 pub const SITES_FILE: &str = "sites.conf";
 const SITE_SECTION: &str = "site";
 const ID_BYTES: usize = 8;
+const RETIRED_PROTOCOLS: [&str; 1] = ["s3"];
 pub const MAX_SITE_TRANSFERS: usize = 8;
 
 // Types
@@ -57,6 +58,17 @@ pub struct Site {
 pub struct SiteList {
     pub folders: Vec<String>,
     pub sites: Vec<Site>,
+    pub retired: Vec<RetiredSite>,
+}
+
+// A site of a protocol Hoplix no longer offers. It is hidden but written back unchanged, so
+// downgrading brings it back and its saved passwords are not removed as orphans.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredSite {
+    pub id: String,
+    pub name: String,
+    pub protocol: String,
+    pairs: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -98,14 +110,6 @@ impl Site {
         } else {
             format!("/~/{}", self.remote_path)
         };
-        if self.protocol.is_s3() {
-            let path = if self.remote_path.starts_with('/') || self.remote_path.is_empty() {
-                self.remote_path.clone()
-            } else {
-                format!("/{}", self.remote_path)
-            };
-            return format!("s3://{}{path}", self.options.s3.bucket);
-        }
         format!("{}://{}{port}{path}", self.protocol.scheme(), self.host)
     }
 
@@ -209,11 +213,6 @@ impl Site {
                 .get("ftp_encoding")
                 .and_then(FileNameEncoding::from_key)
                 .unwrap_or_default(),
-            s3: if protocol.is_s3() {
-                S3Options::from_section(section)
-            } else {
-                S3Options::default()
-            },
             base_path: text("base_path"),
         };
         Some(Self {
@@ -278,9 +277,6 @@ impl Site {
                     .unwrap_or_default(),
             ),
         ];
-        if self.protocol.is_s3() {
-            pairs.extend(self.options.s3.pairs());
-        }
         if !self.options.base_path.is_empty() {
             pairs.push(("base_path", self.options.base_path.clone()));
         }
@@ -300,6 +296,31 @@ impl Site {
     }
 }
 
+// Retired sites
+
+impl RetiredSite {
+    fn from_section(section: &Section) -> Option<Self> {
+        let protocol = section
+            .get("protocol")
+            .filter(|scheme| RETIRED_PROTOCOLS.contains(scheme))?;
+        Some(Self {
+            id: section.get("id").filter(|id| is_valid_id(id))?.to_string(),
+            name: section.get("name").unwrap_or_default().to_string(),
+            protocol: protocol.to_string(),
+            pairs: section.pairs.clone(),
+        })
+    }
+
+    fn to_text(&self) -> String {
+        let pairs: Vec<(&str, String)> = self
+            .pairs
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.clone()))
+            .collect();
+        format!("\n[{SITE_SECTION}]\n{}", key_value::write(&pairs))
+    }
+}
+
 // Site lists
 
 impl SiteList {
@@ -315,11 +336,16 @@ impl SiteList {
                         .map(|(_, value)| normalize_folder(value))
                         .filter(|folder| !folder.is_empty()),
                 );
-            } else if section.name == SITE_SECTION
-                && let Some(site) = Site::from_section(&section)
-                && !list.sites.iter().any(|existing| existing.id == site.id)
-            {
-                list.sites.push(site);
+            } else if section.name == SITE_SECTION {
+                if let Some(retired) = RetiredSite::from_section(&section) {
+                    if !list.contains_id(&retired.id) {
+                        list.retired.push(retired);
+                    }
+                } else if let Some(site) = Site::from_section(&section)
+                    && !list.contains_id(&site.id)
+                {
+                    list.sites.push(site);
+                }
             }
         }
         list.folders.sort();
@@ -338,7 +364,18 @@ impl SiteList {
         for site in &self.sites {
             text.push_str(&site.to_text());
         }
+        for retired in &self.retired {
+            text.push_str(&retired.to_text());
+        }
         text
+    }
+
+    fn contains_id(&self, id: &str) -> bool {
+        self.get(id).is_some() || self.is_retired(id)
+    }
+
+    pub fn is_retired(&self, id: &str) -> bool {
+        self.retired.iter().any(|retired| retired.id == id)
     }
 
     // Storage
@@ -372,6 +409,11 @@ impl SiteList {
             known.folders.insert(folder);
         }
         self.folders.sort();
+        for retired in stored.retired {
+            if !self.contains_id(&retired.id) {
+                self.retired.push(retired);
+            }
+        }
         let before = self.sites.len();
         for site in stored.sites {
             if known.ids.insert(site.id.clone()) && self.get(&site.id).is_none() {
@@ -616,7 +658,6 @@ jump_username = demo
             ftp_mode: FtpMode::Active,
             ftp_external_ip: false,
             ftp_encoding: FileNameEncoding::Windows1252,
-            s3: S3Options::default(),
             base_path: String::new(),
         };
         ftp.max_transfers = Some(1);
@@ -634,25 +675,45 @@ jump_username = demo
     }
 
     #[test]
-    fn s3_sites_keep_bucket_and_endpoint_settings() {
-        let mut list = SiteList::default();
-        let mut s3 = site("Storage", "");
-        s3.protocol = Protocol::S3;
-        s3.host = "s3.example.test".to_string();
-        s3.port = 9000;
-        s3.username = "demo-access".to_string();
-        s3.remote_path = "/backups".to_string();
-        s3.options.s3 = S3Options {
-            bucket: "demo-bucket".to_string(),
-            region: "eu-central-1".to_string(),
-            path_style: true,
-            plain_http: true,
-            session_token: None,
-        };
-        list.upsert(s3.clone());
-        let parsed = SiteList::parse(&list.to_text());
-        assert_eq!(parsed.get(&s3.id), Some(&s3));
-        assert_eq!(s3.address(), "s3://demo-bucket/backups");
+    fn s3_sites_are_hidden_but_kept_unchanged() {
+        let text = "[site]
+id = s3a
+name = Media
+protocol = s3
+host = s3.example.test
+username = demo-access
+s3_bucket = demo-media
+save_secrets = true
+[site]
+id = s3a
+name = duplicate
+protocol = sftp
+[site]
+id = keep1
+name = Web
+protocol = sftp
+host = web.example.test
+";
+        let mut list = SiteList::parse(text);
+        assert_eq!(list.sites.len(), 1);
+        assert_eq!(list.retired.len(), 1);
+        let retired = &list.retired[0];
+        assert_eq!(
+            (retired.name.as_str(), retired.protocol.as_str()),
+            ("Media", "s3")
+        );
+        assert!(list.is_retired("s3a") && !list.is_retired("keep1"));
+        assert!(list.find("Media").is_err());
+
+        list.remove("keep1");
+        let saved = list.to_text();
+        assert!(saved.contains("protocol = s3") && saved.contains("s3_bucket = demo-media"));
+        assert_eq!(SiteList::parse(&saved).retired, list.retired);
+
+        let mut open = SiteList::default();
+        let mut known = open.known();
+        open.adopt_added(SiteList::parse(text), &mut known);
+        assert_eq!(open.retired, list.retired);
     }
 
     #[test]

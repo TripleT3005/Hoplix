@@ -15,8 +15,6 @@ RUN apt-get update \
         openssh-server \
         openssl \
         python3 \
-        python3-flask-cors \
-        python3-moto \
         vsftpd \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/ssh/ssh_host_*
@@ -39,7 +37,7 @@ RUN chmod 755 /opt/hoplix/entrypoint.sh /opt/hoplix/config/pam-key-port.sh \
     && cp /opt/hoplix/config/apache-hoplix.conf /etc/apache2/sites-available/hoplix.conf \
     && a2ensite -q hoplix
 
-EXPOSE 2222 2223 2224 2221 2990 2280 2443 2900 40000-40019
+EXPOSE 2222 2223 2224 2221 2990 2280 2443 40000-40019
 
 VOLUME ["/state"]
 

@@ -25,8 +25,6 @@ generate() {
 PASSWORD=$(random_hex 16)
 PASSPHRASE=$(random_hex 16)
 TOTP=$secret
-S3_ACCESS_KEY=HOPLIX$(random_hex 7 | tr 'a-f' 'A-F')
-S3_SECRET=$(random_hex 20)
 EOF
     . "$server/secrets.env"
 
@@ -116,11 +114,6 @@ HOPLIX_TEST_DAV_USER=$user
 HOPLIX_TEST_DAV_PASSWORD=$PASSWORD
 HOPLIX_TEST_DAV_DIGEST_PATH=/digest
 HOPLIX_TEST_DAV_BASIC_PATH=/basic
-HOPLIX_TEST_S3_ENDPOINT=http://127.0.0.1:2900
-HOPLIX_TEST_S3_REGION=us-east-1
-HOPLIX_TEST_S3_BUCKET=demo
-HOPLIX_TEST_S3_ACCESS_KEY=$S3_ACCESS_KEY
-HOPLIX_TEST_S3_SECRET=$S3_SECRET
 HOPLIX_TEST_TLS_CERTIFICATE=$host_state/certificate.pem
 HOPLIX_TEST_TLS_FINGERPRINT=$tls_fingerprint
 EOF
@@ -137,7 +130,7 @@ elif [ ! -f "$server/secrets.env" ]; then
 fi
 install_credentials
 write_environment
-unset PASSWORD PASSPHRASE TOTP S3_ACCESS_KEY S3_SECRET
+unset PASSWORD PASSPHRASE TOTP
 
 # Servers
 
@@ -162,15 +155,6 @@ run /usr/sbin/sshd -D -e -f /opt/hoplix/config/sshd-ki-password.conf
 run /usr/sbin/vsftpd /opt/hoplix/config/vsftpd-explicit.conf
 run /usr/sbin/vsftpd /opt/hoplix/config/vsftpd-implicit.conf
 run bash -c '. /etc/apache2/envvars && mkdir -p "$APACHE_RUN_DIR" "$APACHE_LOCK_DIR" "$APACHE_LOG_DIR" && exec /usr/sbin/apache2 -D FOREGROUND'
-run moto_server -H 0.0.0.0 -p 2900
-
-for _ in $(seq 1 150); do
-    if python3 -c 'import urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:2900/demo", method="PUT"))' 2>/dev/null; then
-        echo "S3 bucket demo is ready"
-        break
-    fi
-    sleep 0.2
-done
 
 touch /run/hoplix-ready
 echo "Hoplix test servers are running"
