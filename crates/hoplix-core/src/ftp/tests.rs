@@ -489,6 +489,8 @@ enum Noop {
 }
 
 const SLOW_FOLDER: &str = "/slow";
+const NEW_FOLDER: &str = "/new";
+const PLAIN_FILE: &str = "/file.txt";
 const SLOW_REPLY: Duration = Duration::from_millis(300);
 
 impl OptionServer {
@@ -595,7 +597,13 @@ fn serve_options(
                             std::thread::sleep(SLOW_REPLY);
                             "250 ok\r\n".to_string()
                         }
+                        "CWD" if argument == NEW_FOLDER || argument == PLAIN_FILE => {
+                            "550 not a folder\r\n".to_string()
+                        }
                         "CWD" => "250 ok\r\n".to_string(),
+                        "SIZE" if argument == PLAIN_FILE => "213 5\r\n".to_string(),
+                        "SIZE" => "550 not found\r\n".to_string(),
+                        "MKD" => format!("257 \"{argument}\" created\r\n"),
                         "EPSV" => {
                             let data = TcpListener::bind("127.0.0.1:0").expect("binding");
                             let data_port = data.local_addr().expect("address").port();
@@ -1156,6 +1164,27 @@ async fn unanswered_keepalives_lead_to_a_new_connection() {
     assert_eq!(entries.len(), 1);
     assert!(server.logins() >= 2, "{:?}", server.commands());
     file_system.close().await;
+}
+
+#[tokio::test]
+async fn existing_folders_are_looked_up_once() {
+    let server = option_server(LISTING, true, LOOPBACK, LOOPBACK);
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    assert_eq!(file_system.ensure_directory("/existing").await, Ok(false));
+    assert_eq!(file_system.ensure_directory(NEW_FOLDER).await, Ok(true));
+    let error = file_system
+        .ensure_directory(PLAIN_FILE)
+        .await
+        .expect_err("a file was taken for a folder");
+    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    file_system.close().await;
+    let commands = server.commands();
+    let count = |expected: &str| commands.iter().filter(|line| *line == expected).count();
+    assert_eq!(count("CWD /existing"), 1, "{commands:?}");
+    assert_eq!(count("MKD /existing"), 0, "{commands:?}");
+    assert_eq!(count("CWD /new"), 1, "{commands:?}");
+    assert_eq!(count("MKD /new"), 1, "{commands:?}");
+    assert_eq!(count("MKD /file.txt"), 0, "{commands:?}");
 }
 
 #[tokio::test]
