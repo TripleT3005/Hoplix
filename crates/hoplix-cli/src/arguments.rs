@@ -370,12 +370,14 @@ fn check_transfer_options(command: &Command, options: &Options) -> Result<(), St
             );
         }
     }
-    if [options.resume, options.skip_existing, options.keep_both]
-        .iter()
-        .filter(|flag| **flag)
-        .count()
-        > 1
-    {
+    let existing_files = [options.resume, options.skip_existing, options.keep_both];
+    let chosen = existing_files.iter().filter(|flag| **flag).count();
+    if chosen > 0 && !matches!(command, Command::Copy { .. }) {
+        return Err(
+            "--resume, --skip-existing and --keep-both only work with get, put and cp".to_string(),
+        );
+    }
+    if chosen > 1 {
         return Err("use only one of --resume, --skip-existing and --keep-both".to_string());
     }
     Ok(())
@@ -799,11 +801,12 @@ the jump host and proxy saved with a site):
                             Read the proxy password from this environment variable
 
 Transfers:
-  --resume                  Continue interrupted files (existing smaller files are
-                            completed, equal ones skipped; WebDAV uploads copy
-                            smaller ones again); default: overwrite
-  --skip-existing           Leave files that already exist untouched
-  --keep-both               Store new files next to existing ones as name (1).ext
+  --resume                  get, put and cp: continue interrupted files (existing
+                            smaller files are completed, equal ones skipped; WebDAV
+                            uploads copy smaller ones again); default: overwrite
+  --skip-existing           get, put and cp: leave files that already exist untouched
+  --keep-both               get, put and cp: store new files next to existing ones
+                            as name (1).ext
   --retries <n>             Retry a file this often when the connection drops
                             (0 to 10, default 3)
   --retry-delay <seconds>   Wait this long before the first retry; each further
@@ -914,6 +917,17 @@ mod tests {
         assert!(run(&["ls", "x", "--key", "--resume"]).is_err());
         assert!(run(&["ls", "-r", "x"]).is_err());
         assert!(run(&["get", "a", "b", "--resume", "--keep-both"]).is_err());
+        for option in ["--resume", "--skip-existing", "--keep-both"] {
+            for arguments in [
+                &["sync", "a", "b", option][..],
+                &["watch", "a", "sftp://demo@host/srv", option],
+                &["ls", "a", option],
+            ] {
+                let error = run(arguments).map(|_| ()).unwrap_err();
+                assert!(error.contains("only work with get, put and cp"), "{error}");
+            }
+            assert!(run(&["put", "a", "sftp://demo@host/srv", option]).is_ok());
+        }
         assert!(run(&["ls", "x", "--agent", "--key", "id"]).is_err());
         assert!(run(&["ls", "x", "--key", "id", "--password-env", "PASS"]).is_err());
         assert!(run(&["ls", "sftp://host/x"]).is_err());
