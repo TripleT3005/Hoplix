@@ -323,6 +323,11 @@ fn history_lists_filters_exports_and_clears_finished_transfers() {
     let exported = fs::read_to_string(&plain).expect("the text was not written");
     assert!(exported.contains("Result: Failed: "));
     assert!(harness.app.history_export(false).contains("Source: "));
+    let missing = harness.root.data().join("missing");
+    harness.fill_input(last, &text_of(&missing.join("export.csv")));
+    harness.click("Export CSV");
+    assert!(harness.contains("The folder does not exist"));
+    assert!(!missing.exists());
 
     flush(&mut harness);
     let saved = fs::read_to_string(harness.root.config().join(HISTORY_FILE)).expect("no history");

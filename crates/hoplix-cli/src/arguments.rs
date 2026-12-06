@@ -13,7 +13,8 @@ pub const MAX_INTERVAL: u32 = 60;
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
 const MAX_RATE: u64 = 1_000_000 * MIB;
-const SECRET_OPTIONS: [&str; 10] = [
+pub(crate) const COPY_ID_TARGET: &str = "copy-id needs an sftp:// address or a site that uses SFTP";
+const SECRET_OPTIONS: [&str; 8] = [
     "--password",
     "--from-password",
     "--to-password",
@@ -22,8 +23,6 @@ const SECRET_OPTIONS: [&str; 10] = [
     "--jump-password",
     "--jump-passphrase",
     "--proxy-password",
-    "--secret",
-    "--session-token",
 ];
 
 // Types
@@ -410,7 +409,7 @@ fn check_keys(command: &mut Command, options: &mut Options) -> Result<(), String
             match target {
                 Target::Remote(remote) if remote.protocol.uses_ssh() => {}
                 Target::Site(_) => {}
-                _ => return Err("copy-id needs an sftp:// or site:// target".to_string()),
+                _ => return Err(COPY_ID_TARGET.to_string()),
             }
         }
         _ => {}
@@ -737,10 +736,11 @@ Commands:
                           <file>.pub; existing files are only replaced with
                           --overwrite
   copy-id --key <file.pub> <target>
-                          Sign in to an sftp:// or site:// target once
-                          (--password-env, --agent or the saved password) and add
-                          the public key to ~/.ssh/authorized_keys; other lines
-                          stay, a key that is already there is not added again
+                          Sign in once to an sftp:// target or a site that uses
+                          SFTP (--password-env, --agent or the saved password)
+                          and add the public key to ~/.ssh/authorized_keys;
+                          other lines stay, a key that is already there is not
+                          added again
   help, version
 
 Targets are local paths or URLs like sftp://user@host:port/path
@@ -842,7 +842,8 @@ newer-second, size (same time, different size), type (file and folder),
 invalid-name (a name that is not allowed on the other side) or unreadable (a
 folder that cannot be read). cp -r and sync skip names that are not allowed,
 report each one and end with exit code 1. compare, sync and find also end with
-exit code 1 when a folder cannot be read.
+exit code 1 when a folder cannot be read. sync --dry-run lists both in its plan
+and ends with exit code 0.
 ";
 
 #[cfg(test)]
@@ -1519,6 +1520,11 @@ mod tests {
             (
                 &["ls", "--endpoint", "x", "y"],
                 "unknown option: --endpoint",
+            ),
+            (&["ls", "x", "--secret", "y"], "unknown option: --secret"),
+            (
+                &["ls", "--session-token=y", "x"],
+                "unknown option: --session-token",
             ),
             (
                 &["ls", "--proxy", "ftp://host", "x"],

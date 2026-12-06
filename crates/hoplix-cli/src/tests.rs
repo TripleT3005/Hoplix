@@ -4,14 +4,14 @@ use std::time::Duration;
 
 use hoplix_core::{
     BoxFuture, CompareOptions, ConnectionParams, Entry, Error, ErrorKind, FileSystem, HostAddress,
-    JobSnapshot, LocalFileSystem, Reader, SyncDirection, SyncEndpoint, SyncMode, SyncOptions,
-    Writer, public_key_path,
+    JobSnapshot, LocalFileSystem, Protocol, Reader, Site, SyncDirection, SyncEndpoint, SyncMode,
+    SyncOptions, Writer, public_key_path,
 };
 
 use super::*;
 use crate::arguments::Options;
 use crate::connection::{authentication, host_key_approver, next_trust, refused_anonymous};
-use crate::keys::{authorized_entry, create_key};
+use crate::keys::{authorized_entry, create_key, ssh_site};
 use crate::renaming::rename_entries;
 use crate::sites::secret;
 use crate::sync::{
@@ -613,6 +613,12 @@ fn comparing_fails_after_the_output_when_a_folder_cannot_be_read() {
     };
     let incomplete = block_on(compare_folders(&denied, &target, true, &Options::default()));
     assert_eq!(incomplete, Err(unreadable_summary(1)));
+    let planning = Options {
+        dry_run: true,
+        ..Options::default()
+    };
+    let planned = block_on(synchronise(&denied, &target, true, &planning));
+    assert_eq!(planned, Ok(()));
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
@@ -648,4 +654,18 @@ fn keygen_writes_both_files_and_keeps_existing_ones() {
     assert!(entry.fingerprint.starts_with("SHA256:"));
     assert!(authorized_entry(&directory.join("missing.pub")).is_err());
     let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn keys_are_only_copied_to_sites_that_use_sftp() {
+    let mut site = Site::new("Web");
+    assert_eq!(ssh_site(&site), Ok(()));
+    let ftp_address = crate::arguments::parse(
+        ["copy-id", "--key", "demo_key.pub", "ftp://demo@files"].map(String::from),
+    )
+    .map(|_| ());
+    for protocol in [Protocol::Ftp, Protocol::FtpsExplicit, Protocol::WebDavs] {
+        site.protocol = protocol;
+        assert_eq!(ssh_site(&site), ftp_address, "{protocol:?}");
+    }
 }
