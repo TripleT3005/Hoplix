@@ -197,13 +197,32 @@ impl FileSystem for SftpFileSystem {
             let path = path.clone();
             async move {
                 let session = &connection.session;
+                let Err(error) = session.create_dir(path.as_str()).await else {
+                    return Ok(());
+                };
+                // SFTP v3 reports an existing target only as a generic failure.
                 if session.try_exists(path.as_str()).await.unwrap_or(false) {
                     return Err(Error::new(ErrorKind::AlreadyExists, path));
                 }
-                session
-                    .create_dir(path.as_str())
-                    .await
-                    .map_err(|error| sftp_error(&error, &path))
+                Err(sftp_error(&error, &path))
+            }
+        }))
+    }
+
+    fn ensure_directory(&self, path: &str) -> BoxFuture<'_, Result<bool>> {
+        let path = path.to_string();
+        Box::pin(self.run(move |connection| {
+            let path = path.clone();
+            async move {
+                let session = &connection.session;
+                let Err(error) = session.create_dir(path.as_str()).await else {
+                    return Ok(true);
+                };
+                match stat_following(session, &path).await {
+                    Ok((attributes, _)) if attributes.is_dir() => Ok(false),
+                    Ok(_) => Err(Error::new(ErrorKind::AlreadyExists, path)),
+                    Err(_) => Err(sftp_error(&error, &path)),
+                }
             }
         }))
     }

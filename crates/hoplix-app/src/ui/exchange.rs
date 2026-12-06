@@ -5,7 +5,7 @@ use iced::{Element, Length};
 use crate::app::{Hoplix, Message, SiteSelection};
 use crate::site_exchange::{
     CONFIRM_INPUT, ExchangeMessage, ExportDialog, ImportDialog, PASSWORD_INPUT, PATH_INPUT,
-    error_text,
+    RECOMMENDED_PASSWORD_LENGTH, error_text, is_short_password,
 };
 use crate::ui::{self, Choice};
 
@@ -69,6 +69,12 @@ pub fn export_body<'a>(
                 .on_submit_maybe(submit)
                 .padding(8),
             );
+        if is_short_password(&dialog.password) {
+            body = body.push(ui::warning(strings.format(
+                "master.short",
+                &[("count", &RECOMMENDED_PASSWORD_LENGTH.to_string())],
+            )));
+        }
         if !dialog.confirm.is_empty() && dialog.password != dialog.confirm {
             body = body.push(text(strings.get("master.mismatch")).size(HINT_SIZE));
         }

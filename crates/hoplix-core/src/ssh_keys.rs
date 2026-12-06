@@ -237,7 +237,7 @@ fn write_public(path: &Path, contents: &[u8], overwrite: bool) -> Result<()> {
 
 // Public keys
 
-pub fn parse_public_key(text: &str) -> Result<AuthorizedKey> {
+pub(crate) fn parse_public_key(text: &str) -> Result<AuthorizedKey> {
     let line = text
         .lines()
         .map(str::trim)
@@ -277,10 +277,6 @@ pub fn read_public_key(path: &Path) -> Result<AuthorizedKey> {
             format!("{display}: {}", error.detail()),
         )
     })
-}
-
-pub fn public_key_fingerprint(text: &str) -> Option<String> {
-    parse_public_key(text).ok().map(|key| key.fingerprint)
 }
 
 // Authorized keys

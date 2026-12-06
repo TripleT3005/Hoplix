@@ -2,7 +2,7 @@ use hoplix_core::{
     FolderNames, RenameRules, RenameSource, RowStatus, Timestamp, apply_step, current_names,
     folder_name, plan_renames,
 };
-use hoplix_core::{SortKey, SortOrder, is_safe_name, sort_entries};
+use hoplix_core::{SortKey, SortOrder, is_safe_name, shown_name, sort_entries};
 
 use crate::arguments::Options;
 use crate::{Opened, describe};
@@ -43,8 +43,12 @@ pub(crate) async fn rename_entries(
         .filter(|row| row.status != RowStatus::Unchanged)
     {
         match rename_problem(row.status) {
-            Some(problem) => println!("{} -> {} ({problem})", row.old, row.new),
-            None => println!("{} -> {}", row.old, row.new),
+            Some(problem) => println!(
+                "{} -> {} ({problem})",
+                shown_name(&row.old),
+                shown_name(&row.new)
+            ),
+            None => println!("{} -> {}", shown_name(&row.old), shown_name(&row.new)),
         }
     }
     let problems = plan.rows.iter().filter(|row| row.status.is_error()).count();
@@ -71,7 +75,11 @@ pub(crate) async fn rename_entries(
     for (index, step) in steps.iter().enumerate() {
         if let Err(error) = apply_step(file_system, &opened.path, step, &names).await {
             let done = current_names(&plan.rows, &steps[..index]);
-            let mut message = format!("renaming {} failed: {}", step.from, describe(error));
+            let mut message = format!(
+                "renaming {} failed: {}",
+                shown_name(&step.from),
+                describe(error)
+            );
             if done.is_empty() {
                 message.push_str("; nothing was renamed");
             } else {
@@ -79,7 +87,9 @@ pub(crate) async fn rename_entries(
                 for (old, current) in done {
                     message.push_str(&format!(
                         "
-  {old} -> {current}"
+  {} -> {}",
+                        shown_name(&old),
+                        shown_name(&current)
                     ));
                 }
             }

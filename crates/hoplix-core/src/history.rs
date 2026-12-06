@@ -249,7 +249,7 @@ fn export_fields(entry: &HistoryEntry, labels: &ExportLabels<'_>) -> [String; 9]
     ]
 }
 
-pub fn csv_field(value: &str) -> String {
+fn csv_field(value: &str) -> String {
     let guarded = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{value}")
     } else {

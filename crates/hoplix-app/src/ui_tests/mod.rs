@@ -84,6 +84,10 @@ pub fn test_password() -> String {
         .collect()
 }
 
+pub fn short_test_password() -> String {
+    test_password().chars().take(8).collect()
+}
+
 // Test folders
 
 pub struct TestRoot {

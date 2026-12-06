@@ -154,6 +154,26 @@ fn cancelling_the_unlock_dialog_keeps_everything_locked() {
 }
 
 #[test]
+fn short_master_passwords_get_a_hint_but_are_allowed() {
+    let mut id = String::new();
+    let mut harness = Harness::start("vault-short", Layout::Modern, |root| {
+        id = prepare(root, false);
+    });
+    harness.click("Settings");
+    harness.pick_of("Saved passwords", 1, 2);
+    assert_eq!(master_mode(&harness), Some(MasterMode::Create));
+    assert!(!harness.contains("Passwords shorter than 12 characters"));
+    let short = short_test_password();
+    harness.type_text(&short);
+    confirm_input(&mut harness, &short);
+    assert!(harness.contains("Passwords shorter than 12 characters are easy to crack"));
+    assert!(harness.app.dialog.as_ref().is_some_and(Dialog::can_confirm));
+    let password_input = harness.inputs()[0];
+    harness.fill_at(password_input.center(), &test_password());
+    assert!(!harness.contains("Passwords shorter than 12 characters"));
+}
+
+#[test]
 fn the_master_password_can_be_changed() {
     let (mut harness, id) = with_vault("vault-change");
     harness.click("Settings");

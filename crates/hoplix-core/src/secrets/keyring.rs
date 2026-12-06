@@ -60,10 +60,6 @@ impl Keyring {
         }
     }
 
-    pub fn service(&self) -> &str {
-        &self.service
-    }
-
     pub fn set_available(&self, available: bool) {
         if let Some(memory) = &self.memory {
             lock(memory).unavailable = !available;
@@ -343,11 +339,8 @@ mod tests {
 
     #[test]
     fn the_default_service_is_hoplix() {
-        assert_eq!(Keyring::default().service(), "Hoplix");
-        assert_eq!(
-            Keyring::with_service("Hoplix-test").service(),
-            "Hoplix-test"
-        );
+        assert_eq!(Keyring::default().service, "Hoplix");
+        assert_eq!(Keyring::with_service("Hoplix-test").service, "Hoplix-test");
     }
 
     #[tokio::test]

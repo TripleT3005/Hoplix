@@ -8,6 +8,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Added
+
+- A hint appears when a new master password or the password for an exported site list is shorter than 12 characters. Such a password is easy to crack once the file is out of your hands (exported lists are meant to be passed on, and portable Hoplix keeps saved passwords next to the program). It can still be used.
+
 #### Changed
 
 - A click next to a dialog no longer cancels dialogs where that has consequences beyond the dialog: the question about an existing file (it stopped the whole transfer), an unknown server key, questions from the server, renaming several files and dialogs that are still working. They close with their buttons or Esc; other dialogs still close with a click next to them.
@@ -21,6 +25,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - FTP: when a server refuses a file for lack of space, the error message now also shows the server's reply, so you can tell a full disk from an exceeded quota.
 - Replacing many existing files needs fewer requests: the check for another spelling asks a server that tells upper and lower case apart once per folder instead of once per file, and stays fast in folders with many thousand files. Batch renaming only in upper and lower case on a server that ignores case lists the folder once instead of once per file.
 - Copying many files into an open folder puts less load on the connection: the folder is listed again at most once more while a listing is still running, instead of once for every finished file, and a running comparison with that folder no longer starts over after every file.
+- Batch renaming: the preview keeps up with typing when the search text starts with `*`, such as `* (1)`. With many thousand files the window no longer stalls on every key press.
+- SFTP: uploading folders needs one request less for each new folder, which is noticeably faster for many folders over a slow connection.
 
 #### Removed
 
@@ -90,6 +96,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Upper and lower case: an answer for all to *Resume* also no longer replaces a file whose question was still waiting at the same time and whose name differs only in case, for example when synchronising several such names. Hoplix asks about it on its own.
 - `hoplix-cli`: `--passphrase-env` was ignored for a saved site that signs in with a key file, so the saved passphrase was used and, without one, the command failed outside a terminal. It now replaces the saved passphrase. Without `--key`, `--passphrase-env` is refused unless the command is `keygen` or uses such a site, instead of being silently ignored. `--agent` with an FTP or WebDAV site now stops with the same message as for an address.
 - Adding quotes around the key file of a loaded site, as when pasting a path copied with “Copy as path”, no longer detaches the connection form from the site and no longer switches off saving the password.
+- FTP: when a server stopped answering, for example after a change of network, the connection could hang for many minutes and hold up every further action on it. Hoplix now gives up on the unanswered check after the connection timeout and connects again.
 
 #### Security
 
@@ -103,8 +110,14 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - FTPS with implicit TLS through a proxy no longer passes the connection through a temporary port on `127.0.0.1`, which another program on the same computer could have taken over.
 - Updates: if `settings.conf` cannot be read, Hoplix no longer asks GitHub for new versions on its own, because the automatic check may be switched off in that file. “Check now” still works. After “Check now” in the first seconds after start, switching off the automatic check now also stops the check that was still waiting.
 - Windows: libraries that Hoplix and `hoplix-cli` load while running, such as the Direct3D and Vulkan libraries for drawing the window, now also come only from the Windows system folder, so a DLL with the same name next to the program or in the current folder is not loaded.
+- `hoplix-cli` prints file names, paths, owners and error details from a server with control characters such as ESC shown as escapes (`\u{1b}`) and without bidirectional formatting characters. Before, a crafted name on a server could rewrite or hide output in the terminal, change the window title or, in some terminals, fill the clipboard.
+- WebDAV: a folder listing from a faulty or hostile server can no longer make Hoplix take up several gigabytes of memory. Listings with more than two million XML elements, about 250 000 entries, are refused with an error.
 
 ### Deutsch
+
+#### Neu
+
+- Ein Hinweis erscheint, wenn ein neues Master-Passwort oder das Passwort für eine exportierte Site-Liste kürzer als 12 Zeichen ist. Ein solches Passwort lässt sich leicht knacken, sobald die Datei in fremde Hände gerät (exportierte Listen sind zum Weitergeben gedacht, und das portable Hoplix speichert Passwörter neben dem Programm). Verwenden lässt es sich trotzdem.
 
 #### Geändert
 
@@ -119,6 +132,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - FTP: Lehnt ein Server eine Datei wegen fehlenden Platzes ab, zeigt die Fehlermeldung jetzt auch die Antwort des Servers, sodass man eine volle Festplatte von einer überschrittenen Quota unterscheiden kann.
 - Das Ersetzen vieler vorhandener Dateien braucht weniger Anfragen: Die Prüfung auf eine andere Schreibweise fragt einen Server, der Groß- und Kleinschreibung unterscheidet, einmal pro Ordner statt einmal pro Datei und bleibt auch in Ordnern mit vielen Tausend Dateien schnell. Mehrere umbenennen nur in Groß- und Kleinschreibung listet auf einem Server, der sie nicht unterscheidet, den Ordner einmal statt einmal pro Datei.
 - Das Kopieren vieler Dateien in einen geöffneten Ordner belastet die Verbindung weniger: Läuft noch eine Auflistung, wird der Ordner danach höchstens einmal neu aufgelistet statt nach jeder fertigen Datei, und ein laufender Vergleich mit diesem Ordner beginnt nicht mehr nach jeder Datei von vorn.
+- Stapel-Umbenennen: Die Vorschau folgt der Eingabe auch dann flüssig, wenn der Suchtext mit `*` beginnt, etwa `* (1)`. Bei vielen tausend Dateien stockt das Fenster nicht mehr bei jedem Tastendruck.
+- SFTP: Beim Hochladen von Ordnern braucht jeder neue Ordner eine Anfrage weniger; bei vielen Ordnern über eine langsame Verbindung ist das spürbar schneller.
 
 #### Entfernt
 
@@ -188,6 +203,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Groß- und Kleinschreibung: Ein „Fortsetzen“ für alle ersetzt auch keine Datei mehr, deren Frage zur gleichen Zeit noch wartete und deren Name sich nur in der Schreibweise unterscheidet, etwa beim Synchronisieren mit mehreren solchen Namen. Hoplix fragt für sie einzeln nach.
 - `hoplix-cli`: `--passphrase-env` wurde bei einem gespeicherten Server mit Schlüsseldatei ignoriert, sodass die gespeicherte Passphrase genutzt wurde und der Befehl ohne sie außerhalb eines Terminals scheiterte. Jetzt ersetzt die Option die gespeicherte Passphrase. Ohne `--key` lehnt das Werkzeug `--passphrase-env` ab, außer bei `keygen` oder einem solchen Server, statt die Option still zu übergehen. `--agent` mit einem FTP- oder WebDAV-Server bricht jetzt mit derselben Meldung ab wie bei einer Adresse.
 - Anführungszeichen um die Schlüsseldatei einer geladenen Site, etwa beim Einfügen eines mit „Als Pfad kopieren“ kopierten Pfads, lösen das Verbindungsformular nicht mehr von der Site und schalten das Speichern des Passworts nicht mehr ab.
+- FTP: Antwortete ein Server nicht mehr, etwa nach einem Netzwechsel, konnte die Verbindung viele Minuten hängen und jede weitere Aktion darauf aufhalten. Hoplix bricht die unbeantwortete Prüfung jetzt nach dem Verbindungs-Timeout ab und verbindet sich neu.
 
 #### Sicherheit
 
@@ -201,6 +217,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - FTPS mit implizitem TLS über einen Proxy leitet die Verbindung nicht mehr über einen vorübergehenden Port auf `127.0.0.1`, den ein anderes Programm auf demselben Computer hätte übernehmen können.
 - Updates: Ist `settings.conf` nicht lesbar, fragt Hoplix nicht mehr von sich aus bei GitHub nach neuen Versionen, denn in der Datei kann die automatische Prüfung abgeschaltet sein. „Jetzt prüfen“ geht weiterhin. Nach „Jetzt prüfen“ in den ersten Sekunden nach dem Start stoppt das Abschalten der automatischen Prüfung jetzt auch die noch wartende Prüfung.
 - Windows: Bibliotheken, die Hoplix und `hoplix-cli` erst während der Ausführung laden, etwa die Direct3D- und Vulkan-Bibliotheken zum Zeichnen des Fensters, kommen jetzt ebenfalls nur aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm oder im aktuellen Ordner wird nicht geladen.
+- `hoplix-cli` gibt Dateinamen, Pfade, Besitzer und Fehlerdetails vom Server mit Steuerzeichen wie ESC als Escape (`\u{1b}`) und ohne Zeichen zur Steuerung der Schreibrichtung aus. Bisher konnte ein präparierter Name auf einem Server Ausgaben im Terminal überschreiben oder verstecken, den Fenstertitel ändern oder in manchen Terminals die Zwischenablage füllen.
+- WebDAV: Eine Ordnerliste von einem fehlerhaften oder feindlichen Server kann Hoplix nicht mehr mehrere Gigabyte Arbeitsspeicher belegen lassen. Listen mit mehr als zwei Millionen XML-Elementen, etwa 250 000 Einträgen, werden mit einem Fehler abgelehnt.
 
 ## [0.7.5] - 2026-12-04
 
