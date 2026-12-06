@@ -565,6 +565,16 @@ impl FtpFileSystem {
     }
 }
 
+// Folders
+
+impl FtpFileSystem {
+    async fn make_directory(&self, path: &str) -> Result<()> {
+        let mut control = self.control().await?;
+        let result = control.call(async |client| client.mkdir(path).await).await;
+        control.check(result, path)
+    }
+}
+
 // Interface
 
 impl FileSystem for FtpFileSystem {
@@ -664,9 +674,25 @@ impl FileSystem for FtpFileSystem {
             if self.metadata(&path).await.is_ok() {
                 return Err(Error::new(ErrorKind::AlreadyExists, path));
             }
-            let mut control = self.control().await?;
-            let result = control.call(async |client| client.mkdir(&path).await).await;
-            control.check(result, &path)
+            self.make_directory(&path).await
+        })
+    }
+
+    fn ensure_directory(&self, path: &str) -> BoxFuture<'_, Result<bool>> {
+        let path = path.to_string();
+        Box::pin(async move {
+            match self.metadata(&path).await {
+                Ok(entry) if entry.is_directory() => return Ok(false),
+                Ok(_) => return Err(Error::new(ErrorKind::AlreadyExists, path)),
+                Err(_) => {}
+            }
+            let Err(error) = self.make_directory(&path).await else {
+                return Ok(true);
+            };
+            match self.metadata(&path).await {
+                Ok(entry) if entry.is_directory() => Ok(false),
+                _ => Err(error),
+            }
         })
     }
 

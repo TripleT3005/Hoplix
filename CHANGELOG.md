@@ -27,6 +27,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Copying many files into an open folder puts less load on the connection: the folder is listed again at most once more while a listing is still running, instead of once for every finished file, and a running comparison with that folder no longer starts over after every file.
 - Batch renaming: the preview keeps up with typing when the search text starts with `*`, such as `* (1)`. With many thousand files the window no longer stalls on every key press.
 - SFTP: uploading folders needs one request less for each new folder, which is noticeably faster for many folders over a slow connection.
+- FTP and FTPS: uploading into folders that already exist needs one request less for each folder, which is noticeably faster when uploading a website again over a slow connection.
 
 #### Removed
 
@@ -136,6 +137,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Das Kopieren vieler Dateien in einen geöffneten Ordner belastet die Verbindung weniger: Läuft noch eine Auflistung, wird der Ordner danach höchstens einmal neu aufgelistet statt nach jeder fertigen Datei, und ein laufender Vergleich mit diesem Ordner beginnt nicht mehr nach jeder Datei von vorn.
 - Stapel-Umbenennen: Die Vorschau folgt der Eingabe auch dann flüssig, wenn der Suchtext mit `*` beginnt, etwa `* (1)`. Bei vielen tausend Dateien stockt das Fenster nicht mehr bei jedem Tastendruck.
 - SFTP: Beim Hochladen von Ordnern braucht jeder neue Ordner eine Anfrage weniger; bei vielen Ordnern über eine langsame Verbindung ist das spürbar schneller.
+- FTP und FTPS: Beim Hochladen in schon vorhandene Ordner braucht jeder Ordner eine Anfrage weniger; das erneute Hochladen einer Website über eine langsame Verbindung ist damit spürbar schneller.
 
 #### Entfernt
 
