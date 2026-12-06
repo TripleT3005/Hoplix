@@ -847,9 +847,12 @@ folder that cannot be read). cp -r and sync skip names that are not allowed,
 report each one and end with exit code 1. compare, sync and find also end with
 exit code 1 when a folder cannot be read. sync --dry-run lists both in its plan
 and ends with exit code 0. Where the target ignores upper and lower case,
-get, put, cp, sync and watch skip a file whose name there differs only in case
-(such as Notes.txt for notes.txt) with a warning, which keeps exit code 0;
-watch prints such a file as skipped.
+get, put, cp, sync and watch never replace a file whose name there, or the name
+of a folder on its path, differs only in case (such as Notes.txt for
+notes.txt). By default they skip it with a warning, which keeps exit code 0,
+and watch prints it as skipped; with --skip-existing it is skipped like other
+existing files, without that warning, and with --keep-both it is copied under
+a new name such as notes (1).txt.
 ";
 
 #[cfg(test)]
