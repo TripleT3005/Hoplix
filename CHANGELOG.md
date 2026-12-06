@@ -69,6 +69,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
 - Windows: files from a server that you open or edit are now marked as downloaded from the internet, like browsers do. Windows warns before running programs and scripts among them, and Office opens such documents in Protected View.
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` load the system DLLs they link against only from the Windows system folder, so a DLL with the same name placed next to the program (e.g. in the downloads folder) is no longer loaded.
+- Windows: libraries that Hoplix and `hoplix-cli` load while running, such as the Direct3D and Vulkan libraries for drawing the window, now also come only from the Windows system folder, so a DLL with the same name next to the program or in the current folder is not loaded.
 
 ### Deutsch
 
@@ -133,6 +134,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.
 - Windows: Dateien von einem Server, die du öffnest oder bearbeitest, werden jetzt wie bei Browsern als aus dem Internet heruntergeladen gekennzeichnet. Windows warnt, bevor darunter Programme und Skripte ausgeführt werden, und Office öffnet solche Dokumente in der geschützten Ansicht.
 - Unter Windows laden `hoplix.exe` und `hoplix-cli.exe` die System-DLLs, gegen die sie gelinkt sind, nur noch aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm (z. B. im Download-Ordner) wird nicht mehr geladen.
+- Windows: Bibliotheken, die Hoplix und `hoplix-cli` erst während der Ausführung laden, etwa die Direct3D- und Vulkan-Bibliotheken zum Zeichnen des Fensters, kommen jetzt ebenfalls nur aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm oder im aktuellen Ordner wird nicht geladen.
 
 ## [0.7.5] - 2026-12-04
 

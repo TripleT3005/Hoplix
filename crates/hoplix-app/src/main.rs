@@ -58,6 +58,7 @@ const APPLICATION_ID: &str = "hoplix";
 // Entry point
 
 fn main() -> iced::Result {
+    restrict_dll_search();
     let window = hoplix_core::config_dir()
         .map(|directory| Session::load(&directory))
         .and_then(|session| session.window)
@@ -96,3 +97,20 @@ fn platform_window_settings() -> iced::window::settings::PlatformSpecific {
 fn platform_window_settings() -> iced::window::settings::PlatformSpecific {
     iced::window::settings::PlatformSpecific::default()
 }
+
+// Platform
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn restrict_dll_search() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+    // wgpu loads the Direct3D, DXGI and Vulkan libraries by name at runtime; without this
+    // they would also be looked up next to the exe and in the working directory. Static
+    // imports are covered by /DEPENDENTLOADFLAG in build/resources.rs.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
+#[cfg(not(windows))]
+fn restrict_dll_search() {}
