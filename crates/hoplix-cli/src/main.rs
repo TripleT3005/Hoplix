@@ -43,6 +43,7 @@ struct Opened {
 // Entry point
 
 fn main() -> ExitCode {
+    restrict_dll_search();
     let invocation = match arguments::parse(std::env::args().skip(1)) {
         Ok(invocation) => invocation,
         Err(message) => {
@@ -204,6 +205,23 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
         ErrorKind::Other => detail.to_string(),
     }
 }
+
+// Platform
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn restrict_dll_search() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+    // Dependencies such as the windows crate can load libraries by name at runtime; without
+    // this they would also be looked up next to the exe and in the working directory. Static
+    // imports are covered by /DEPENDENTLOADFLAG in build/resources.rs.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
+#[cfg(not(windows))]
+fn restrict_dll_search() {}
 
 #[cfg(test)]
 mod tests;

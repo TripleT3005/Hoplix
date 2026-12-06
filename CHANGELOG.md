@@ -39,7 +39,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Properties: calculating the folder size stops when the changes are applied, and no longer stays at “Calculating…” when the tab is gone.
 - The Tab key keeps the focus inside an open dialog instead of moving it to the fields behind it.
 - Signing in with a passphrase-protected SSH key no longer holds up other connections and transfers while the key is decrypted.
-- Windows and macOS: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
+- Windows and macOS, and over SFTP on servers that ignore case: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
 - Changing permissions of a folder and everything in it no longer stops when the new permissions take away the right to list a folder; folders now change after their contents.
 - Windows: editor commands such as `code --wait %1`, the example in the settings, did not start, because programs like Visual Studio Code are started through a `.cmd` file. Hoplix now finds such names in `PATH` with the extensions of `PATHEXT`, like the command prompt.
 - If `settings.conf` could not be read at startup, Hoplix started with the default settings and overwrote the file with them on the next change. Like the other lists, the file is now left untouched until the next start, and Hoplix says so.
@@ -51,7 +51,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli sites import`: if a password could not be saved, the import stopped halfway and the remaining passwords were missing. Now all passwords are tried and the command reports how many could not be saved.
 - Exporting the transfer history no longer leaves a cut-off file behind when writing fails.
 - S3: a certificate you had trusted could be missed when another server with the same port had been trusted later, and a certificate trusted for a look-alike host name such as `evil-s3.example.com` could count for `s3.example.com`. Only the server itself and its subdomains (buckets) match now.
-- Adding a key to `authorized_keys` over WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
+- Adding a key to `authorized_keys` over WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked or the old one restored, and names it in the error otherwise. A copy left by an earlier attempt is never overwritten; Hoplix asks you to check and remove it first.
 - Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, `hoplix-cli sync` reports it, and both end with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
 - `hoplix-cli` without `--key`, `--agent` or `--password-env`: SSH servers that only accept passwords (no keyboard-interactive sign-in) got an empty password and refused the connection. The command now asks for the password on the terminal.
@@ -64,6 +64,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch` kept every finished upload in memory, so a watch running for days used more and more memory and got slower with each upload.
 - `hoplix-cli`: an IPv6 address without square brackets (for example `sftp://demo@fe80::1/`) was silently split at its last colon and led to a confusing connection error on a wrong port. It is now rejected with a hint to write it as `[fe80::1]:port`.
 - Opening a dialog or the command palette no longer resets the main window: the scroll position of file lists, search results, history and settings and the cursor in input fields stay as they were.
+- Linux and macOS: deleting a link to a folder, or a folder that contains one, failed with “not a folder”. Windows: a link to a folder whose target was gone could not be deleted. The link is now removed and its target left alone.
 - If the transfer history or the list of unfinished transfers contained bytes that are not valid UTF-8, Hoplix replaced them and saved the changed paths back, so resuming could miss the file. Like the other lists, such a file is now left untouched, and Hoplix says so.
 
 #### Security
@@ -75,6 +76,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
 - Windows: files from a server that you open or edit are now marked as downloaded from the internet, like browsers do. Windows warns before running programs and scripts among them, and Office opens such documents in Protected View.
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` load the system DLLs they link against only from the Windows system folder, so a DLL with the same name placed next to the program (e.g. in the downloads folder) is no longer loaded.
+- FTPS with implicit TLS through a proxy no longer passes the connection through a temporary port on `127.0.0.1`, which another program on the same computer could have taken over.
+- Updates: if `settings.conf` cannot be read, Hoplix no longer asks GitHub for new versions on its own, because the automatic check may be switched off in that file. “Check now” still works. After “Check now” in the first seconds after start, switching off the automatic check now also stops the check that was still waiting.
+- Windows: libraries that Hoplix and `hoplix-cli` load while running, such as the Direct3D and Vulkan libraries for drawing the window, now also come only from the Windows system folder, so a DLL with the same name next to the program or in the current folder is not loaded.
 
 ### Deutsch
 
@@ -109,7 +113,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Eigenschaften: Das Berechnen der Ordnergröße endet, wenn die Änderungen übernommen werden, und bleibt nicht mehr bei „Wird berechnet …“ stehen, wenn der Tab nicht mehr da ist.
 - Die Tab-Taste hält den Fokus in einem offenen Dialog, statt ihn auf die Felder dahinter zu setzen.
 - Die Anmeldung mit einem SSH-Schlüssel mit Passphrase hält andere Verbindungen und Übertragungen nicht mehr auf, während der Schlüssel entschlüsselt wird.
-- Windows und macOS: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
+- Windows und macOS sowie über SFTP auf Servern, die Groß- und Kleinschreibung nicht unterscheiden: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
 - Das Ändern der Berechtigungen eines Ordners samt Inhalt bricht nicht mehr ab, wenn die neuen Berechtigungen das Auflisten eines Ordners verbieten; Ordner werden jetzt nach ihrem Inhalt geändert.
 - Windows: Editor-Befehle wie `code --wait %1`, das Beispiel in den Einstellungen, starteten nicht, weil Programme wie Visual Studio Code über eine `.cmd`-Datei gestartet werden. Hoplix findet solche Namen jetzt wie die Eingabeaufforderung in `PATH` mit den Endungen aus `PATHEXT`.
 - Ließ sich `settings.conf` beim Start nicht lesen, startete Hoplix mit den Standardeinstellungen und überschrieb die Datei bei der nächsten Änderung damit. Wie bei den anderen Listen bleibt die Datei jetzt bis zum nächsten Start unangetastet, und Hoplix sagt das.
@@ -121,7 +125,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli sites import`: Ließ sich ein Passwort nicht speichern, brach der Import mittendrin ab und die übrigen Passwörter fehlten. Jetzt werden alle Passwörter versucht, und der Befehl meldet, wie viele nicht gespeichert werden konnten.
 - Der Export des Übertragungsverlaufs hinterlässt keine abgeschnittene Datei mehr, wenn das Schreiben fehlschlägt.
 - S3: Ein vertrautes Zertifikat konnte übersehen werden, wenn später ein anderer Server mit demselben Port vertraut wurde, und ein Zertifikat für einen ähnlichen Hostnamen wie `evil-s3.example.com` konnte für `s3.example.com` gelten. Jetzt passen nur der Server selbst und seine Subdomains (Buckets).
-- Beim Hinzufügen eines Schlüssels zu `authorized_keys` über WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
+- Beim Hinzufügen eines Schlüssels zu `authorized_keys` über WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft oder die alte wiederhergestellt ist, und nennt sie sonst in der Fehlermeldung. Eine Kopie von einem früheren Versuch wird nie überschrieben; Hoplix bittet dann, sie zuerst zu prüfen und zu entfernen.
 - Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn, und beide enden mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
 - `hoplix-cli` ohne `--key`, `--agent` oder `--password-env`: SSH-Server, die nur Passwörter annehmen (ohne Keyboard-Interactive-Anmeldung), bekamen ein leeres Passwort und lehnten die Verbindung ab. Der Befehl fragt jetzt im Terminal nach dem Passwort.
@@ -134,6 +138,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch` behielt jeden fertigen Upload im Speicher, sodass ein tagelang laufendes `watch` immer mehr Speicher brauchte und mit jedem Upload langsamer wurde.
 - `hoplix-cli`: Eine IPv6-Adresse ohne eckige Klammern (zum Beispiel `sftp://demo@fe80::1/`) wurde still am letzten Doppelpunkt zerlegt und führte zu einem unverständlichen Verbindungsfehler auf einem falschen Port. Sie wird jetzt mit dem Hinweis abgelehnt, sie als `[fe80::1]:port` zu schreiben.
 - Ein Dialog oder die Befehlspalette setzt das Hauptfenster nicht mehr zurück: Die Scrollposition von Dateilisten, Suchergebnissen, Verlauf und Einstellungen sowie der Cursor in Eingabefeldern bleiben erhalten.
+- Linux und macOS: Das Löschen einer Verknüpfung auf einen Ordner oder eines Ordners, der eine enthält, scheiterte mit „kein Ordner“. Windows: Eine Verknüpfung auf einen nicht mehr vorhandenen Ordner ließ sich nicht löschen. Jetzt wird die Verknüpfung entfernt und ihr Ziel nicht angetastet.
 - Enthielten der Übertragungsverlauf oder die Liste unfertiger Übertragungen Bytes, die kein gültiges UTF-8 sind, ersetzte Hoplix sie und speicherte die veränderten Pfade zurück, sodass das Fortsetzen die Datei verfehlen konnte. Wie bei den anderen Listen bleibt eine solche Datei jetzt unangetastet, und Hoplix sagt das.
 
 #### Sicherheit
@@ -145,6 +150,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.
 - Windows: Dateien von einem Server, die du öffnest oder bearbeitest, werden jetzt wie bei Browsern als aus dem Internet heruntergeladen gekennzeichnet. Windows warnt, bevor darunter Programme und Skripte ausgeführt werden, und Office öffnet solche Dokumente in der geschützten Ansicht.
 - Unter Windows laden `hoplix.exe` und `hoplix-cli.exe` die System-DLLs, gegen die sie gelinkt sind, nur noch aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm (z. B. im Download-Ordner) wird nicht mehr geladen.
+- FTPS mit implizitem TLS über einen Proxy leitet die Verbindung nicht mehr über einen vorübergehenden Port auf `127.0.0.1`, den ein anderes Programm auf demselben Computer hätte übernehmen können.
+- Updates: Ist `settings.conf` nicht lesbar, fragt Hoplix nicht mehr von sich aus bei GitHub nach neuen Versionen, denn in der Datei kann die automatische Prüfung abgeschaltet sein. „Jetzt prüfen“ geht weiterhin. Nach „Jetzt prüfen“ in den ersten Sekunden nach dem Start stoppt das Abschalten der automatischen Prüfung jetzt auch die noch wartende Prüfung.
+- Windows: Bibliotheken, die Hoplix und `hoplix-cli` erst während der Ausführung laden, etwa die Direct3D- und Vulkan-Bibliotheken zum Zeichnen des Fensters, kommen jetzt ebenfalls nur aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm oder im aktuellen Ordner wird nicht geladen.
 
 ## [0.7.5] - 2026-12-04
 

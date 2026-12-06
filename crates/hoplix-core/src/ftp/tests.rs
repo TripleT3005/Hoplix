@@ -26,26 +26,6 @@ fn active_mode_is_refused_through_a_proxy() {
     assert!(error.detail().contains("socks5://proxy.test:1080"));
 }
 
-#[tokio::test]
-async fn the_relay_forwards_one_connection() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let server = TcpListener::bind("127.0.0.1:0").await.expect("bound");
-    let upstream = TcpStream::connect(server.local_addr().expect("address"))
-        .await
-        .expect("connected");
-    let (mut remote, _) = server.accept().await.expect("accepted");
-    let address = relay(upstream).await.expect("relay");
-    let mut local = TcpStream::connect(address).await.expect("connected");
-    local.write_all(b"hello").await.expect("written");
-    let mut received = [0u8; 5];
-    remote.read_exact(&mut received).await.expect("read");
-    assert_eq!(&received, b"hello");
-    remote.write_all(b"world").await.expect("written");
-    local.read_exact(&mut received).await.expect("read");
-    assert_eq!(&received, b"world");
-    assert!(TcpStream::connect(address).await.is_err());
-}
-
 // Listings
 
 #[test]
