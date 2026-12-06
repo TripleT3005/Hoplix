@@ -22,6 +22,7 @@ use crate::{local_time, ui};
 pub const PATH_INPUT: &str = "exchange-path";
 pub const PASSWORD_INPUT: &str = "exchange-password";
 pub const CONFIRM_INPUT: &str = "exchange-confirm";
+pub const RECOMMENDED_PASSWORD_LENGTH: usize = 12;
 
 // Types
 
@@ -457,6 +458,14 @@ pub fn error_text(strings: &Strings, error: &ExchangeError) -> String {
     }
 }
 
+// Passwords
+
+// The export file and a portable vault can leave the computer, so a short password that
+// protects them gets a hint; the choice stays with the user.
+pub fn is_short_password(password: &str) -> bool {
+    !password.is_empty() && password.chars().count() < RECOMMENDED_PASSWORD_LENGTH
+}
+
 // Files
 
 fn is_file(path: &str) -> bool {
@@ -567,6 +576,23 @@ fn known_documents_folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_tests::test_password;
+
+    #[test]
+    fn passwords_shorter_than_twelve_characters_are_short() {
+        let password = test_password();
+        let prefix = |count: usize| password.chars().take(count).collect::<String>();
+        // U+FFFD takes three bytes in UTF-8, so these show that characters count, not bytes.
+        let wide = |count: usize| {
+            std::iter::repeat_n(char::REPLACEMENT_CHARACTER, count).collect::<String>()
+        };
+        assert!(!is_short_password(&prefix(0)));
+        assert!(is_short_password(&prefix(RECOMMENDED_PASSWORD_LENGTH - 1)));
+        assert!(!is_short_password(&prefix(RECOMMENDED_PASSWORD_LENGTH)));
+        assert!(!is_short_password(&password));
+        assert!(is_short_password(&wide(RECOMMENDED_PASSWORD_LENGTH - 1)));
+        assert!(!is_short_password(&wide(RECOMMENDED_PASSWORD_LENGTH)));
+    }
 
     #[test]
     fn default_paths_end_with_the_export_file_name() {

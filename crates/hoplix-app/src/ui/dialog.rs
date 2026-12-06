@@ -6,6 +6,7 @@ use iced::{Alignment, Background, Color, Element, Length};
 
 use crate::app::{Dialog, Hoplix, MasterMode, Message};
 use crate::prompts::{FIRST_INPUT_ID, PromptDialog, PromptMessage};
+use crate::site_exchange::{RECOMMENDED_PASSWORD_LENGTH, is_short_password};
 use crate::transfers::default_decision;
 use crate::{format, theme, ui};
 
@@ -449,6 +450,12 @@ fn master_password<'a>(
                 .on_submit_maybe(submit)
                 .padding(8),
         );
+        if is_short_password(password) {
+            body = body.push(ui::warning(strings.format(
+                "master.short",
+                &[("count", &RECOMMENDED_PASSWORD_LENGTH.to_string())],
+            )));
+        }
         if !confirm.is_empty() && password != confirm {
             body = body.push(text(strings.get("master.mismatch")).size(13));
         }

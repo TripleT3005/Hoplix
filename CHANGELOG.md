@@ -8,6 +8,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Added
+
+- A hint appears when a new master password or the password for an exported site list is shorter than 12 characters. Such a password is easy to crack once the file is out of your hands (exported lists are meant to be passed on, and portable Hoplix keeps saved passwords next to the program). It can still be used.
+
 #### Changed
 
 - A click next to a dialog no longer cancels dialogs where that has consequences beyond the dialog: the question about an existing file (it stopped the whole transfer), an unknown server key, questions from the server, renaming several files and dialogs that are still working. They close with their buttons or Esc; other dialogs still close with a click next to them.
@@ -105,6 +109,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Windows: libraries that Hoplix and `hoplix-cli` load while running, such as the Direct3D and Vulkan libraries for drawing the window, now also come only from the Windows system folder, so a DLL with the same name next to the program or in the current folder is not loaded.
 
 ### Deutsch
+
+#### Neu
+
+- Ein Hinweis erscheint, wenn ein neues Master-Passwort oder das Passwort für eine exportierte Site-Liste kürzer als 12 Zeichen ist. Ein solches Passwort lässt sich leicht knacken, sobald die Datei in fremde Hände gerät (exportierte Listen sind zum Weitergeben gedacht, und das portable Hoplix speichert Passwörter neben dem Programm). Verwenden lässt es sich trotzdem.
 
 #### Geändert
 

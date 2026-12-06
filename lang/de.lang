@@ -371,6 +371,7 @@ master.change = Ändern
 master.password = Master-Passwort
 master.confirm = Master-Passwort wiederholen
 master.mismatch = Die Passwörter stimmen nicht überein.
+master.short = Passwörter mit weniger als {count} Zeichen kann jeder, der die Datei in die Hände bekommt, leicht knacken. Ein längeres Passwort oder ein Satz aus mehreren Wörtern schützt sie besser.
 master.working = Bitte warten …
 error.wrong_master_password = Das Master-Passwort ist falsch.
 error.vault_locked = Die gespeicherten Passwörter sind gesperrt.
