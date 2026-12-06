@@ -572,12 +572,14 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
                     .unwrap_or(0),
                 modified: entry.source(from).and_then(|source| source.modified),
             }),
+            // A link to a folder is removed as a link, never with the folder it points to.
             Decision::Delete(side) => deletions.push((
                 entry.depth(),
                 SyncAction::Delete {
                     side,
                     path: entry.path.clone(),
-                    is_directory: entry.is_directory(),
+                    is_directory: entry.is_directory()
+                        && !entry.source(side).is_some_and(|target| target.is_link),
                 },
             )),
         }

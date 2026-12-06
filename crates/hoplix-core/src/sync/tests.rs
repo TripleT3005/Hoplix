@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use super::*;
-use crate::test_support::temporary_directory;
+use crate::test_support::{link_folder, temporary_directory};
 use crate::{
     BoxFuture, EntryKind, Error, JobStatus, LocalFileSystem, Reader, TransferEvent, Writer,
 };
@@ -782,6 +782,34 @@ fn flat_plans_leave_folders_alone() {
     assert!(build_plan(&[], &options).is_empty());
 }
 
+#[test]
+fn links_to_folders_are_deleted_as_links() {
+    let mut link = compared("link", CompareStatus::OnlyRight, true);
+    if let Some(entry) = link.right.as_mut() {
+        entry.is_link = true;
+    }
+    let entries = [compared("extra", CompareStatus::OnlyRight, true), link];
+    let plan = build_plan(
+        &entries,
+        &options(SyncDirection::LeftToRight, SyncMode::Mirror, true),
+    );
+    assert_eq!(
+        plan.actions,
+        [
+            SyncAction::Delete {
+                side: Side::Right,
+                path: "link".to_string(),
+                is_directory: false
+            },
+            SyncAction::Delete {
+                side: Side::Right,
+                path: "extra".to_string(),
+                is_directory: true
+            },
+        ]
+    );
+}
+
 // Running
 
 #[tokio::test(flavor = "multi_thread")]
@@ -873,6 +901,41 @@ async fn both_ways_exchanges_files() {
     );
     assert!(directory.join("left/from-right.txt").is_file());
     assert!(directory.join("right/from-left.txt").is_file());
+    let again = compare(&left, &right, &options.compare)
+        .await
+        .expect("comparing failed");
+    assert!(again.iter().all(|entry| !entry.status.is_difference()));
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mirroring_removes_links_to_folders_but_not_their_targets() {
+    let directory = temporary_directory("sync", "folder-links");
+    let left = directory.join("left");
+    let right = directory.join("right");
+    let outside = directory.join("outside");
+    write(&left.join("kept.txt"), b"x", 0);
+    write(&right.join("kept.txt"), b"x", 0);
+    write(&outside.join("linked.txt"), b"linked", 0);
+    link_folder(&outside, &right.join("link"));
+    let (left, right) = (local(&left), local(&right));
+    let options = options(SyncDirection::LeftToRight, SyncMode::Mirror, true);
+
+    let plan = plan(&left, &right, &options)
+        .await
+        .expect("planning failed");
+    assert_eq!(plan.summary().deletions, 1);
+    let queue = TransferQueue::default();
+    let jobs = execute_plan(&plan, &left, &right, &queue)
+        .await
+        .expect("running failed");
+    assert!(jobs.is_empty());
+
+    assert!(std::fs::symlink_metadata(directory.join("right/link")).is_err());
+    assert_eq!(
+        std::fs::read(outside.join("linked.txt")).expect("reading failed"),
+        b"linked"
+    );
     let again = compare(&left, &right, &options.compare)
         .await
         .expect("comparing failed");
