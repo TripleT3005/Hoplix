@@ -1362,8 +1362,14 @@ mod tests {
             )
         );
         for output in [dialog, pending, message, loaded] {
-            assert!(output.contains("***"), "{output}");
-            assert!(!output.contains(&chosen), "{output}");
+            assert!(
+                output.contains("***"),
+                "Debug output lacks the redaction marker"
+            );
+            assert!(
+                !output.contains(&chosen),
+                "Debug output reveals the password"
+            );
         }
         let _ = app.update(Message::DialogCancelled);
         assert_eq!(app.dialog, None);

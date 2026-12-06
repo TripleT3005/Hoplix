@@ -262,7 +262,7 @@ mod tests {
         dialog.answers[0] = SecretText::from("one-time-code-4711");
         let input = PromptMessage::Input(0, SecretText::from("one-time-code-4711"));
         for output in [format!("{dialog:?}"), format!("{input:?}")] {
-            assert!(!output.contains("4711"), "{output}");
+            assert!(!output.contains("4711"), "Debug output reveals the answer");
         }
     }
 
