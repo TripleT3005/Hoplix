@@ -2143,7 +2143,7 @@ async fn resuming_never_appends_to_a_file_in_another_spelling() {
     assert!(conflicts[0].can_resume);
     assert_eq!(target.contents(), pairs(&[("/t/README.md", "brand new")]));
 
-    // An answer for all to resume replaces the further files under another spelling, too.
+    // A remembered answer to resume never replaces a further file under another spelling.
     let target = Arc::new(
         CaseFileSystem::new(true, &[("/t/docs/A.md", "old"), ("/t/docs/B.md", "old")])
             .with_folder("/t"),
@@ -2152,14 +2152,95 @@ async fn resuming_never_appends_to_a_file_in_another_spelling() {
     let mut events = start(&queue);
     let source = [("/s/docs/a.md", "brand new"), ("/s/docs/b.md", "brand new")];
     let id = copy_into_t(&queue, &source, "/s/docs", &target);
-    let conflicts = answer_until_done(&queue, &mut events, &[id], |_| {
-        (ConflictDecision::Resume, true)
+    let conflicts = answer_until_done(&queue, &mut events, &[id], |conflict| {
+        match conflict.target_path.as_str() {
+            "/t/docs/a.md" => (ConflictDecision::Resume, true),
+            _ => (ConflictDecision::Skip, false),
+        }
     })
     .await;
-    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts.len(), 2, "{conflicts:?}");
     assert_eq!(
         target.contents(),
-        pairs(&[("/t/docs/A.md", "brand new"), ("/t/docs/B.md", "brand new")])
+        pairs(&[("/t/docs/A.md", "brand new"), ("/t/docs/B.md", "old")])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resuming_for_all_a_file_of_the_same_name_asks_for_another_spelling() {
+    let target = Arc::new(
+        CaseFileSystem::new(true, &[("/t/n.txt", "old"), ("/t/README.md", "kept")])
+            .with_folder("/t"),
+    );
+    let queue = TransferQueue::new(1);
+    let run = queue.new_run();
+    let mut events = start(&queue);
+    let add = |source_path: &str, content: &'static str, case_check| {
+        let source: [(&str, &str); 1] = [(source_path, content)];
+        queue.add_with(
+            TransferRequest {
+                source: Arc::new(CaseFileSystem::new(false, &source)),
+                source_path: source_path.to_string(),
+                target: Arc::clone(&target) as Arc<dyn FileSystem>,
+                target_directory: "/t".to_string(),
+                target_name: None,
+            },
+            JobOptions {
+                policy: Some(ConflictPolicy::Ask),
+                case_check,
+                run: Some(run),
+                ..JobOptions::default()
+            },
+        )
+    };
+    let ids = [
+        add("/s/n.txt", "new", CaseCheck::Clash),
+        add("/s/readme.md", "brand new", CaseCheck::Probe),
+    ];
+    let conflicts = answer_until_done(&queue, &mut events, &ids, |conflict| {
+        match conflict.existing_name {
+            Some(ExistingName::Same) => (ConflictDecision::Resume, true),
+            _ => (ConflictDecision::Skip, false),
+        }
+    })
+    .await;
+    let names: Vec<_> = conflicts
+        .iter()
+        .map(|conflict| conflict.existing_name.clone())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            Some(ExistingName::Same),
+            Some(ExistingName::DiffersInCase("README.md".to_string())),
+        ]
+    );
+    assert_eq!(
+        target.contents(),
+        pairs(&[("/t/README.md", "kept"), ("/t/n.txt", "old")])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn targets_that_fold_ascii_only_still_check_the_other_files_of_a_folder() {
+    let existing = [("/t/d/café.txt", "old"), ("/t/d/Photo.jpg", "kept")];
+    let source = [("/s/d/café.txt", "new"), ("/s/d/photo.jpg", "new")];
+    let run = run_case_copy(
+        &source,
+        "/s/d",
+        CaseFileSystem::new(true, &existing),
+        ConflictPolicy::Overwrite,
+        ConflictDecision::Skip,
+    )
+    .await;
+    assert_eq!(run.conflicts.len(), 1, "{:?}", run.conflicts);
+    assert_eq!(
+        run.conflicts[0].existing_name,
+        Some(ExistingName::DiffersInCase("Photo.jpg".to_string()))
+    );
+    assert_eq!(
+        run.target.contents(),
+        pairs(&[("/t/d/Photo.jpg", "kept"), ("/t/d/café.txt", "new")])
     );
 }
 

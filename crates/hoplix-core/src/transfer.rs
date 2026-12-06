@@ -1360,10 +1360,13 @@ impl TransferQueue {
         } else {
             policy
         };
+        // Resuming continues a file of the same name, so a remembered answer to resume asks
+        // before it would replace a file under another name.
         let case_answer = existing_name
             .is_some()
             .then(|| self.with_job(id, |job| job.case_answer).flatten())
-            .flatten();
+            .flatten()
+            .filter(|answer| !(differs_in_case && *answer == ConflictDecision::Resume));
         let decision = match (policy, case_answer) {
             (ConflictPolicy::Ask, Some(answer)) => answer,
             (ConflictPolicy::Ask, None) => {
@@ -1449,8 +1452,8 @@ impl TransferQueue {
         names.reverse();
         // Where the other spelling is not found, the target tells case apart, so the existing
         // file has exactly this name. This saves listing folders on most servers.
-        let swapped: Vec<String> = names.iter().map(|name| swap_case(name)).collect();
-        if swapped == names {
+        let swapped_names: Vec<String> = names.iter().map(|name| swap_case(name)).collect();
+        if swapped_names == names {
             return ExistingName::Same;
         }
         // The files of a folder share the answer, so the folder is asked once per run.
@@ -1463,7 +1466,7 @@ impl TransferQueue {
         {
             return ExistingName::Same;
         }
-        let Ok(swapped) = swapped
+        let Ok(swapped) = swapped_names
             .iter()
             .try_fold(base.clone(), |path, name| file_system.child(&path, name))
         else {
@@ -1471,7 +1474,11 @@ impl TransferQueue {
         };
         match file_system.metadata(&swapped).await {
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                self.with_job(id, |job| job.case_sensitive_folders.insert(target_folder));
+                // Some targets fold ASCII letters only, so a miss for other letters says
+                // nothing about the rest of the folder.
+                if swaps_ascii_only(&names, &swapped_names) {
+                    self.with_job(id, |job| job.case_sensitive_folders.insert(target_folder));
+                }
                 return ExistingName::Same;
             }
             Err(_) => return ExistingName::Unknown,
@@ -1896,6 +1903,14 @@ fn swap_case(name: &str) -> String {
             }
         })
         .collect()
+}
+
+fn swaps_ascii_only(names: &[String], swapped_names: &[String]) -> bool {
+    names.iter().zip(swapped_names).all(|(name, swapped)| {
+        name.chars()
+            .zip(swapped.chars())
+            .all(|(character, other)| character == other || character.is_ascii())
+    })
 }
 
 async fn free_name(file_system: &dyn FileSystem, path: &str) -> Result<String> {

@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use hoplix_core::{
-    ConflictDecision, ConflictPolicy, FileSystem, JobId, JobOptions, JobSnapshot, JobStatus,
-    SiteLimit, TransferEvent, TransferQueue, TransferRequest,
+    Conflict, ConflictDecision, ConflictPolicy, ExistingName, FileSystem, JobId, JobOptions,
+    JobSnapshot, JobStatus, SiteLimit, TransferEvent, TransferQueue, TransferRequest,
 };
 use iced::futures::SinkExt;
 use iced::keyboard::Modifiers;
@@ -523,6 +523,14 @@ impl Hoplix {
 
 // Helpers
 
+// Replacing a file under another name loses that file, so Enter skips it instead.
+pub(crate) fn default_decision(conflict: &Conflict) -> ConflictDecision {
+    match conflict.existing_name {
+        Some(ExistingName::DiffersInCase(_)) => ConflictDecision::Skip,
+        _ => ConflictDecision::Overwrite,
+    }
+}
+
 pub(crate) fn same_file_system(a: &Arc<dyn FileSystem>, b: &Arc<dyn FileSystem>) -> bool {
     (!a.is_remote() && !b.is_remote()) || std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
 }
@@ -877,6 +885,31 @@ mod tests {
         let _ = app.update(Message::ConflictAnswered(ConflictDecision::Skip));
         assert!(app.dialog.is_none());
         assert!(app.conflicts.is_empty());
+    }
+
+    #[test]
+    fn only_names_in_another_spelling_default_to_skipping() {
+        let conflict = |existing_name| Conflict {
+            job: 1,
+            target_path: "/srv/a.txt".to_string(),
+            source_size: 1,
+            target_size: 1,
+            can_resume: false,
+            existing_name,
+            run: 1,
+        };
+        let cases = [
+            (None, ConflictDecision::Overwrite),
+            (Some(ExistingName::Same), ConflictDecision::Overwrite),
+            (Some(ExistingName::Unknown), ConflictDecision::Overwrite),
+            (
+                Some(ExistingName::DiffersInCase("A.txt".to_string())),
+                ConflictDecision::Skip,
+            ),
+        ];
+        for (existing_name, decision) in cases {
+            assert_eq!(default_decision(&conflict(existing_name)), decision);
+        }
     }
 
     #[test]
