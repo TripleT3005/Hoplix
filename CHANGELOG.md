@@ -39,7 +39,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Properties: calculating the folder size stops when the changes are applied, and no longer stays at “Calculating…” when the tab is gone.
 - The Tab key keeps the focus inside an open dialog instead of moving it to the fields behind it.
 - Signing in with a passphrase-protected SSH key no longer holds up other connections and transfers while the key is decrypted.
-- Windows and macOS: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
+- Windows and macOS, and over SFTP on servers that ignore case: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
 - Changing permissions of a folder and everything in it no longer stops when the new permissions take away the right to list a folder; folders now change after their contents.
 - Windows: editor commands such as `code --wait %1`, the example in the settings, did not start, because programs like Visual Studio Code are started through a `.cmd` file. Hoplix now finds such names in `PATH` with the extensions of `PATHEXT`, like the command prompt.
 - If `settings.conf` could not be read at startup, Hoplix started with the default settings and overwrote the file with them on the next change. Like the other lists, the file is now left untouched until the next start, and Hoplix says so.
@@ -63,6 +63,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch` kept every finished upload in memory, so a watch running for days used more and more memory and got slower with each upload.
 - `hoplix-cli`: an IPv6 address without square brackets (for example `sftp://demo@fe80::1/`) was silently split at its last colon and led to a confusing connection error on a wrong port. It is now rejected with a hint to write it as `[fe80::1]:port`.
 - Opening a dialog or the command palette no longer resets the main window: the scroll position of file lists, search results, history and settings and the cursor in input fields stay as they were.
+- Linux and macOS: deleting a link to a folder, or a folder that contains one, failed with “not a folder”. Windows: a link to a folder whose target was gone could not be deleted. The link is now removed and its target left alone.
+- A full disk or an exceeded quota now shows “there is not enough space” instead of a general error, and the transfer is no longer retried in vain.
+- If the transfer history or the list of unfinished transfers contained bytes that are not valid UTF-8, Hoplix replaced them and saved the changed paths back, so resuming could miss the file. Like the other lists, such a file is now left untouched, and Hoplix says so.
 
 #### Security
 
@@ -75,6 +78,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` load the system DLLs they link against only from the Windows system folder, so a DLL with the same name placed next to the program (e.g. in the downloads folder) is no longer loaded.
 - FTPS with implicit TLS through a proxy no longer passes the connection through a temporary port on `127.0.0.1`, which another program on the same computer could have taken over.
 - Updates: if `settings.conf` cannot be read, Hoplix no longer asks GitHub for new versions on its own, because the automatic check may be switched off in that file. “Check now” still works. After “Check now” in the first seconds after start, switching off the automatic check now also stops the check that was still waiting.
+- Windows: libraries that Hoplix and `hoplix-cli` load while running, such as the Direct3D and Vulkan libraries for drawing the window, now also come only from the Windows system folder, so a DLL with the same name next to the program or in the current folder is not loaded.
 
 ### Deutsch
 
@@ -109,7 +113,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Eigenschaften: Das Berechnen der Ordnergröße endet, wenn die Änderungen übernommen werden, und bleibt nicht mehr bei „Wird berechnet …“ stehen, wenn der Tab nicht mehr da ist.
 - Die Tab-Taste hält den Fokus in einem offenen Dialog, statt ihn auf die Felder dahinter zu setzen.
 - Die Anmeldung mit einem SSH-Schlüssel mit Passphrase hält andere Verbindungen und Übertragungen nicht mehr auf, während der Schlüssel entschlüsselt wird.
-- Windows und macOS: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
+- Windows und macOS sowie über SFTP auf Servern, die Groß- und Kleinschreibung nicht unterscheiden: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
 - Das Ändern der Berechtigungen eines Ordners samt Inhalt bricht nicht mehr ab, wenn die neuen Berechtigungen das Auflisten eines Ordners verbieten; Ordner werden jetzt nach ihrem Inhalt geändert.
 - Windows: Editor-Befehle wie `code --wait %1`, das Beispiel in den Einstellungen, starteten nicht, weil Programme wie Visual Studio Code über eine `.cmd`-Datei gestartet werden. Hoplix findet solche Namen jetzt wie die Eingabeaufforderung in `PATH` mit den Endungen aus `PATHEXT`.
 - Ließ sich `settings.conf` beim Start nicht lesen, startete Hoplix mit den Standardeinstellungen und überschrieb die Datei bei der nächsten Änderung damit. Wie bei den anderen Listen bleibt die Datei jetzt bis zum nächsten Start unangetastet, und Hoplix sagt das.
@@ -133,6 +137,9 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch` behielt jeden fertigen Upload im Speicher, sodass ein tagelang laufendes `watch` immer mehr Speicher brauchte und mit jedem Upload langsamer wurde.
 - `hoplix-cli`: Eine IPv6-Adresse ohne eckige Klammern (zum Beispiel `sftp://demo@fe80::1/`) wurde still am letzten Doppelpunkt zerlegt und führte zu einem unverständlichen Verbindungsfehler auf einem falschen Port. Sie wird jetzt mit dem Hinweis abgelehnt, sie als `[fe80::1]:port` zu schreiben.
 - Ein Dialog oder die Befehlspalette setzt das Hauptfenster nicht mehr zurück: Die Scrollposition von Dateilisten, Suchergebnissen, Verlauf und Einstellungen sowie der Cursor in Eingabefeldern bleiben erhalten.
+- Linux und macOS: Das Löschen einer Verknüpfung auf einen Ordner oder eines Ordners, der eine enthält, scheiterte mit „kein Ordner“. Windows: Eine Verknüpfung auf einen nicht mehr vorhandenen Ordner ließ sich nicht löschen. Jetzt wird die Verknüpfung entfernt und ihr Ziel nicht angetastet.
+- Bei voller Festplatte oder überschrittenem Kontingent heißt es jetzt „es ist nicht genug Platz frei“ statt eines allgemeinen Fehlers, und die Übertragung wird nicht mehr vergeblich wiederholt.
+- Enthielten der Übertragungsverlauf oder die Liste unfertiger Übertragungen Bytes, die kein gültiges UTF-8 sind, ersetzte Hoplix sie und speicherte die veränderten Pfade zurück, sodass das Fortsetzen die Datei verfehlen konnte. Wie bei den anderen Listen bleibt eine solche Datei jetzt unangetastet, und Hoplix sagt das.
 
 #### Sicherheit
 
@@ -145,6 +152,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Unter Windows laden `hoplix.exe` und `hoplix-cli.exe` die System-DLLs, gegen die sie gelinkt sind, nur noch aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm (z. B. im Download-Ordner) wird nicht mehr geladen.
 - FTPS mit implizitem TLS über einen Proxy leitet die Verbindung nicht mehr über einen vorübergehenden Port auf `127.0.0.1`, den ein anderes Programm auf demselben Computer hätte übernehmen können.
 - Updates: Ist `settings.conf` nicht lesbar, fragt Hoplix nicht mehr von sich aus bei GitHub nach neuen Versionen, denn in der Datei kann die automatische Prüfung abgeschaltet sein. „Jetzt prüfen“ geht weiterhin. Nach „Jetzt prüfen“ in den ersten Sekunden nach dem Start stoppt das Abschalten der automatischen Prüfung jetzt auch die noch wartende Prüfung.
+- Windows: Bibliotheken, die Hoplix und `hoplix-cli` erst während der Ausführung laden, etwa die Direct3D- und Vulkan-Bibliotheken zum Zeichnen des Fensters, kommen jetzt ebenfalls nur aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm oder im aktuellen Ordner wird nicht geladen.
 
 ## [0.7.5] - 2026-12-04
 

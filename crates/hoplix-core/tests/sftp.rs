@@ -222,6 +222,44 @@ async fn file_operations_work_remotely() {
         .rename(&file, &renamed)
         .await
         .expect("renaming failed");
+    let shouted = file_system.join(&root, "RENAMED.txt");
+    file_system
+        .rename(&renamed, &shouted)
+        .await
+        .expect("changing the case failed");
+    let spellings: Vec<_> = file_system
+        .list(&root)
+        .await
+        .expect("listing failed")
+        .into_iter()
+        .map(|entry| entry.name)
+        .filter(|name| name.eq_ignore_ascii_case("renamed.txt"))
+        .collect();
+    assert_eq!(spellings, ["RENAMED.txt"]);
+    file_system
+        .rename(&shouted, &renamed)
+        .await
+        .expect("changing the case back failed");
+    // Where both spellings are different files, the other one is still never overwritten.
+    if file_system.metadata(&shouted).await.is_err() {
+        let mut writer = file_system
+            .open_write(&shouted, 0)
+            .await
+            .expect("opening failed");
+        writer.shutdown().await.expect("closing failed");
+        drop(writer);
+        assert_eq!(
+            file_system
+                .rename(&renamed, &shouted)
+                .await
+                .map_err(|e| e.kind()),
+            Err(ErrorKind::AlreadyExists)
+        );
+        file_system
+            .remove_file(&shouted)
+            .await
+            .expect("removing failed");
+    }
     let mut names: Vec<_> = file_system
         .list(&root)
         .await

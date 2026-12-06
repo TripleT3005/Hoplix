@@ -5,6 +5,18 @@ use std::path::{Path, PathBuf};
 
 use crate::new_id;
 
+// Reading
+
+/// Reads a saved list; a missing file is `None`, text that is not UTF-8 is `InvalidData`, so that
+/// the caller keeps the file instead of saving a damaged copy over it.
+pub fn read_if_present(path: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 // Writing
 
 pub fn write_atomically(path: &Path, content: &[u8]) -> io::Result<()> {
@@ -81,6 +93,24 @@ mod tests {
         remove_if_present(&path).expect("removing failed");
         remove_if_present(&path).expect("removing a missing file failed");
         assert!(!path.exists());
+        fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn saved_lists_are_read_as_text_if_present() {
+        let directory = temporary_directory("storage", "read");
+        let path = directory.join("history.conf");
+        assert_eq!(read_if_present(&path).expect("reading failed"), None);
+        fs::write(&path, "[entry]").expect("writing failed");
+        assert_eq!(
+            read_if_present(&path).expect("reading failed").as_deref(),
+            Some("[entry]")
+        );
+        fs::write(&path, [b'[', 0xff, b']']).expect("writing failed");
+        assert_eq!(
+            read_if_present(&path).expect_err("read").kind(),
+            io::ErrorKind::InvalidData
+        );
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 

@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 
 use crate::key_value::{self, Section};
-use crate::storage::write_atomically;
+use crate::storage::{read_if_present, write_atomically};
 
 // Constants
 
@@ -122,11 +122,8 @@ impl Bookmarks {
     }
 
     pub fn load(directory: &Path) -> io::Result<Self> {
-        match fs::read_to_string(directory.join(BOOKMARKS_FILE)) {
-            Ok(text) => Ok(Self::parse(&text)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error),
-        }
+        Ok(read_if_present(&directory.join(BOOKMARKS_FILE))?
+            .map_or_else(|| Self::default(), |text| Self::parse(&text)))
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {

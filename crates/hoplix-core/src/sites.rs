@@ -7,7 +7,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::key_value::{self, Section};
 use crate::options::{self, ConnectionOptions, FileNameEncoding, FtpMode};
-use crate::storage::write_atomically;
+use crate::storage::{read_if_present, write_atomically};
 use crate::{
     ANONYMOUS_USER, Bookmarks, ConnectionParams, Protocol, Route, SiteJump, SiteProxy,
     jump_secret_name, proxy_secret_name, secret_name,
@@ -381,11 +381,8 @@ impl SiteList {
     // Storage
 
     pub fn load(directory: &Path) -> io::Result<Self> {
-        match fs::read_to_string(directory.join(SITES_FILE)) {
-            Ok(text) => Ok(Self::parse(&text)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error),
-        }
+        Ok(read_if_present(&directory.join(SITES_FILE))?
+            .map_or_else(|| Self::default(), |text| Self::parse(&text)))
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {
