@@ -83,7 +83,7 @@ pub(crate) struct Response {
 
 pub(crate) struct Upload {
     sender: BodySender,
-    answer: Answer,
+    answer: Option<Answer>,
     idle: Pool,
     timeout: Duration,
     length: Option<u64>,
@@ -459,7 +459,7 @@ impl Client {
             let Ok(Some(joined)) = early else {
                 return Ok(Ok(Upload {
                     sender,
-                    answer,
+                    answer: Some(answer),
                     idle: Arc::clone(&self.idle),
                     timeout: self.timeout,
                     length,
@@ -474,7 +474,7 @@ impl Client {
                     continue;
                 }
                 Ok(Err(error)) => return Err(io_error(&error)),
-                Err(_) => return Err(Error::new(ErrorKind::Other, "the upload was aborted")),
+                Err(_) => return Err(upload_aborted()),
             };
             fresh = false;
             if head.status == 401 {
@@ -621,19 +621,23 @@ impl Upload {
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "timed out"))?
     }
 
-    async fn interim_answer(&mut self) -> Option<Head> {
-        if !self.answer.is_finished() {
+    async fn interim_answer(&mut self) -> Option<io::Result<Head>> {
+        if !self.answer.as_ref()?.is_finished() {
             return None;
         }
         self.early_answer().await
     }
 
-    async fn early_answer(&mut self) -> Option<Head> {
-        let (_, result) = tokio::time::timeout(CONTINUE_WAIT, &mut self.answer)
-            .await
-            .ok()?
-            .ok()?;
-        result.ok().map(|response| Head::of(&response))
+    // A finished JoinHandle must not be polled again, so the handle is dropped once it answered.
+    async fn early_answer(&mut self) -> Option<io::Result<Head>> {
+        let answer = self.answer.as_mut()?;
+        let joined = tokio::time::timeout(CONTINUE_WAIT, answer).await.ok()?;
+        self.answer = None;
+        Some(match joined {
+            Ok((_, Ok(response))) => Ok(Head::of(&response)),
+            Ok((_, Err(error))) => Err(to_io(&io_error(&error))),
+            Err(_) => Err(to_io(&upload_aborted())),
+        })
     }
 
     async fn finish(self) -> Result<Head> {
@@ -646,9 +650,8 @@ impl Upload {
         let finish = async {
             // With a known length hyper ends the body itself after the last byte.
             let _ = sender.finish().await;
-            let (connection, result) = answer
-                .await
-                .map_err(|_| Error::new(ErrorKind::Other, "the upload was aborted"))?;
+            let answer = answer.ok_or_else(upload_aborted)?;
+            let (connection, result) = answer.await.map_err(|_| upload_aborted())?;
             let response = result.map_err(|error| io_error(&error))?;
             let head = Head::of(&response);
             let drained = transport::read_limited(response.into_body(), MAX_DRAIN).await;
@@ -697,8 +700,8 @@ impl Upload {
             {
                 return Err(size_changed());
             }
-            if let Some(head) = self.interim_answer().await {
-                let refusal = check(&head).err().unwrap_or_else(|| {
+            if let Some(answer) = self.interim_answer().await {
+                let refusal = check(&answer?).err().unwrap_or_else(|| {
                     Error::new(
                         ErrorKind::Other,
                         "the server answered before the upload ended",
@@ -707,11 +710,11 @@ impl Upload {
                 return Err(to_io(&refusal));
             }
             if let Err(error) = self.write(&buffer[..read]).await {
-                let refusal = match self.early_answer().await {
-                    Some(head) => check(&head).err(),
-                    None => None,
-                };
-                return Err(refusal.map_or(error, |refusal| to_io(&refusal)));
+                return Err(match self.early_answer().await {
+                    Some(Ok(head)) => check(&head).err().map_or(error, |refusal| to_io(&refusal)),
+                    Some(Err(failure)) => failure,
+                    None => error,
+                });
             }
             self.sent += read as u64;
         }
@@ -772,6 +775,10 @@ impl AsyncWrite for UploadWriter {
             Err(_) => Err(io::Error::other("the upload was aborted")),
         })
     }
+}
+
+fn upload_aborted() -> Error {
+    Error::new(ErrorKind::Other, "the upload was aborted")
 }
 
 fn size_changed() -> io::Error {

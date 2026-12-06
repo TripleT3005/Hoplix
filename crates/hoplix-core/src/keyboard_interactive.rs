@@ -9,6 +9,7 @@ pub const PROMPT_UNAVAILABLE: &str = "the server asks for input that nobody can 
 const MAX_REQUESTS: usize = 16;
 const MAX_ROUNDS: usize = 8;
 const MAX_KEYBOARD_ATTEMPTS: usize = 3;
+const MAX_TYPED_PASSWORD_ATTEMPTS: usize = 3;
 
 // Types
 
@@ -174,6 +175,9 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
         answered: Vec::new(),
     };
     let mut keyboard_attempts = 0;
+    // Owner of the password the user typed last, so a typo can be corrected like with OpenSSH.
+    let mut typed_for = None;
+    let mut typed_attempts = 0;
     let (mut outcome, mut last) = match context.password {
         Some(password) if prefers_keyboard(password, offered) => {
             keyboard_attempts += 1;
@@ -185,7 +189,9 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
         Some(password) => {
             rounds.autofill = None;
             let password = if password.is_empty() {
-                ask_password(context, context.label).await?
+                typed_for = Some(context.label);
+                typed_attempts = 1;
+                ask_password(context, context.label, false).await?
             } else {
                 password.to_string()
             };
@@ -201,10 +207,20 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
             return Ok(());
         };
         let retry = last == Last::Keyboard && keyboard_attempts < MAX_KEYBOARD_ATTEMPTS;
+        let retyped = typed_for.filter(|_| {
+            last == Last::Password
+                && !partial
+                && methods.password
+                && typed_attempts < MAX_TYPED_PASSWORD_ATTEMPTS
+        });
         if methods.keyboard && (partial || retry) {
             keyboard_attempts += 1;
             outcome = keyboard(channel, context, &mut rounds).await?;
             last = Last::Keyboard;
+        } else if let Some(owner) = retyped {
+            typed_attempts += 1;
+            let password = ask_password(context, owner, true).await?;
+            outcome = channel.password(password).await?;
         } else if partial && methods.password {
             let saved = context
                 .password
@@ -213,6 +229,7 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
                 .next
                 .and_then(|next| next.password)
                 .filter(|password| !password.is_empty() && !next_used);
+            typed_for = None;
             let password = match (saved, next) {
                 (Some(password), _) => password.to_string(),
                 (None, Some(password)) => {
@@ -221,7 +238,9 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
                 }
                 (None, None) => {
                     let owner = context.next.map_or(context.label, |next| next.label);
-                    ask_password(context, owner).await?
+                    typed_for = Some(owner);
+                    typed_attempts = 1;
+                    ask_password(context, owner, false).await?
                 }
             };
             password_used = true;
@@ -235,7 +254,7 @@ pub(crate) async fn sign_in(channel: &mut impl AuthChannel, context: &SignIn<'_>
     Err(failed(context.label))
 }
 
-async fn ask_password(context: &SignIn<'_>, owner: &str) -> Result<String> {
+async fn ask_password(context: &SignIn<'_>, owner: &str, repeated: bool) -> Result<String> {
     let Some(prompter) = context.prompter else {
         return Err(Error::new(
             ErrorKind::AuthenticationFailed,
@@ -246,7 +265,7 @@ async fn ask_password(context: &SignIn<'_>, owner: &str) -> Result<String> {
         text: format!("{owner}'s password:"),
         echo: false,
     };
-    let request = PromptRequest::new(context, "", "", vec![field], false);
+    let request = PromptRequest::new(context, "", "", vec![field], repeated);
     match prompter.answer(request).await {
         Some(mut answers) if answers.len() == 1 => Ok(answers.remove(0)),
         Some(_) => Err(failed(context.label)),
@@ -871,13 +890,16 @@ mod tests {
             methods: PASSWORD,
             partial: false,
         };
-        script.password = VecDeque::from([partial(PASSWORD), wrong]);
-        let answers = Answers::new(vec![Some(vec![test_password()])]);
+        script.password = VecDeque::from([partial(PASSWORD), wrong, wrong, wrong]);
+        let replies = (0..MAX_TYPED_PASSWORD_ATTEMPTS)
+            .map(|_| Some(vec![test_password()]))
+            .collect();
+        let answers = Answers::new(replies);
         let error = run(&mut script, Some(&first), &shared(&answers))
             .await
             .expect_err("signed in");
         assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
-        assert_eq!(answers.requests().len(), 1);
+        assert_eq!(answers.requests().len(), MAX_TYPED_PASSWORD_ATTEMPTS);
 
         let mut script = Script::new(PASSWORD);
         script.password = VecDeque::from([partial(PASSWORD)]);
@@ -922,6 +944,56 @@ mod tests {
             .expect_err("signed in");
         assert!(is_cancelled(&error));
         assert_eq!(script.calls, [Call::Probe]);
+    }
+
+    #[tokio::test]
+    async fn a_typed_password_can_be_corrected_a_few_times() {
+        let empty = String::new();
+        let wrong = Outcome::Failure {
+            methods: PASSWORD,
+            partial: false,
+        };
+        let typed: Vec<String> = (0..MAX_TYPED_PASSWORD_ATTEMPTS)
+            .map(|_| test_password())
+            .collect();
+        let mut script = Script::new(PASSWORD);
+        script.password = VecDeque::from([wrong, wrong, Outcome::Success]);
+        let answers = Answers::new(typed.iter().map(|text| Some(vec![text.clone()])).collect());
+        assert_eq!(
+            run(&mut script, Some(&empty), &shared(&answers)).await,
+            Ok(())
+        );
+        let mut expected = vec![Call::Probe];
+        expected.extend(typed.iter().cloned().map(Call::Password));
+        assert_eq!(script.calls, expected);
+        let repeated: Vec<bool> = answers.requests().iter().map(|r| r.repeated).collect();
+        assert_eq!(repeated, [false, true, true]);
+
+        let mut script = Script::new(PASSWORD);
+        script.password = VecDeque::from([wrong; MAX_TYPED_PASSWORD_ATTEMPTS + 1]);
+        let answers = Answers::new(typed.iter().map(|text| Some(vec![text.clone()])).collect());
+        let error = run(&mut script, Some(&empty), &shared(&answers))
+            .await
+            .expect_err("signed in");
+        assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+        assert_eq!(answers.requests().len(), MAX_TYPED_PASSWORD_ATTEMPTS);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_stored_password_is_not_retried() {
+        let saved = test_password();
+        let mut script = Script::new(PASSWORD);
+        script.password = VecDeque::from([Outcome::Failure {
+            methods: PASSWORD,
+            partial: false,
+        }]);
+        let answers = Answers::new(vec![Some(vec![test_password()])]);
+        let error = run(&mut script, Some(&saved), &shared(&answers))
+            .await
+            .expect_err("signed in");
+        assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+        assert_eq!(script.calls, [Call::Probe, Call::Password(saved)]);
+        assert!(answers.requests().is_empty());
     }
 
     #[tokio::test]
