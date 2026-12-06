@@ -89,6 +89,7 @@ pub struct Tab {
     pub search: Option<SearchResults>,
     start_path: Option<String>,
     request: u64,
+    relist_pending: bool,
 }
 
 #[derive(Debug, Default)]
@@ -483,6 +484,7 @@ impl Tab {
             search: None,
             start_path: None,
             request: 0,
+            relist_pending: false,
         }
     }
 
@@ -859,7 +861,12 @@ impl Hoplix {
                 if self.tab_by_id(id).is_some_and(|tab| tab.search.is_none()) {
                     self.stop_search(id);
                 }
-                let listed = self.tab_listed(id);
+                // A comparison waits for the pending listing instead of restarting twice.
+                let listed = if self.take_pending_relist(id, request) {
+                    self.refresh(id)
+                } else {
+                    self.tab_listed(id)
+                };
                 return match revealed {
                     Some(position) => Task::batch([listed, Self::scroll_to_revealed(id, position)]),
                     None => listed,

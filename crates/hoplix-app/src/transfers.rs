@@ -523,7 +523,7 @@ impl Hoplix {
             })
             .map(|tab| tab.id)
             .collect();
-        Task::batch(tabs.into_iter().map(|tab| self.refresh(tab)))
+        Task::batch(tabs.into_iter().map(|tab| self.relist(tab)))
     }
 }
 
