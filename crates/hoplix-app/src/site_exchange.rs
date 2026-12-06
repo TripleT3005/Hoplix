@@ -21,6 +21,7 @@ use crate::{local_time, ui};
 pub const PATH_INPUT: &str = "exchange-path";
 pub const PASSWORD_INPUT: &str = "exchange-password";
 pub const CONFIRM_INPUT: &str = "exchange-confirm";
+pub const RECOMMENDED_PASSWORD_LENGTH: usize = 12;
 
 // Types
 
@@ -456,6 +457,14 @@ pub fn error_text(strings: &Strings, error: &ExchangeError) -> String {
     }
 }
 
+// Passwords
+
+// The export file and a portable vault can leave the computer, so a short password that
+// protects them gets a hint; the choice stays with the user.
+pub fn is_short_password(password: &str) -> bool {
+    !password.is_empty() && password.chars().count() < RECOMMENDED_PASSWORD_LENGTH
+}
+
 // Files
 
 pub fn clean_path(path: &str) -> String {
@@ -570,6 +579,15 @@ fn known_documents_folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passwords_shorter_than_twelve_characters_are_short() {
+        assert!(!is_short_password(""));
+        assert!(is_short_password("hunter2"));
+        assert!(is_short_password("ÄÖÜäöüß1234"));
+        assert!(!is_short_password("ÄÖÜäöüß12345"));
+        assert!(!is_short_password("correct horse battery staple"));
+    }
 
     #[test]
     fn default_paths_end_with_the_export_file_name() {
