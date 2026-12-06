@@ -17,6 +17,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` no longer need the Visual C++ Redistributable, because the C runtime is now built in.
 - `hoplix-cli sync` with many thousand files spends less time keeping track of the finished files.
 - SSH: when Hoplix asks for a password because none is saved or entered, a mistyped password can now be entered again, up to three times like with OpenSSH. Before, on servers that only accept passwords, the first typo ended the sign-in. Saved passwords are still sent only once.
+- Replacing many existing files needs fewer requests: the check for another spelling asks a server that tells upper and lower case apart once per folder instead of once per file, and stays fast in folders with many thousand files. Batch renaming only in upper and lower case on a server that ignores case lists the folder once instead of once per file.
 
 #### Removed
 
@@ -106,6 +107,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Unter Windows brauchen `hoplix.exe` und `hoplix-cli.exe` das Visual C++ Redistributable nicht mehr, weil die C-Laufzeit jetzt eingebaut ist.
 - `hoplix-cli sync` braucht bei vielen Tausend Dateien weniger Zeit, um die fertigen Dateien mitzuzählen.
 - SSH: Fragt Hoplix nach einem Passwort, weil keines gespeichert oder eingegeben ist, lässt sich ein vertipptes Passwort jetzt wie bei OpenSSH bis zu dreimal neu eingeben. Bisher beendete auf Servern, die nur Passwörter annehmen, der erste Tippfehler die Anmeldung. Gespeicherte Passwörter werden weiterhin nur einmal gesendet.
+- Das Ersetzen vieler vorhandener Dateien braucht weniger Anfragen: Die Prüfung auf eine andere Schreibweise fragt einen Server, der Groß- und Kleinschreibung unterscheidet, einmal pro Ordner statt einmal pro Datei und bleibt auch in Ordnern mit vielen Tausend Dateien schnell. Mehrere umbenennen nur in Groß- und Kleinschreibung listet auf einem Server, der sie nicht unterscheidet, den Ordner einmal statt einmal pro Datei.
 
 #### Entfernt
 

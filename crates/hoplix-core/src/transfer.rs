@@ -230,6 +230,20 @@ enum Resolution {
     Interrupted(Control),
 }
 
+// The names of a listed folder, and for each name in lower case the first listed spelling.
+#[derive(Debug, Default)]
+struct Listing {
+    names: HashSet<String>,
+    folded: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Listed {
+    Exact,
+    Other(String),
+    Missing,
+}
+
 struct Job {
     snapshot: JobSnapshot,
     request: TransferRequest,
@@ -247,7 +261,8 @@ struct Job {
     pending_case: bool,
     active: bool,
     last_emit: Option<Instant>,
-    listings: HashMap<String, Vec<String>>,
+    listings: HashMap<String, Listing>,
+    case_sensitive_folders: HashSet<String>,
     run: JobId,
     case_answer: Option<ConflictDecision>,
 }
@@ -460,6 +475,25 @@ impl JobSnapshot {
     }
 }
 
+impl Listing {
+    fn add(&mut self, name: String) {
+        self.folded
+            .entry(name.to_lowercase())
+            .or_insert_with(|| name.clone());
+        self.names.insert(name);
+    }
+
+    fn find(&self, name: &str) -> Listed {
+        if self.names.contains(name) {
+            return Listed::Exact;
+        }
+        match self.folded.get(&name.to_lowercase()) {
+            Some(existing) => Listed::Other(existing.clone()),
+            None => Listed::Missing,
+        }
+    }
+}
+
 impl From<ConflictDecision> for ConflictPolicy {
     fn from(decision: ConflictDecision) -> Self {
         match decision {
@@ -634,6 +668,7 @@ impl TransferQueue {
             active: false,
             last_emit: None,
             listings: HashMap::new(),
+            case_sensitive_folders: HashSet::new(),
             run,
             case_answer: None,
         });
@@ -970,7 +1005,10 @@ impl TransferQueue {
             return Ok(Outcome::Interrupted(Control::Cancel));
         };
         // Others may change the target while the job waits, so listings are only kept per run.
-        self.with_job(id, |job| job.listings.clear());
+        self.with_job(id, |job| {
+            job.listings.clear();
+            job.case_sensitive_folders.clear();
+        });
         if !planned {
             let target_root = request
                 .target
@@ -1415,6 +1453,16 @@ impl TransferQueue {
         if swapped == names {
             return ExistingName::Same;
         }
+        // The files of a folder share the answer, so the folder is asked once per run.
+        let target_folder = file_system.parent(target).unwrap_or_default();
+        if self
+            .with_job(id, |job| {
+                job.case_sensitive_folders.contains(&target_folder)
+            })
+            .unwrap_or(false)
+        {
+            return ExistingName::Same;
+        }
         let Ok(swapped) = swapped
             .iter()
             .try_fold(base.clone(), |path, name| file_system.child(&path, name))
@@ -1422,32 +1470,30 @@ impl TransferQueue {
             return ExistingName::Unknown;
         };
         match file_system.metadata(&swapped).await {
-            Err(error) if error.kind() == ErrorKind::NotFound => return ExistingName::Same,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                self.with_job(id, |job| job.case_sensitive_folders.insert(target_folder));
+                return ExistingName::Same;
+            }
             Err(_) => return ExistingName::Unknown,
             Ok(_) => {}
         }
         let mut folder = base;
         for (index, name) in names.iter().enumerate() {
-            let folded = name.to_lowercase();
             let mut fresh = false;
             let existing = loop {
-                let Some(listing) = self.listing(id, file_system, &folder, fresh).await else {
+                let Some(listed) = self
+                    .find_listed(id, file_system, &folder, name, fresh)
+                    .await
+                else {
                     return ExistingName::Unknown;
                 };
-                if listing.iter().any(|entry| entry == name) {
-                    break None;
+                match listed {
+                    Listed::Exact => break None,
+                    Listed::Other(existing) => break Some(existing),
+                    // A remembered listing may miss what others added since.
+                    Listed::Missing if fresh => return ExistingName::Unknown,
+                    Listed::Missing => fresh = true,
                 }
-                if let Some(existing) = listing
-                    .into_iter()
-                    .find(|entry| entry.to_lowercase() == folded)
-                {
-                    break Some(existing);
-                }
-                // A remembered listing may miss what others added since.
-                if fresh {
-                    return ExistingName::Unknown;
-                }
-                fresh = true;
             };
             let Some(existing) = existing else {
                 folder = file_system.join(&folder, name);
@@ -1466,31 +1512,34 @@ impl TransferQueue {
         ExistingName::Same
     }
 
-    async fn listing(
+    // Looks the name up in the remembered listing of the folder, so the listing is neither
+    // copied nor searched entry by entry for each file.
+    async fn find_listed(
         &self,
         id: JobId,
         file_system: &dyn FileSystem,
         folder: &str,
+        name: &str,
         fresh: bool,
-    ) -> Option<Vec<String>> {
+    ) -> Option<Listed> {
         if !fresh
-            && let Some(listing) = self
-                .with_job(id, |job| job.listings.get(folder).cloned())
+            && let Some(listed) = self
+                .with_job(id, |job| {
+                    job.listings.get(folder).map(|listing| listing.find(name))
+                })
                 .flatten()
         {
-            return Some(listing);
+            return Some(listed);
         }
-        let listing: Vec<String> = file_system
-            .list(folder)
-            .await
-            .ok()?
-            .into_iter()
-            .map(|entry| entry.name)
-            .collect();
+        let mut listing = Listing::default();
+        for entry in file_system.list(folder).await.ok()? {
+            listing.add(entry.name);
+        }
+        let listed = listing.find(name);
         self.with_job(id, |job| {
-            job.listings.insert(folder.to_string(), listing.clone());
+            job.listings.insert(folder.to_string(), listing);
         });
-        Some(listing)
+        Some(listed)
     }
 
     // A new file or folder has exactly the name it was created with.
@@ -1501,7 +1550,7 @@ impl TransferQueue {
         let name = file_system.file_name(path).to_string();
         self.with_job(id, |job| {
             if let Some(listing) = job.listings.get_mut(&parent) {
-                listing.push(name);
+                listing.add(name);
             }
         });
     }

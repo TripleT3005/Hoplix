@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use hoplix_core::{
-    CaseChange, CaseScope, Counter, Error, RenamePlan, RenameRules, RenameSource, RenameStep,
-    Timestamp, apply_step, current_names, folder_name, plan_renames, undo_steps,
+    CaseChange, CaseScope, Counter, Error, FolderNames, RenamePlan, RenameRules, RenameSource,
+    RenameStep, Timestamp, apply_step, current_names, folder_name, plan_renames, undo_steps,
 };
 use iced::Task;
 
@@ -23,6 +23,7 @@ pub struct Run {
     pub done: usize,
     pub undo: bool,
     pub stopping: bool,
+    pub names: FolderNames,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,6 +285,7 @@ impl Hoplix {
             done: 0,
             undo: false,
             stopping: false,
+            names: FolderNames::default(),
         });
         self.next_batch_rename_step()
     }
@@ -311,6 +313,7 @@ impl Hoplix {
         let Some(step) = run.steps.get(run.done).cloned() else {
             return self.finish_batch_rename(None);
         };
+        let names = run.names.clone();
         if run.stopping {
             return self.finish_batch_rename(None);
         }
@@ -322,7 +325,7 @@ impl Hoplix {
             return Task::none();
         };
         Task::perform(
-            async move { apply_step(file_system.as_ref(), &directory, &step).await },
+            async move { apply_step(file_system.as_ref(), &directory, &step, &names).await },
             |result| Message::BatchRename(BatchRenameMessage::Stepped(result)),
         )
     }
@@ -397,6 +400,7 @@ impl Hoplix {
             done: 0,
             undo: true,
             stopping: false,
+            names: FolderNames::default(),
         });
         self.next_batch_rename_step()
     }
