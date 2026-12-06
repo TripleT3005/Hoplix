@@ -12,6 +12,7 @@ use hoplix_core::{
 use iced::Task;
 
 use crate::app::{Dialog, Hoplix, MasterMode, Message, SiteSelection};
+use crate::format::clean_path;
 use crate::i18n::Strings;
 use crate::site_actions::PendingAction;
 use crate::{local_time, ui};
@@ -21,6 +22,7 @@ use crate::{local_time, ui};
 pub const PATH_INPUT: &str = "exchange-path";
 pub const PASSWORD_INPUT: &str = "exchange-password";
 pub const CONFIRM_INPUT: &str = "exchange-confirm";
+pub const RECOMMENDED_PASSWORD_LENGTH: usize = 12;
 
 // Types
 
@@ -358,7 +360,7 @@ impl Hoplix {
                 |result| Message::SiteExchange(ExchangeMessage::Decrypted(result)),
             );
         }
-        match read_file(Path::new(&clean_path(&dialog.path))) {
+        match read_file(Path::new(clean_path(&dialog.path))) {
             Ok(ExportFile::Plain(export)) => self.finish_import(export),
             Ok(ExportFile::Encrypted(sealed)) => {
                 dialog.sealed = Some(sealed);
@@ -456,14 +458,18 @@ pub fn error_text(strings: &Strings, error: &ExchangeError) -> String {
     }
 }
 
-// Files
+// Passwords
 
-pub fn clean_path(path: &str) -> String {
-    path.trim().trim_matches('"').to_string()
+// The export file and a portable vault can leave the computer, so a short password that
+// protects them gets a hint; the choice stays with the user.
+pub fn is_short_password(password: &str) -> bool {
+    !password.is_empty() && password.chars().count() < RECOMMENDED_PASSWORD_LENGTH
 }
 
+// Files
+
 fn is_file(path: &str) -> bool {
-    Path::new(&clean_path(path)).is_file()
+    Path::new(clean_path(path)).is_file()
 }
 
 pub fn default_path() -> String {
@@ -570,14 +576,27 @@ fn known_documents_folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_tests::test_password;
+
+    #[test]
+    fn passwords_shorter_than_twelve_characters_are_short() {
+        let password = test_password();
+        let prefix = |count: usize| password.chars().take(count).collect::<String>();
+        // U+FFFD takes three bytes in UTF-8, so these show that characters count, not bytes.
+        let wide = |count: usize| {
+            std::iter::repeat_n(char::REPLACEMENT_CHARACTER, count).collect::<String>()
+        };
+        assert!(!is_short_password(&prefix(0)));
+        assert!(is_short_password(&prefix(RECOMMENDED_PASSWORD_LENGTH - 1)));
+        assert!(!is_short_password(&prefix(RECOMMENDED_PASSWORD_LENGTH)));
+        assert!(!is_short_password(&password));
+        assert!(is_short_password(&wide(RECOMMENDED_PASSWORD_LENGTH - 1)));
+        assert!(!is_short_password(&wide(RECOMMENDED_PASSWORD_LENGTH)));
+    }
 
     #[test]
     fn default_paths_end_with_the_export_file_name() {
         assert!(default_path().ends_with(EXPORT_FILE_NAME));
-        assert_eq!(
-            clean_path("  \"C:\\Data\\list.hoplix-sites\" "),
-            "C:\\Data\\list.hoplix-sites"
-        );
         assert_eq!(today().len(), 10);
     }
 

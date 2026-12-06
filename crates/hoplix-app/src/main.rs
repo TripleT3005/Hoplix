@@ -26,6 +26,7 @@ mod queue_store;
 mod recent_actions;
 mod route_form;
 mod search;
+mod secret_text;
 mod session;
 mod settings;
 mod settings_navigation;

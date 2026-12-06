@@ -1,6 +1,7 @@
 use hoplix_core::{JumpHost, ProxyKind, SiteAuth, SiteJump, SiteProxy};
 
 use crate::connect_form::{AuthMethod, FormError};
+use crate::format::clean_path;
 
 // Types
 
@@ -140,7 +141,7 @@ impl JumpForm {
         if username.is_empty() {
             return Err(FormError::MissingJumpUsername);
         }
-        let key_path = self.key_path.trim().trim_matches('"');
+        let key_path = clean_path(&self.key_path);
         if self.method == AuthMethod::KeyFile && key_path.is_empty() {
             return Err(FormError::MissingJumpKey);
         }

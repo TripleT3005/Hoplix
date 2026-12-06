@@ -11,9 +11,10 @@ use hoplix_core::{
 use iced::{Subscription, Task};
 
 use crate::app::{Hoplix, Message, Page, Tab, TabId};
+use crate::format::clean_path;
 use crate::i18n::Strings;
 use crate::session::{Offline, TabOrigin};
-use crate::site_exchange::{ExchangeError, clean_path, documents_folder, missing_folder};
+use crate::site_exchange::{ExchangeError, documents_folder, missing_folder};
 use crate::transfers::{Direction, TransferTarget};
 use crate::{local_time, ui};
 

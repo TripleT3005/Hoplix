@@ -8,6 +8,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### English
 
+#### Added
+
+- A hint appears when a new master password or the password for an exported site list is shorter than 12 characters. Such a password is easy to crack once the file is out of your hands (exported lists are meant to be passed on, and portable Hoplix keeps saved passwords next to the program). It can still be used.
+
 #### Changed
 
 - A click next to a dialog no longer cancels dialogs where that has consequences beyond the dialog: the question about an existing file (it stopped the whole transfer), an unknown server key, questions from the server, renaming several files and dialogs that are still working. They close with their buttons or Esc; other dialogs still close with a click next to them.
@@ -20,6 +24,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch`: the summary when it stops also counts the files it skipped because the server has them under a name that differs only in upper and lower case. `hoplix-cli help` and the command line documentation now describe this skipping for `get`, `put`, `cp`, `sync` and `watch`.
 - FTP: when a server refuses a file for lack of space, the error message now also shows the server's reply, so you can tell a full disk from an exceeded quota.
 - Replacing many existing files needs fewer requests: the check for another spelling asks a server that tells upper and lower case apart once per folder instead of once per file, and stays fast in folders with many thousand files. Batch renaming only in upper and lower case on a server that ignores case lists the folder once instead of once per file.
+- Copying many files into an open folder puts less load on the connection: the folder is listed again at most once more while a listing is still running, instead of once for every finished file, and a running comparison with that folder no longer starts over after every file.
 
 #### Removed
 
@@ -87,6 +92,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The “File already exists” question for a name that differs only in upper and lower case has its own “Do this for all further upper and lower case conflicts in this transfer”: copying `Photos` onto an existing `photos` folder on Windows asks once instead of once per file. The answer holds for the rest of that transfer or synchronisation only. “Do this for all further conflicts” no longer decides such questions that are already waiting, and the question no longer offers “Resume”, which would have appended to the other file. Watching a folder also checks the spelling of the folders before replacing a file.
 - Upper and lower case: an answer for all to *Resume*, given for a file of the same name, no longer replaces a later file of the same transfer whose name differs only in case; Hoplix asks instead. On targets that tell apart only the case of letters without accents, such as some USB sticks and NAS shares, a file like `café.txt` no longer stops the check for the other files of its folder, so `photo.jpg` no longer silently replaces `Photo.jpg`. In the question about a name that differs only in case, Enter and the highlighted button now skip the file instead of overwriting it.
 - Upper and lower case: an answer for all to *Resume* also no longer replaces a file whose question was still waiting at the same time and whose name differs only in case, for example when synchronising several such names. Hoplix asks about it on its own.
+- `hoplix-cli`: `--passphrase-env` was ignored for a saved site that signs in with a key file, so the saved passphrase was used and, without one, the command failed outside a terminal. It now replaces the saved passphrase. Without `--key`, `--passphrase-env` is refused unless the command is `keygen` or uses such a site, instead of being silently ignored. `--agent` with an FTP or WebDAV site now stops with the same message as for an address.
+- Adding quotes around the key file of a loaded site, as when pasting a path copied with “Copy as path”, no longer detaches the connection form from the site and no longer switches off saving the password.
 - FTP: when a server stopped answering, for example after a change of network, the connection could hang for many minutes and hold up every further action on it. Hoplix now gives up on the unanswered check after the connection timeout and connects again.
 
 #### Security
@@ -104,6 +111,10 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 ### Deutsch
 
+#### Neu
+
+- Ein Hinweis erscheint, wenn ein neues Master-Passwort oder das Passwort für eine exportierte Site-Liste kürzer als 12 Zeichen ist. Ein solches Passwort lässt sich leicht knacken, sobald die Datei in fremde Hände gerät (exportierte Listen sind zum Weitergeben gedacht, und das portable Hoplix speichert Passwörter neben dem Programm). Verwenden lässt es sich trotzdem.
+
 #### Geändert
 
 - Ein Klick neben einen Dialog bricht keine Dialoge mehr ab, bei denen das Folgen über den Dialog hinaus hat: die Frage zu einer vorhandenen Datei (sie stoppte die ganze Übertragung), ein unbekannter Server-Schlüssel, Fragen des Servers, das Umbenennen mehrerer Dateien und Dialoge, die gerade arbeiten. Sie schließen mit ihren Schaltflächen oder Esc; andere Dialoge schließen weiterhin mit einem Klick daneben.
@@ -116,6 +127,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch`: Die Zusammenfassung beim Beenden zählt auch die Dateien, die übersprungen wurden, weil der Server sie unter einem Namen hat, der sich nur in Groß- und Kleinschreibung unterscheidet. `hoplix-cli help` und die Dokumentation der Kommandozeile beschreiben dieses Überspringen jetzt für `get`, `put`, `cp`, `sync` und `watch`.
 - FTP: Lehnt ein Server eine Datei wegen fehlenden Platzes ab, zeigt die Fehlermeldung jetzt auch die Antwort des Servers, sodass man eine volle Festplatte von einer überschrittenen Quota unterscheiden kann.
 - Das Ersetzen vieler vorhandener Dateien braucht weniger Anfragen: Die Prüfung auf eine andere Schreibweise fragt einen Server, der Groß- und Kleinschreibung unterscheidet, einmal pro Ordner statt einmal pro Datei und bleibt auch in Ordnern mit vielen Tausend Dateien schnell. Mehrere umbenennen nur in Groß- und Kleinschreibung listet auf einem Server, der sie nicht unterscheidet, den Ordner einmal statt einmal pro Datei.
+- Das Kopieren vieler Dateien in einen geöffneten Ordner belastet die Verbindung weniger: Läuft noch eine Auflistung, wird der Ordner danach höchstens einmal neu aufgelistet statt nach jeder fertigen Datei, und ein laufender Vergleich mit diesem Ordner beginnt nicht mehr nach jeder Datei von vorn.
 
 #### Entfernt
 
@@ -183,6 +195,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Die Frage „Datei existiert bereits“ zu einem Namen, der sich nur in Groß- und Kleinschreibung unterscheidet, hat ein eigenes „Für alle weiteren Konflikte wegen Groß- und Kleinschreibung in dieser Übertragung so verfahren“: Wer `Photos` unter Windows auf einen vorhandenen Ordner `photos` kopiert, wird einmal gefragt statt für jede Datei. Die Antwort gilt nur für den Rest dieser Übertragung oder Synchronisierung. „Für alle weiteren Konflikte so verfahren“ entscheidet solche schon wartenden Fragen nicht mehr mit, und die Frage bietet kein „Fortsetzen“ mehr an, das an die andere Datei angehängt hätte. Auch das Beobachten eines Ordners prüft vor dem Ersetzen einer Datei die Schreibweise der Ordner.
 - Groß- und Kleinschreibung: Ein „Fortsetzen“ für alle, das bei einer Datei mit gleichem Namen gewählt wurde, ersetzt keine spätere Datei derselben Übertragung mehr, deren Name sich nur in der Schreibweise unterscheidet; Hoplix fragt stattdessen. Auf Zielen, die die Schreibweise nur bei Buchstaben ohne Akzent gleich behandeln, etwa manchen USB-Sticks und NAS-Freigaben, setzt eine Datei wie `café.txt` die Prüfung für die übrigen Dateien ihres Ordners nicht mehr aus, sodass `photo.jpg` nicht mehr still `Photo.jpg` ersetzt. In der Frage zu einem Namen, der sich nur in der Schreibweise unterscheidet, überspringen Enter und der hervorgehobene Knopf die Datei jetzt, statt sie zu überschreiben.
 - Groß- und Kleinschreibung: Ein „Fortsetzen“ für alle ersetzt auch keine Datei mehr, deren Frage zur gleichen Zeit noch wartete und deren Name sich nur in der Schreibweise unterscheidet, etwa beim Synchronisieren mit mehreren solchen Namen. Hoplix fragt für sie einzeln nach.
+- `hoplix-cli`: `--passphrase-env` wurde bei einem gespeicherten Server mit Schlüsseldatei ignoriert, sodass die gespeicherte Passphrase genutzt wurde und der Befehl ohne sie außerhalb eines Terminals scheiterte. Jetzt ersetzt die Option die gespeicherte Passphrase. Ohne `--key` lehnt das Werkzeug `--passphrase-env` ab, außer bei `keygen` oder einem solchen Server, statt die Option still zu übergehen. `--agent` mit einem FTP- oder WebDAV-Server bricht jetzt mit derselben Meldung ab wie bei einer Adresse.
+- Anführungszeichen um die Schlüsseldatei einer geladenen Site, etwa beim Einfügen eines mit „Als Pfad kopieren“ kopierten Pfads, lösen das Verbindungsformular nicht mehr von der Site und schalten das Speichern des Passworts nicht mehr ab.
 - FTP: Antwortete ein Server nicht mehr, etwa nach einem Netzwechsel, konnte die Verbindung viele Minuten hängen und jede weitere Aktion darauf aufhalten. Hoplix bricht die unbeantwortete Prüfung jetzt nach dem Verbindungs-Timeout ab und verbindet sich neu.
 
 #### Sicherheit
