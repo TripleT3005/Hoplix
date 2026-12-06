@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::test_password;
+use std::sync::atomic::{AtomicBool, Ordering};
 use suppaftp::types::Response;
 
 fn names(lines: &[&str], machine_readable: bool) -> Vec<(String, EntryKind, Option<u64>, bool)> {
@@ -477,7 +478,18 @@ async fn full_servers_are_reported_as_out_of_space() {
 struct OptionServer {
     port: u16,
     commands: Arc<StdMutex<Vec<Vec<u8>>>>,
+    refuses_logins: Arc<AtomicBool>,
 }
+
+#[derive(Debug, Clone, Copy)]
+enum Noop {
+    Answered,
+    Unanswered,
+    Late(Duration),
+}
+
+const SLOW_FOLDER: &str = "/slow";
+const SLOW_REPLY: Duration = Duration::from_millis(300);
 
 impl OptionServer {
     fn commands(&self) -> Vec<String> {
@@ -487,6 +499,13 @@ impl OptionServer {
             .iter()
             .map(|line| String::from_utf8_lossy(line).trim_end().to_string())
             .collect()
+    }
+
+    fn logins(&self) -> usize {
+        self.commands()
+            .iter()
+            .filter(|line| line.starts_with("USER "))
+            .count()
     }
 
     fn raw(&self, prefix: &str) -> Option<Vec<u8>> {
@@ -505,7 +524,7 @@ fn option_server(
     reported: [u8; 4],
     bind: [u8; 4],
 ) -> OptionServer {
-    serve_options(listing, epsv, reported, bind, true)
+    serve_options(listing, epsv, reported, bind, Noop::Answered)
 }
 
 fn serve_options(
@@ -513,7 +532,7 @@ fn serve_options(
     epsv: bool,
     reported: [u8; 4],
     bind: [u8; 4],
-    answers_noop: bool,
+    noop: Noop,
 ) -> OptionServer {
     use std::io::{BufRead, BufReader, Write};
     use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -522,9 +541,12 @@ fn serve_options(
     let port = listener.local_addr().expect("no address").port();
     let commands = Arc::new(StdMutex::new(Vec::new()));
     let log = Arc::clone(&commands);
+    let refuses_logins = Arc::new(AtomicBool::new(false));
+    let refusing = Arc::clone(&refuses_logins);
     std::thread::spawn(move || {
         for socket in listener.incoming().filter_map(std::result::Result::ok) {
             let log = Arc::clone(&log);
+            let refusing = Arc::clone(&refusing);
             std::thread::spawn(move || {
                 let mut writer = socket.try_clone().expect("cloning failed");
                 let mut reader = BufReader::new(socket);
@@ -548,9 +570,19 @@ fn serve_options(
                         .map(|(_, rest)| rest.to_string())
                         .unwrap_or_default();
                     let reply = match verb.as_str() {
-                        "NOOP" if !answers_noop => {
-                            line.clear();
-                            continue;
+                        "NOOP" => match noop {
+                            Noop::Answered => "200 ok\r\n".to_string(),
+                            Noop::Unanswered => {
+                                line.clear();
+                                continue;
+                            }
+                            Noop::Late(delay) => {
+                                std::thread::sleep(delay);
+                                "200 ok\r\n".to_string()
+                            }
+                        },
+                        "USER" if refusing.load(Ordering::SeqCst) => {
+                            "530 login refused\r\n".to_string()
                         }
                         "USER" => "331 password\r\n".to_string(),
                         "PASS" => "230 logged in\r\n".to_string(),
@@ -559,6 +591,10 @@ fn serve_options(
                         }
                         "FEAT" => "211-Features:\r\n UTF8\r\n211 End\r\n".to_string(),
                         "PWD" => "257 \"/\"\r\n".to_string(),
+                        "CWD" if argument == SLOW_FOLDER => {
+                            std::thread::sleep(SLOW_REPLY);
+                            "250 ok\r\n".to_string()
+                        }
                         "CWD" => "250 ok\r\n".to_string(),
                         "EPSV" => {
                             let data = TcpListener::bind("127.0.0.1:0").expect("binding");
@@ -625,7 +661,11 @@ fn serve_options(
             });
         }
     });
-    OptionServer { port, commands }
+    OptionServer {
+        port,
+        commands,
+        refuses_logins,
+    }
 }
 
 async fn connect_to(server: &OptionServer, options: &ConnectionOptions) -> FtpFileSystem {
@@ -707,7 +747,11 @@ fn hash_server(features: &'static str) -> OptionServer {
             });
         }
     });
-    OptionServer { port, commands }
+    OptionServer {
+        port,
+        commands,
+        refuses_logins: Arc::new(AtomicBool::new(false)),
+    }
 }
 
 #[tokio::test]
@@ -1091,7 +1135,7 @@ async fn idle_connections_send_noop_keepalives() {
 
 #[tokio::test]
 async fn unanswered_keepalives_lead_to_a_new_connection() {
-    let server = serve_options(LISTING, true, LOOPBACK, LOOPBACK, false);
+    let server = serve_options(LISTING, true, LOOPBACK, LOOPBACK, Noop::Unanswered);
     let options = ConnectionOptions {
         connect_timeout: Some(Duration::from_millis(500)),
         keepalive_interval: Some(Duration::from_millis(100)),
@@ -1110,11 +1154,45 @@ async fn unanswered_keepalives_lead_to_a_new_connection() {
         .expect("the listing waited for the unanswered keepalive")
         .expect("listing failed");
     assert_eq!(entries.len(), 1);
-    let logins = server
-        .commands()
-        .iter()
-        .filter(|line| line.starts_with("USER "))
-        .count();
-    assert!(logins >= 2, "{:?}", server.commands());
+    assert!(server.logins() >= 2, "{:?}", server.commands());
+    file_system.close().await;
+}
+
+#[tokio::test]
+async fn cancelled_commands_lead_to_a_new_connection() {
+    let server = option_server(LISTING, true, LOOPBACK, LOOPBACK);
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    let cancelled = tokio::time::timeout(SLOW_REPLY / 3, file_system.list(SLOW_FOLDER)).await;
+    assert!(cancelled.is_err(), "the slow listing was not cancelled");
+    tokio::time::sleep(SLOW_REPLY * 2).await;
+    let entries = file_system.list("/").await.expect("listing failed");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(server.logins(), 2, "{:?}", server.commands());
+    file_system.close().await;
+}
+
+#[tokio::test]
+async fn late_keepalive_replies_are_not_taken_for_later_replies() {
+    let late = Duration::from_millis(1500);
+    let server = serve_options(LISTING, true, LOOPBACK, LOOPBACK, Noop::Late(late));
+    let options = ConnectionOptions {
+        connect_timeout: Some(Duration::from_millis(500)),
+        ..ConnectionOptions::default()
+    };
+    let file_system = connect_to(&server, &options).await;
+    file_system.control.lock().await.last_used = Instant::now()
+        .checked_sub(KEEPALIVE_AFTER)
+        .expect("the clock starts too late");
+    server.refuses_logins.store(true, Ordering::SeqCst);
+    let error = file_system
+        .list("/")
+        .await
+        .expect_err("the refused login was not reported");
+    assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+    server.refuses_logins.store(false, Ordering::SeqCst);
+    tokio::time::sleep(late).await;
+    let entries = file_system.list("/").await.expect("listing failed");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(server.logins(), 3, "{:?}", server.commands());
     file_system.close().await;
 }
