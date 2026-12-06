@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use hoplix_core::{
     Error, ErrorKind, FileSystem, Location, SITES_FILE, SecretBackend, SecretSlot, Site, SiteList,
-    Vault, change_master_password, create_vault, jump_secret_name, move_to_keyring, move_to_vault,
+    Vault, change_master_password, create_vault_from_keyring, jump_secret_name, move_to_keyring,
     proxy_secret_name, secret_name, site_id_of, unlock_vault,
 };
 use iced::Task;
@@ -288,8 +288,7 @@ impl Hoplix {
                 let keyring = self.services.keyring.clone();
                 Task::perform(
                     async move {
-                        let vault = create_vault(directory, password).await?;
-                        move_to_vault(&keyring, vault, &names).await
+                        create_vault_from_keyring(&keyring, directory, password, &names).await
                     },
                     Message::VaultCreated,
                 )

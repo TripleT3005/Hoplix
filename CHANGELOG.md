@@ -78,6 +78,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - FTP and FTPS: when the server is full or the quota is used up (replies 452 and 552), Hoplix now says that there is not enough space instead of showing a general error, and no longer retries the upload in vain.
 - Synchronising with “Mirror” and deleting extra files: a link to a folder in the target is now removed as a link, without touching the folder it points to. On Linux and macOS the synchronisation stopped with an error, and over SFTP the link stayed and showed up again in every comparison.
 - Synchronising: names that differ only in upper and lower case, such as `Report.txt` and `report.txt`, are now copied one after another and no longer overwrite each other unasked. Where the target ignores case, such as Windows, both were copied at the same time into the same file, so its content could be lost; now the usual “File already exists” question appears and also names the existing spelling. Where the target tells them apart, both are copied as before. The command line skips such a file with a warning instead.
+- If moving the saved passwords into a newly created `secrets.vault` failed, for example because the disk was full, the half-filled file stayed behind: Hoplix then asked to unlock instead of create it and used it after the next start, although the passwords were still in the system keyring. The new file is now removed again.
 
 #### Security
 
@@ -164,6 +165,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - FTP und FTPS: Ist der Server voll oder das Kontingent aufgebraucht (Antworten 452 und 552), meldet Hoplix jetzt, dass nicht genug Platz frei ist, statt eines allgemeinen Fehlers, und wiederholt den Upload nicht mehr vergeblich.
 - Synchronisieren mit „Spiegeln“ und Löschen überzähliger Dateien: Eine Verknüpfung auf einen Ordner im Ziel wird jetzt als Verknüpfung entfernt, ohne den Ordner anzutasten, auf den sie zeigt. Unter Linux und macOS brach die Synchronisation mit einem Fehler ab, über SFTP blieb die Verknüpfung stehen und tauchte bei jedem Vergleich wieder auf.
 - Synchronisieren: Namen, die sich nur in Groß- und Kleinschreibung unterscheiden, etwa `Report.txt` und `report.txt`, werden jetzt nacheinander kopiert und überschreiben sich nicht mehr ungefragt. Unterscheidet das Ziel die Schreibweise nicht, etwa Windows, wurden beide gleichzeitig in dieselbe Datei kopiert, sodass ihr Inhalt verloren gehen konnte; jetzt erscheint die übliche Frage „Datei existiert bereits“ und nennt auch die vorhandene Schreibweise. Unterscheidet das Ziel sie, werden wie bisher beide kopiert. Die Kommandozeile überspringt eine solche Datei stattdessen mit einer Warnung.
+- Scheiterte das Verschieben der gespeicherten Passwörter in eine neu angelegte `secrets.vault`, etwa bei voller Festplatte, blieb die halb gefüllte Datei liegen: Hoplix fragte dann nach dem Entsperren statt nach dem Anlegen und nutzte sie nach dem nächsten Start, obwohl die Passwörter noch im Schlüsselbund des Systems lagen. Die neue Datei wird jetzt wieder entfernt.
 
 #### Sicherheit
 
