@@ -8,7 +8,7 @@ use crate::{Authentication, ConnectionParams, Protocol, SiteAuth, SiteJump, Site
 // Constants
 
 pub const RECENT_FILE: &str = "recent.conf";
-pub const MAX_RECENT: usize = 10;
+const MAX_RECENT: usize = 10;
 const ENTRY_SECTION: &str = "connection";
 
 // Types

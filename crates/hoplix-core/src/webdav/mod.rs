@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 
@@ -14,7 +14,7 @@ use crate::connection::{
 };
 use crate::file_system::{Reader, Writer};
 use crate::http::{Client, Credentials, Endpoint, Head, Request, Response};
-use crate::options::ConnectionOptions;
+use crate::options::{ConnectionOptions, DEFAULT_CONNECT_TIMEOUT};
 use crate::posix_path;
 use crate::proxy::Proxy;
 use crate::{BoxFuture, Entry, EntryKind, Error, ErrorKind, FileSystem, Result, certificates};
@@ -23,7 +23,6 @@ use xml::Resource;
 
 // Constants
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_LISTING: usize = 64 * 1024 * 1024;
 const XML_TYPE: &str = "application/xml; charset=utf-8";
 const PROPFIND: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
@@ -97,7 +96,7 @@ impl WebDavFileSystem {
                 password,
             }),
             true,
-            options.timeout_or(CONNECT_TIMEOUT),
+            options.timeout_or(DEFAULT_CONNECT_TIMEOUT),
             crate::update::user_agent(),
             params.label(),
         );

@@ -20,7 +20,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol};
 use crate::file_system::{Reader, Writer, differs_only_in_case};
-use crate::options::{ConnectionOptions, FileNameEncoding, FtpMode};
+use crate::options::{ConnectionOptions, DEFAULT_CONNECT_TIMEOUT, FileNameEncoding, FtpMode};
 use crate::posix_path;
 use crate::proxy::Proxy;
 use crate::{
@@ -31,7 +31,6 @@ use crate::{
 
 // Constants
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const KEEPALIVE_AFTER: Duration = Duration::from_secs(60);
 const MAX_IDLE_CONNECTIONS: usize = 2;
 
@@ -213,7 +212,7 @@ impl FtpFileSystem {
 
 impl Session {
     fn timeout(&self) -> Duration {
-        self.options.timeout_or(CONNECT_TIMEOUT)
+        self.options.timeout_or(DEFAULT_CONNECT_TIMEOUT)
     }
 
     async fn open(&self) -> Result<(Client, Capabilities)> {
