@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
+use crate::file_system::differs_only_in_case;
 use crate::{Error, ErrorKind, FileSystem, Result, date_time, wildcard};
 
 // Constants
@@ -576,10 +577,26 @@ pub async fn apply_step(
 ) -> Result<()> {
     let source = file_system.child(directory, &step.from)?;
     let target = file_system.child(directory, &step.to)?;
-    if file_system.metadata(&target).await.is_ok() {
+    if file_system.metadata(&target).await.is_ok()
+        && target_is_another_entry(file_system, directory, step).await?
+    {
         return Err(Error::new(ErrorKind::AlreadyExists, target));
     }
     file_system.rename(&source, &target).await
+}
+
+// On a case-insensitive file system the target of a case-only rename is the source itself,
+// so only an entry listed under exactly the new name is a real conflict.
+async fn target_is_another_entry(
+    file_system: &dyn FileSystem,
+    directory: &str,
+    step: &RenameStep,
+) -> Result<bool> {
+    if !differs_only_in_case(&step.from, &step.to) {
+        return Ok(true);
+    }
+    let entries = file_system.list(directory).await?;
+    Ok(entries.iter().any(|entry| entry.name == step.to))
 }
 
 pub fn undo_steps(done: &[RenameStep]) -> Vec<RenameStep> {
@@ -610,7 +627,9 @@ pub fn current_names(rows: &[PlannedRename], done: &[RenameStep]) -> Vec<(String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EntryKind, LocalFileSystem};
+    use crate::file_system::{BoxFuture, Reader, Writer};
+    use crate::{Entry, EntryKind, LocalFileSystem};
+    use std::sync::Mutex;
 
     fn file(name: &str) -> RenameSource {
         RenameSource {
@@ -1134,5 +1153,154 @@ mod tests {
         assert_eq!(entries.len(), 3);
         assert!(entries.iter().all(|entry| entry.kind == EntryKind::File));
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    // Fake file system
+
+    #[derive(Debug)]
+    struct Folder {
+        case_insensitive: bool,
+        names: Mutex<Vec<String>>,
+    }
+
+    impl Folder {
+        fn new(case_insensitive: bool, names: &[&str]) -> Self {
+            Self {
+                case_insensitive,
+                names: Mutex::new(names.iter().map(ToString::to_string).collect()),
+            }
+        }
+
+        fn position(&self, path: &str) -> Option<usize> {
+            let name = path.trim_start_matches('/');
+            let matches = |existing: &String| {
+                if self.case_insensitive {
+                    existing.to_lowercase() == name.to_lowercase()
+                } else {
+                    existing == name
+                }
+            };
+            self.names
+                .lock()
+                .expect("poisoned")
+                .iter()
+                .position(matches)
+        }
+
+        fn names(&self) -> Vec<String> {
+            self.names.lock().expect("poisoned").clone()
+        }
+    }
+
+    fn entry(name: &str) -> Entry {
+        Entry {
+            name: name.to_string(),
+            kind: EntryKind::File,
+            size: Some(1),
+            modified: None,
+            is_link: false,
+            permissions: None,
+            owner: None,
+        }
+    }
+
+    fn unsupported<T>() -> BoxFuture<'static, Result<T>> {
+        Box::pin(async { Err(Error::new(ErrorKind::Unsupported, "fake")) })
+    }
+
+    impl FileSystem for Folder {
+        fn label(&self) -> Option<String> {
+            Some("folder".to_string())
+        }
+
+        fn home(&self) -> BoxFuture<'_, Result<String>> {
+            Box::pin(async { Ok("/".to_string()) })
+        }
+
+        fn list(&self, _path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
+            let entries = self.names().iter().map(|name| entry(name)).collect();
+            Box::pin(async move { Ok(entries) })
+        }
+
+        fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
+            let found = self.position(path).map(|index| entry(&self.names()[index]));
+            let path = path.to_string();
+            Box::pin(async move { found.ok_or_else(|| Error::new(ErrorKind::NotFound, path)) })
+        }
+
+        fn create_directory(&self, _path: &str) -> BoxFuture<'_, Result<()>> {
+            unsupported()
+        }
+
+        fn remove_file(&self, _path: &str) -> BoxFuture<'_, Result<()>> {
+            unsupported()
+        }
+
+        fn remove_directory(&self, _path: &str) -> BoxFuture<'_, Result<()>> {
+            unsupported()
+        }
+
+        fn rename(&self, from: &str, to: &str) -> BoxFuture<'_, Result<()>> {
+            let result = match self.position(from) {
+                Some(index) => {
+                    self.names.lock().expect("poisoned")[index] =
+                        to.trim_start_matches('/').to_string();
+                    Ok(())
+                }
+                None => Err(Error::new(ErrorKind::NotFound, from)),
+            };
+            Box::pin(async move { result })
+        }
+
+        fn open_read(&self, _path: &str, _offset: u64) -> BoxFuture<'_, Result<Reader>> {
+            unsupported()
+        }
+
+        fn open_write(&self, _path: &str, _offset: u64) -> BoxFuture<'_, Result<Writer>> {
+            unsupported()
+        }
+
+        fn join(&self, base: &str, name: &str) -> String {
+            crate::posix_path::join(base, name)
+        }
+
+        fn parent(&self, path: &str) -> Option<String> {
+            crate::posix_path::parent(path)
+        }
+    }
+
+    #[tokio::test]
+    async fn case_only_steps_rename_the_source_on_case_insensitive_servers() {
+        let server = Folder::new(true, &["a.txt", "other.txt"]);
+        let step = RenameStep {
+            from: "a.txt".into(),
+            to: "A.txt".into(),
+        };
+        apply_step(&server, "/", &step)
+            .await
+            .expect("renaming failed");
+        assert_eq!(server.names(), ["A.txt", "other.txt"]);
+        let blocked = RenameStep {
+            from: "A.txt".into(),
+            to: "OTHER.txt".into(),
+        };
+        let error = apply_step(&server, "/", &blocked)
+            .await
+            .expect_err("overwrote a file");
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    }
+
+    #[tokio::test]
+    async fn case_only_steps_keep_a_differently_cased_entry_on_case_sensitive_servers() {
+        let server = Folder::new(false, &["a.txt", "A.txt"]);
+        let step = RenameStep {
+            from: "a.txt".into(),
+            to: "A.txt".into(),
+        };
+        let error = apply_step(&server, "/", &step)
+            .await
+            .expect_err("overwrote a file");
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(server.names(), ["a.txt", "A.txt"]);
     }
 }

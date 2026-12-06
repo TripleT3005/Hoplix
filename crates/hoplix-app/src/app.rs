@@ -11,6 +11,7 @@ use hoplix_core::{
     SecretBackend, SharedPrompter, SiteList, SortKey, SortOrder, SyncEndpoint, TransferEvent,
     TransferQueue, TrustStore, Vault, config_dir, is_valid_name, remove_recursive, sort_entries,
 };
+use iced::advanced::widget::{operate, operation::focusable};
 use iced::keyboard::{Key, Modifiers};
 use iced::theme::Mode;
 use iced::widget::scrollable::Viewport;
@@ -771,6 +772,7 @@ impl Hoplix {
         let active = self.active_tabs();
         let page = self.page;
         let notice = self.notice.clone();
+        let overlay_was_open = self.has_overlay();
         let task = self.handle(message);
         if page == Page::Settings && self.page != page {
             self.save_pending_settings();
@@ -788,10 +790,21 @@ impl Hoplix {
         } else {
             task
         };
-        match self.sync_preview() {
+        let task = match self.sync_preview() {
             Some(preview) => Task::batch([task, preview]),
             None => task,
+        };
+        if !overlay_was_open && self.has_overlay() {
+            // The main window keeps its widget state behind an overlay, including a focused
+            // field, which would otherwise keep receiving the keys meant for the overlay.
+            // Unfocusing first lets an overlay that focuses its own field still do so.
+            return operate(focusable::unfocus()).chain(task);
         }
+        task
+    }
+
+    fn has_overlay(&self) -> bool {
+        self.dialog.is_some() || self.palette.is_some()
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -911,14 +924,17 @@ impl Hoplix {
                     self.return_from_key_folder(None);
                 }
             }
-            Message::OperationFinished(id, result) => match result {
-                Ok(()) => return self.refresh(id),
-                Err(error) => {
-                    if let Some(tab) = self.tab_mut(id) {
-                        tab.state = LoadState::Failed(error);
-                    }
+            Message::OperationFinished(id, result) => {
+                // A failed operation may still have changed the folder, for example when the
+                // second of several deleted entries fails, so the listing is refreshed and the
+                // error moves to the notice.
+                if let Err(error) = result
+                    && self.tab_mut(id).is_some()
+                {
+                    self.notice = Some(ui::error_text(&self.strings, &error));
                 }
-            },
+                return self.refresh(id);
+            }
             Message::KeyPressed {
                 key,
                 modifiers,

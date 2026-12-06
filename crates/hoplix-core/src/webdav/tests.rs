@@ -981,6 +981,80 @@ async fn dropped_writers_abort_the_upload() {
     );
 }
 
+async fn vanishing_server() -> Mock {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind failed");
+    let address = listener.local_addr().expect("no address");
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stream);
+                loop {
+                    let mut put = false;
+                    let mut length = 0;
+                    loop {
+                        let Some(line) = read_line(&mut reader).await else {
+                            return;
+                        };
+                        put |= line.starts_with("PUT ");
+                        if let Some(value) =
+                            line.to_ascii_lowercase().strip_prefix("content-length:")
+                        {
+                            length = value.trim().parse().unwrap_or(0);
+                        }
+                        if line.is_empty() {
+                            break;
+                        }
+                    }
+                    if !put {
+                        let mut body = vec![0; length];
+                        let _ = reader.read_exact(&mut body).await;
+                        let _ = reader.get_mut().write_all(&root("/")).await;
+                        continue;
+                    }
+                    let _ = reader
+                        .get_mut()
+                        .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
+                        .await;
+                    let mut part = vec![0; 1024];
+                    let _ = reader.read_exact(&mut part).await;
+                    return;
+                }
+            });
+        }
+    });
+    Mock {
+        address,
+        requests: Arc::new(Mutex::new(Vec::new())),
+        connections: Arc::new(AtomicUsize::new(0)),
+    }
+}
+
+#[tokio::test]
+async fn connections_lost_while_the_source_is_slow_report_the_cause() {
+    let server = vanishing_server().await;
+    let file_system = connect_to(&server, "/").await.expect("connected");
+    let mut writer = file_system
+        .open_write_sized("/slow.bin", 0, 64 * 1024, None)
+        .await
+        .expect("opened");
+    writer.write_all(&[5; 1024]).await.expect("written");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut failure = None;
+    for _ in 0..63 {
+        if let Err(error) = writer.write_all(&[5; 1024]).await {
+            failure = Some(error);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let failure = match failure {
+        Some(error) => error,
+        None => writer.shutdown().await.expect_err("finished"),
+    };
+    let error = Error::from_io(&failure, "/slow.bin");
+    assert_eq!(error.kind(), ErrorKind::ConnectionFailed, "{error}");
+}
+
 // Other methods
 
 #[tokio::test]

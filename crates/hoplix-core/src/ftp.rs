@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use tokio_rustls::TlsConnector;
 
 use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol};
-use crate::file_system::{Reader, Writer};
+use crate::file_system::{Reader, Writer, differs_only_in_case};
 use crate::options::{ConnectionOptions, FileNameEncoding, FtpMode};
 use crate::posix_path;
 use crate::proxy::Proxy;
@@ -529,6 +529,23 @@ impl FtpFileSystem {
     }
 }
 
+// Renaming
+
+impl FtpFileSystem {
+    // A server that ignores case finds `A.txt` when only `a.txt` exists; only a listing shows
+    // whether an entry with exactly the new name is there.
+    async fn is_spelling_of_source(&self, from: &str, to: &str) -> bool {
+        if !differs_only_in_case(from, to) {
+            return false;
+        }
+        let name = posix_path::file_name(to);
+        let folder = posix_path::parent(to).unwrap_or_else(|| ".".to_string());
+        self.list(&folder)
+            .await
+            .is_ok_and(|entries| !entries.iter().any(|entry| entry.name == name))
+    }
+}
+
 // Interface
 
 impl FileSystem for FtpFileSystem {
@@ -654,7 +671,7 @@ impl FileSystem for FtpFileSystem {
     fn rename(&self, from: &str, to: &str) -> BoxFuture<'_, Result<()>> {
         let (from, to) = (from.to_string(), to.to_string());
         Box::pin(async move {
-            if self.metadata(&to).await.is_ok() {
+            if self.metadata(&to).await.is_ok() && !self.is_spelling_of_source(&from, &to).await {
                 return Err(Error::new(ErrorKind::AlreadyExists, to));
             }
             let mut control = self.control().await?;
