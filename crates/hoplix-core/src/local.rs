@@ -60,12 +60,11 @@ impl FileSystem for LocalFileSystem {
         Box::pin(blocking(move || {
             let link =
                 fs::symlink_metadata(&path).map_err(|error| Error::from_io(&error, &path))?;
-            let result =
-                if link.file_type().is_symlink() && fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
-                    fs::remove_dir(&path)
-                } else {
-                    fs::remove_file(&path)
-                };
+            let result = if is_directory_link(&link) {
+                fs::remove_dir(&path)
+            } else {
+                fs::remove_file(&path)
+            };
             result.map_err(|error| Error::from_io(&error, &path))
         }))
     }
@@ -283,6 +282,19 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+// Windows removes links to folders (symbolic links and junctions, even broken ones) like folders;
+// elsewhere a link is always removed like a file.
+#[cfg(windows)]
+fn is_directory_link(link: &fs::Metadata) -> bool {
+    use std::os::windows::fs::FileTypeExt;
+    link.file_type().is_symlink_dir()
+}
+
+#[cfg(not(windows))]
+fn is_directory_link(_link: &fs::Metadata) -> bool {
+    false
+}
+
 #[cfg(unix)]
 fn change_permissions(path: &str, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -468,6 +480,63 @@ mod tests {
             .expect("removing a file failed");
         assert!(!directory.join("taken.txt").exists());
         fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test]
+    async fn links_to_folders_are_removed_without_their_target() {
+        let file_system = LocalFileSystem;
+        let directory = temporary_directory("local", "folder-links");
+        let target = directory.join("target");
+        fs::create_dir(&target).expect("creating failed");
+        fs::write(target.join("kept.txt"), b"x").expect("writing failed");
+        let link = directory.join("link");
+        let broken = directory.join("broken");
+        let gone = directory.join("gone");
+        fs::create_dir(&gone).expect("creating failed");
+        link_folder(&target, &link);
+        link_folder(&gone, &broken);
+        fs::remove_dir(&gone).expect("removing failed");
+
+        file_system
+            .remove_file(&text(&link))
+            .await
+            .expect("removing the link failed");
+        file_system
+            .remove_file(&text(&broken))
+            .await
+            .expect("removing the broken link failed");
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert!(fs::symlink_metadata(&broken).is_err());
+
+        let folder = directory.join("folder");
+        fs::create_dir(&folder).expect("creating failed");
+        link_folder(&target, &folder.join("link"));
+        remove_recursive(&file_system, &text(&folder))
+            .await
+            .expect("removing the folder failed");
+        assert!(!folder.exists());
+        assert!(target.join("kept.txt").exists());
+        fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[cfg(unix)]
+    fn link_folder(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).expect("linking failed");
+    }
+
+    // Junctions need no special rights, unlike symbolic links.
+    #[cfg(windows)]
+    fn link_folder(target: &Path, link: &Path) {
+        let status = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("starting mklink failed");
+        assert!(status.success(), "mklink failed");
     }
 
     #[tokio::test]
