@@ -3,6 +3,8 @@ use std::time::Duration;
 // Constants
 
 pub const MAX_TIMEOUT_SECONDS: u64 = 3600;
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+pub const DEFAULT_SSH_KEEPALIVE: Duration = Duration::from_secs(30);
 
 // Types
 
@@ -126,8 +128,8 @@ mod tests {
         assert!(options.ftp_external_ip);
         assert_eq!(options.ftp_encoding, FileNameEncoding::Utf8);
         assert_eq!(
-            options.timeout_or(Duration::from_secs(20)),
-            Duration::from_secs(20)
+            options.timeout_or(DEFAULT_CONNECT_TIMEOUT),
+            DEFAULT_CONNECT_TIMEOUT
         );
         assert_eq!(options.keepalive(), None);
     }

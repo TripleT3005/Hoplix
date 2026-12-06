@@ -34,6 +34,7 @@ use crate::prompts::{PromptBroker, PromptDialog, PromptMessage, PromptQueue};
 use crate::properties::{PropertiesDialog, PropertiesMessage};
 use crate::queue_store::{HistoryMessage, HistoryView, QueueStore};
 use crate::search::{SearchDialog, SearchMessage, SearchResults};
+use crate::secret_text::SecretText;
 use crate::session::{Session, TabOrigin, WindowState};
 use crate::settings::{Layout, Settings, ThemePreference};
 use crate::settings_navigation::{NavigationMessage, NavigationState};
@@ -89,6 +90,7 @@ pub struct Tab {
     pub search: Option<SearchResults>,
     start_path: Option<String>,
     request: u64,
+    relist_pending: bool,
 }
 
 #[derive(Debug, Default)]
@@ -161,8 +163,8 @@ pub enum Dialog {
     },
     MasterPassword {
         mode: MasterMode,
-        password: String,
-        confirm: String,
+        password: SecretText,
+        confirm: SecretText,
         error: Option<Error>,
         busy: bool,
     },
@@ -243,13 +245,14 @@ pub enum Message {
     SiteEditCancelled,
     SiteChooseLocalPath,
     SiteConnect(String),
-    SecretsLoaded(String, Result<Vec<(String, Option<String>)>, Error>),
+    SecretsLoaded(String, Result<Vec<(String, Option<SecretText>)>, Error>),
     SecretStored(String, Result<(), Error>),
     SecretDeleted(Result<(), Error>),
     ConnectSaveAsSite,
     SecretBackendSelected(SecretBackend),
     ChangeMasterPassword,
-    DialogConfirmInput(String),
+    MasterPasswordInput(SecretText),
+    MasterConfirmInput(SecretText),
     VaultUnlocked(Result<Vault, Error>),
     VaultCreated(Result<Moved<Vault>, Error>),
     VaultChanged(Result<Vault, Error>),
@@ -483,6 +486,7 @@ impl Tab {
             search: None,
             start_path: None,
             request: 0,
+            relist_pending: false,
         }
     }
 
@@ -859,7 +863,12 @@ impl Hoplix {
                 if self.tab_by_id(id).is_some_and(|tab| tab.search.is_none()) {
                     self.stop_search(id);
                 }
-                let listed = self.tab_listed(id);
+                // A comparison waits for the pending listing instead of restarting twice.
+                let listed = if self.take_pending_relist(id, request) {
+                    self.refresh(id)
+                } else {
+                    self.tab_listed(id)
+                };
                 return match revealed {
                     Some(position) => Task::batch([listed, Self::scroll_to_revealed(id, position)]),
                     None => listed,
@@ -878,21 +887,26 @@ impl Hoplix {
             Message::ConnectSubmitted => return self.connect(None),
             Message::Connected(result) => return self.finish_connect(result),
             Message::HostKeyAnswered(answer) => return self.answer_host_key(answer),
-            Message::DialogInput(value) => match &mut self.dialog {
-                Some(
+            Message::DialogInput(value) => {
+                if let Some(
                     Dialog::NewFolder { name, .. }
                     | Dialog::Rename { name, .. }
                     | Dialog::NewSiteFolder { name, .. },
-                ) => *name = value,
-                Some(Dialog::MasterPassword {
+                ) = &mut self.dialog
+                {
+                    *name = value;
+                }
+            }
+            Message::MasterPasswordInput(value) => {
+                if let Some(Dialog::MasterPassword {
                     password, error, ..
-                }) => {
+                }) = &mut self.dialog
+                {
                     *password = value;
                     *error = None;
                 }
-                _ => {}
-            },
-            Message::DialogConfirmInput(value) => {
+            }
+            Message::MasterConfirmInput(value) => {
                 if let Some(Dialog::MasterPassword { confirm, error, .. }) = &mut self.dialog {
                     *confirm = value;
                     *error = None;

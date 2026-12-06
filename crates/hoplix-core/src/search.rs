@@ -14,13 +14,12 @@ pub enum NameFilter {
 }
 
 #[derive(Debug)]
-pub struct Visited {
+pub(crate) struct Visited {
     pub directory: String,
-    pub depth: usize,
     pub result: Result<Vec<Entry>>,
 }
 
-pub struct Walk {
+pub(crate) struct Walk {
     file_system: Arc<dyn FileSystem>,
     pending: VecDeque<(String, usize)>,
     max_depth: Option<usize>,
@@ -100,11 +99,7 @@ impl Walk {
                     .map(|entry| (self.file_system.join(&directory, &entry.name), depth + 1)),
             );
         }
-        Some(Visited {
-            directory,
-            depth,
-            result,
-        })
+        Some(Visited { directory, result })
     }
 }
 

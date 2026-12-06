@@ -20,7 +20,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol};
 use crate::file_system::{Reader, Writer, differs_only_in_case};
-use crate::options::{ConnectionOptions, FileNameEncoding, FtpMode};
+use crate::options::{ConnectionOptions, DEFAULT_CONNECT_TIMEOUT, FileNameEncoding, FtpMode};
 use crate::posix_path;
 use crate::proxy::Proxy;
 use crate::{
@@ -31,7 +31,6 @@ use crate::{
 
 // Constants
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const KEEPALIVE_AFTER: Duration = Duration::from_secs(60);
 const MAX_IDLE_CONNECTIONS: usize = 2;
 
@@ -174,7 +173,7 @@ impl FtpFileSystem {
             broken: false,
         }));
         if let Some(interval) = options.keepalive() {
-            keep_alive(Arc::downgrade(&control), interval);
+            keep_alive(Arc::downgrade(&control), interval, session.timeout());
         }
         Ok(Self {
             session,
@@ -189,7 +188,7 @@ impl FtpFileSystem {
         let mut control = self.control.lock().await;
         let alive = !control.broken
             && (control.last_used.elapsed() < KEEPALIVE_AFTER
-                || control.client.noop().await.is_ok());
+                || responds(&mut control.client, self.session.timeout()).await);
         if !alive {
             control.client = self.session.open().await?.0;
             control.broken = false;
@@ -204,7 +203,7 @@ impl FtpFileSystem {
             let Some(mut client) = pooled else {
                 return Ok(self.session.open().await?.0);
             };
-            if client.noop().await.is_ok() {
+            if responds(&mut client, self.session.timeout()).await {
                 return Ok(client);
             }
         }
@@ -212,8 +211,12 @@ impl FtpFileSystem {
 }
 
 impl Session {
+    fn timeout(&self) -> Duration {
+        self.options.timeout_or(DEFAULT_CONNECT_TIMEOUT)
+    }
+
     async fn open(&self) -> Result<(Client, Capabilities)> {
-        tokio::time::timeout(self.options.timeout_or(CONNECT_TIMEOUT), self.establish())
+        tokio::time::timeout(self.timeout(), self.establish())
             .await
             .map_err(|_| Error::new(ErrorKind::ConnectionFailed, self.params.host.clone()))?
     }
@@ -332,7 +335,7 @@ impl Session {
             .await
             .map_err(|error| ftp_error(&error, &params.host))?;
         let client = match data_mode(&self.options, capabilities) {
-            Mode::Active => client.active_mode(self.options.timeout_or(CONNECT_TIMEOUT)),
+            Mode::Active => client.active_mode(self.timeout()),
             mode => {
                 client.set_mode(mode);
                 client.set_passive_nat_workaround(self.options.ftp_external_ip);
@@ -361,7 +364,13 @@ fn data_mode(options: &ConnectionOptions, capabilities: Capabilities) -> Mode {
     }
 }
 
-fn keep_alive(control: Weak<Mutex<Control>>, interval: Duration) {
+// Keepalive
+
+async fn responds(client: &mut Client, limit: Duration) -> bool {
+    matches!(tokio::time::timeout(limit, client.noop()).await, Ok(Ok(())))
+}
+
+fn keep_alive(control: Weak<Mutex<Control>>, interval: Duration, limit: Duration) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -377,7 +386,7 @@ fn keep_alive(control: Weak<Mutex<Control>>, interval: Duration) {
             if control.broken || control.last_used.elapsed() < interval {
                 continue;
             }
-            if control.client.noop().await.is_ok() {
+            if responds(&mut control.client, limit).await {
                 control.last_used = Instant::now();
             } else {
                 control.broken = true;

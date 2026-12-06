@@ -56,15 +56,6 @@ impl Properties {
 }
 
 impl PermissionChange {
-    pub fn single(mode: u32) -> Self {
-        Self {
-            mode,
-            recursive: false,
-            files: true,
-            folders: true,
-        }
-    }
-
     fn applies_to(&self, entry: &Entry, is_root: bool) -> bool {
         if is_root && (!self.recursive || !entry.is_directory()) {
             return true;
@@ -270,7 +261,13 @@ mod tests {
         assert!(!files_only.applies_to(&folder, false));
         assert!(!files_only.applies_to(&folder, true));
         assert!(files_only.applies_to(&file, true));
-        assert!(PermissionChange::single(0o700).applies_to(&folder, true));
+        let single = PermissionChange {
+            mode: 0o700,
+            recursive: false,
+            files: true,
+            folders: true,
+        };
+        assert!(single.applies_to(&folder, true));
     }
 
     #[tokio::test]

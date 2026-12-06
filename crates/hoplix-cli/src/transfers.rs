@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use hoplix_core::{
     ChecksumMode, Conflict, ConflictDecision, ConflictPolicy, ErrorKind, ExistingName, JobId,
     JobOptions, JobSnapshot, JobStatus, RetryPolicy, SpeedLimits, TransferEvent, TransferQueue,
-    TransferRequest, Verification, can_resume, create_directory_all,
+    TransferRequest, Verification, can_resume, create_directory_all, shown_name,
 };
 
 use crate::arguments::Options;
@@ -199,11 +199,15 @@ pub(crate) async fn wait_for(
             }
             JobStatus::Failed(error) => {
                 pending.remove(&job.id);
-                failures.push(format!("{}: {}", job.source_path, describe(error.clone())));
+                failures.push(format!(
+                    "{}: {}",
+                    shown_name(&job.source_path),
+                    describe(error.clone())
+                ));
             }
             JobStatus::Cancelled => {
                 pending.remove(&job.id);
-                failures.push(format!("{}: cancelled", job.source_path));
+                failures.push(format!("{}: cancelled", shown_name(&job.source_path)));
             }
             JobStatus::Retrying(attempt) => {
                 eprintln!("connection lost, retry {attempt} of {retries}");
@@ -252,11 +256,12 @@ fn copied_line(copied: usize, skipped: usize) -> String {
 // dialog they are skipped, unless the existing file has exactly the same name, which the
 // synchronisation overwrites anyway.
 pub(crate) fn conflict_answer(conflict: &Conflict) -> (ConflictDecision, Option<String>) {
-    let path = &conflict.target_path;
+    let path = shown_name(&conflict.target_path);
     let warning = match &conflict.existing_name {
         Some(ExistingName::Same) => return (ConflictDecision::Overwrite, None),
         Some(ExistingName::DiffersInCase(existing)) => format!(
-            "hoplix-cli: skipped {path}: the target already has {existing}, which differs only in upper and lower case"
+            "hoplix-cli: skipped {path}: the target already has {}, which differs only in upper and lower case",
+            shown_name(existing)
         ),
         Some(ExistingName::Unknown) => format!(
             "hoplix-cli: skipped {path}: it already exists, possibly under a name that differs only in upper and lower case"
@@ -306,7 +311,7 @@ pub(crate) fn report_verification(path: &str, verification: Verification, intera
     if interactive {
         eprint!("\r\x1b[2K");
     }
-    println!("{}: {path}", verification_text(verification));
+    println!("{}: {}", verification_text(verification), shown_name(path));
 }
 
 fn split(target: &Opened) -> (String, Option<String>) {
@@ -324,17 +329,19 @@ pub(crate) fn completed_line(job: &JobSnapshot) -> String {
     if job.skipped > 0 {
         format!(
             "{copied} file(s), {bytes} bytes copied to {}, {} skipped because they already exist",
-            job.target_path, job.skipped
+            shown_name(&job.target_path),
+            job.skipped
         )
     } else if job.existing_bytes > 0 {
         format!(
             "{copied} file(s), {bytes} bytes copied to {} (resumed after {} bytes that were already there)",
-            job.target_path, job.existing_bytes
+            shown_name(&job.target_path),
+            job.existing_bytes
         )
     } else {
         format!(
             "{copied} file(s), {bytes} bytes copied to {}",
-            job.target_path
+            shown_name(&job.target_path)
         )
     }
 }
@@ -350,6 +357,6 @@ fn progress_line(job: &JobSnapshot) -> String {
         .remaining_seconds()
         .map(|seconds| format!(", {}:{:02} left", seconds / 60, seconds % 60))
         .unwrap_or_default();
-    let name = job.current_file.as_deref().unwrap_or(&job.name);
+    let name = shown_name(job.current_file.as_deref().unwrap_or(&job.name));
     format!("{name}: {percent:5.1} %{files}, {speed:.1} MiB/s{remaining}")
 }

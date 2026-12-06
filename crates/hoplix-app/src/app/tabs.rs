@@ -89,11 +89,31 @@ impl Hoplix {
         self.navigate(id, path)
     }
 
+    // Automatic refreshes, for example after each finished transfer, keep at most one listing
+    // running and one waiting per tab instead of starting a new one each time.
+    pub(crate) fn relist(&mut self, id: TabId) -> Task<Message> {
+        let Some(tab) = self.tab_mut(id) else {
+            return Task::none();
+        };
+        if tab.state == LoadState::Loading {
+            tab.relist_pending = true;
+            return Task::none();
+        }
+        self.refresh(id)
+    }
+
+    pub(super) fn take_pending_relist(&mut self, id: TabId, request: u64) -> bool {
+        self.tab_mut(id)
+            .filter(|tab| tab.request == request)
+            .is_some_and(|tab| std::mem::take(&mut tab.relist_pending))
+    }
+
     pub(crate) fn navigate(&mut self, id: TabId, path: String) -> Task<Message> {
         let Some(tab) = self.tab_mut(id) else {
             return Task::none();
         };
         tab.request += 1;
+        tab.relist_pending = false;
         tab.state = LoadState::Loading;
         tab.list.step = None;
         let request = tab.request;
@@ -153,6 +173,7 @@ impl Hoplix {
                 tab.reveal_pending()
             }
             Err(error) => {
+                tab.relist_pending = false;
                 tab.forget_pending();
                 tab.path_input.clone_from(&tab.path);
                 tab.state = LoadState::Failed(error);
