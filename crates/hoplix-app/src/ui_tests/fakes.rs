@@ -406,8 +406,8 @@ fn connect(
             route: route.clone(),
         });
     let known = match params.protocol {
-        Protocol::Sftp | Protocol::Scp if route.relay.is_some() => None,
-        Protocol::Sftp | Protocol::Scp => Some((
+        Protocol::Sftp if route.relay.is_some() => None,
+        Protocol::Sftp => Some((
             &trust_store.known_hosts,
             ErrorKind::UnknownHostKey,
             ErrorKind::HostKeyChanged,

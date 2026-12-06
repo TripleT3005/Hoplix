@@ -132,7 +132,7 @@ impl RecentConnection {
     pub(crate) fn from_section(section: &Section) -> Option<Self> {
         let protocol = section
             .get("protocol")
-            .and_then(|scheme| Protocol::ALL.into_iter().find(|p| p.scheme() == scheme))?;
+            .and_then(Protocol::from_saved_scheme)?;
         let host = section
             .get("host")
             .filter(|host| !host.is_empty() || protocol.is_s3())?;
@@ -434,6 +434,27 @@ mod tests {
         assert_eq!(parsed.entries.len(), 1);
         assert_eq!(parsed.entries[0].port, 21);
         assert!(!parsed.entries[0].uses_key_file());
+    }
+
+    #[test]
+    fn scp_entries_connect_over_sftp() {
+        let parsed = RecentList::parse(
+            "[connection]
+protocol = scp
+host = build.example.test
+port = 2222
+username = deploy
+auth = key
+key_path = id_demo
+jump_host = hop.example.test
+jump_username = demo
+",
+        );
+        let entry = &parsed.entries[0];
+        assert_eq!(entry.protocol, Protocol::Sftp);
+        assert_eq!(entry.port, 2222);
+        assert!(entry.uses_key_file() && entry.jump.is_some());
+        assert_eq!(entry.label(), "sftp://deploy@build.example.test:2222");
     }
 
     #[test]

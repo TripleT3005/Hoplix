@@ -189,7 +189,7 @@ impl Site {
         let id = section.get("id").filter(|id| is_valid_id(id))?.to_string();
         let protocol = section
             .get("protocol")
-            .and_then(|scheme| Protocol::ALL.into_iter().find(|p| p.scheme() == scheme))
+            .and_then(Protocol::from_saved_scheme)
             .unwrap_or_default();
         let text = |key: &str| section.get(key).unwrap_or_default().to_string();
         let seconds = |key: &str| options::seconds_from_text(section.get(key).unwrap_or_default());
@@ -579,6 +579,30 @@ mod tests {
         assert_eq!(site.protocol, Protocol::Sftp);
         assert_eq!(site.port, 22);
         assert!(!site.save_secrets);
+    }
+
+    #[test]
+    fn scp_sites_connect_over_sftp_with_their_settings() {
+        let parsed = SiteList::parse(
+            "[site]
+id = scp1
+name = Build
+protocol = scp
+host = build.example.test
+port = 2222
+username = deploy
+auth = key
+key_path = id_demo
+save_secrets = true
+jump_host = hop.example.test
+jump_username = demo
+",
+        );
+        let site = &parsed.sites[0];
+        assert_eq!(site.protocol, Protocol::Sftp);
+        assert_eq!((site.port, site.username.as_str()), (2222, "deploy"));
+        assert!(site.uses_key_file() && site.save_secrets && site.jump.is_some());
+        assert!(site.to_text().contains("protocol = sftp"));
     }
 
     #[test]
