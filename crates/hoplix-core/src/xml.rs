@@ -10,9 +10,9 @@ use crate::{Error, ErrorKind, Result};
 // Constants
 
 const MAX_DEPTH: usize = 128;
-// Each element costs about 150 bytes in the tree, so this keeps a hostile
-// 64 MiB WebDAV listing below 300 MB, while honest servers send about 8
-// elements per entry, which still allows about 250 000 entries.
+// Each element costs a few hundred bytes in the tree, so this keeps a hostile
+// 64 MiB WebDAV listing to a few hundred MB instead of several GB, while
+// honest servers send about 8 elements per entry: about 250 000 entries fit.
 const MAX_ELEMENTS: usize = 2_000_000;
 
 // Types
