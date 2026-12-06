@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -295,6 +294,8 @@ pub fn to_plain_text(entries: &[&HistoryEntry], labels: &ExportLabels<'_>) -> St
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::HashAlgorithm;
     use crate::test_support::temporary_directory;
