@@ -49,7 +49,9 @@ pub fn export_body<'a>(
                     .id(PASSWORD_INPUT)
                     .secure(true)
                     .on_input_maybe(
-                        enabled.then_some(|value| wrap(ExchangeMessage::Password(value))),
+                        enabled.then_some(|value: String| {
+                            wrap(ExchangeMessage::Password(value.into()))
+                        }),
                     )
                     .on_submit_maybe(submit.clone())
                     .padding(8),
@@ -61,7 +63,9 @@ pub fn export_body<'a>(
                 )
                 .id(CONFIRM_INPUT)
                 .secure(true)
-                .on_input_maybe(enabled.then_some(|value| wrap(ExchangeMessage::Confirm(value))))
+                .on_input_maybe(
+                    enabled.then_some(|value: String| wrap(ExchangeMessage::Confirm(value.into()))),
+                )
                 .on_submit_maybe(submit)
                 .padding(8),
             );
@@ -177,18 +181,18 @@ pub fn import_body<'a>(
     ]
     .spacing(10);
     if dialog.sealed.is_some() {
-        body = body
-            .push(text(strings.get("sites.import.encrypted")).size(HINT_SIZE))
-            .push(
-                text_input(strings.get("sites.export.password"), &dialog.password)
-                    .id(PASSWORD_INPUT)
-                    .secure(true)
-                    .on_input_maybe(
-                        enabled.then_some(|value| wrap(ExchangeMessage::Password(value))),
-                    )
-                    .on_submit_maybe(submit)
-                    .padding(8),
-            );
+        body =
+            body.push(text(strings.get("sites.import.encrypted")).size(HINT_SIZE))
+                .push(
+                    text_input(strings.get("sites.export.password"), &dialog.password)
+                        .id(PASSWORD_INPUT)
+                        .secure(true)
+                        .on_input_maybe(enabled.then_some(|value: String| {
+                            wrap(ExchangeMessage::Password(value.into()))
+                        }))
+                        .on_submit_maybe(submit)
+                        .padding(8),
+                );
     }
     if dialog.busy {
         body = body.push(text(strings.get("master.working")).size(HINT_SIZE));

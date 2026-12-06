@@ -532,8 +532,10 @@ fn key_dialog_screenshots() {
                 save_shot(&mut harness, &output, &format!("editor-{tag}"));
                 harness.send(Message::Key(KeyMessage::OpenGenerate(KeyTarget::Site)));
                 let passphrase = test_password();
-                harness.send(Message::Key(KeyMessage::Passphrase(passphrase.clone())));
-                harness.send(Message::Key(KeyMessage::Confirm(passphrase)));
+                harness.send(Message::Key(KeyMessage::Passphrase(
+                    passphrase.clone().into(),
+                )));
+                harness.send(Message::Key(KeyMessage::Confirm(passphrase.into())));
                 save_shot(&mut harness, &output, &format!("keygen-{tag}"));
                 harness.send(Message::DialogConfirmed);
                 save_shot(&mut harness, &output, &format!("keygen-done-{tag}"));

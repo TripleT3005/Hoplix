@@ -340,7 +340,7 @@ pub fn connection_fields<'a>(
                 input(
                     secret_placeholder("connect.password"),
                     &form.password,
-                    Field::Password,
+                    |text: String| Field::Password(text.into()),
                 )
                 .secure(true)
                 .into(),
@@ -384,7 +384,7 @@ pub fn connection_fields<'a>(
                 input(
                     secret_placeholder("connect.passphrase"),
                     &form.passphrase,
-                    Field::Passphrase,
+                    |text: String| Field::Passphrase(text.into()),
                 )
                 .secure(true)
                 .into(),
@@ -565,7 +565,7 @@ fn jump_fields<'a>(
                 input(
                     secret_placeholder("connect.password"),
                     &jump.password,
-                    JumpField::Password,
+                    |text: String| JumpField::Password(text.into()),
                 )
                 .secure(true)
                 .into(),
@@ -587,7 +587,7 @@ fn jump_fields<'a>(
                 input(
                     secret_placeholder("connect.passphrase"),
                     &jump.passphrase,
-                    JumpField::Passphrase,
+                    |text: String| JumpField::Passphrase(text.into()),
                 )
                 .secure(true)
                 .into(),
@@ -681,9 +681,11 @@ fn proxy_fields<'a>(
         };
         fields.push(setting(
             strings.get("connect.proxy.password"),
-            input(placeholder, &proxy.password, ProxyField::Password)
-                .secure(true)
-                .into(),
+            input(placeholder, &proxy.password, |text: String| {
+                ProxyField::Password(text.into())
+            })
+            .secure(true)
+            .into(),
         ));
         if saving.show {
             fields.push(indented_checkbox(

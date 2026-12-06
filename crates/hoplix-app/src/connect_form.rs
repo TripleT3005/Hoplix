@@ -7,6 +7,7 @@ use hoplix_core::{
 
 use crate::format::clean_path;
 use crate::route_form::{JumpField, JumpForm, ProxyField, ProxyForm, parse_port};
+use crate::secret_text::SecretText;
 
 // Types
 
@@ -41,9 +42,9 @@ pub enum Field {
     BasePath(String),
     Username(String),
     Method(AuthMethod),
-    Password(String),
+    Password(SecretText),
     KeyPath(String),
-    Passphrase(String),
+    Passphrase(SecretText),
     SavePassword(bool),
     ToggleAdvanced,
     Jump(JumpField),
@@ -58,9 +59,9 @@ pub struct ConnectForm {
     pub base_path: String,
     pub username: String,
     pub method: AuthMethod,
-    pub password: String,
+    pub password: SecretText,
     pub key_path: String,
-    pub passphrase: String,
+    pub passphrase: SecretText,
     pub connecting: bool,
     pub error: Option<Error>,
     pub invalid: Option<FormError>,
@@ -217,8 +218,8 @@ impl ConnectForm {
 
     pub fn set_secret(&mut self, secret: String) {
         match self.effective_method() {
-            AuthMethod::Password => self.password = secret,
-            AuthMethod::KeyFile => self.passphrase = secret,
+            AuthMethod::Password => self.password = secret.into(),
+            AuthMethod::KeyFile => self.passphrase = secret.into(),
             AuthMethod::Agent | AuthMethod::Anonymous => {}
         }
     }
@@ -283,7 +284,7 @@ impl ConnectForm {
         let jump = self.jump_settings()?;
         let proxy = self.proxy_settings()?;
         let mut route = Route {
-            proxy: proxy.map(|proxy| proxy.to_proxy(Some(self.proxy.password.clone()))),
+            proxy: proxy.map(|proxy| proxy.to_proxy(Some(self.proxy.password.to_string()))),
             ..Route::default()
         };
         let secret = Some(self.jump.secret().to_string());
@@ -333,7 +334,7 @@ impl ConnectForm {
             return Err(FormError::MissingUsername);
         }
         let authentication = match self.effective_method() {
-            AuthMethod::Password => Authentication::Password(self.password.clone()),
+            AuthMethod::Password => Authentication::Password(self.password.to_string()),
             AuthMethod::KeyFile => {
                 let path = clean_path(&self.key_path);
                 if path.is_empty() {
@@ -341,7 +342,7 @@ impl ConnectForm {
                 }
                 Authentication::KeyFile {
                     path: PathBuf::from(path),
-                    passphrase: Some(self.passphrase.clone()).filter(|value| !value.is_empty()),
+                    passphrase: Some(self.passphrase.to_string()).filter(|value| !value.is_empty()),
                 }
             }
             AuthMethod::Agent => Authentication::Agent,
@@ -362,11 +363,36 @@ mod tests {
     use super::*;
     use crate::ui_tests::test_password;
 
+    #[test]
+    fn debug_output_hides_every_secret() {
+        let secrets: Vec<String> = (0..5).map(|_| test_password()).collect();
+        let fields = [
+            Field::Password(secrets[0].clone().into()),
+            Field::Passphrase(secrets[1].clone().into()),
+            Field::Jump(JumpField::Password(secrets[2].clone().into())),
+            Field::Jump(JumpField::Passphrase(secrets[3].clone().into())),
+            Field::Proxy(ProxyField::Password(secrets[4].clone().into())),
+        ];
+        let mut form = ConnectForm::default();
+        let mut outputs = Vec::new();
+        for field in fields {
+            outputs.push(format!("{field:?}"));
+            form.apply(field);
+        }
+        outputs.push(format!("{form:?}"));
+        assert_eq!(&*form.jump.passphrase, secrets[3]);
+        for output in &outputs {
+            for secret in &secrets {
+                assert!(!output.contains(secret), "Debug output reveals a secret");
+            }
+        }
+    }
+
     fn filled(password: &str) -> ConnectForm {
         let mut form = ConnectForm::default();
         form.apply(Field::Host(" files.example.test ".to_string()));
         form.apply(Field::Username("demo".to_string()));
-        form.apply(Field::Password(password.to_string()));
+        form.apply(Field::Password(password.into()));
         form
     }
 
@@ -446,13 +472,13 @@ mod tests {
         site.save_secrets = true;
         let mut form = filled(&test_password());
         form.fill_from_site(&site);
-        assert_eq!(form.password, "");
+        assert!(form.password.is_empty());
         assert_eq!(form.port, "2222");
         assert_eq!(form.site.as_deref(), Some(site.id.as_str()));
         assert!(form.save_password);
         let passphrase = test_password();
         form.set_secret(passphrase.clone());
-        assert_eq!(form.passphrase, passphrase);
+        assert_eq!(&*form.passphrase, passphrase);
         assert_eq!(form.secret(), passphrase);
         assert_eq!(form.site_auth(), SiteAuth::KeyFile);
 
@@ -462,7 +488,7 @@ mod tests {
         assert_eq!(form.port, "");
         let password = test_password();
         form.set_secret(password.clone());
-        assert_eq!(form.password, password);
+        assert_eq!(&*form.password, password);
         assert_eq!(form.site_auth(), SiteAuth::Password);
     }
 
@@ -474,7 +500,7 @@ mod tests {
         site.save_secrets = true;
         let mut form = ConnectForm::default();
         form.fill_from_site(&site);
-        form.edit(Field::Password(test_password()));
+        form.edit(Field::Password(test_password().into()));
         form.edit(Field::Protocol(Protocol::Sftp));
         assert_eq!(form.site.as_deref(), Some(site.id.as_str()));
         assert!(form.save_password);
@@ -525,12 +551,12 @@ mod tests {
         form.apply(Field::Jump(JumpField::Username("hop".to_string())));
         assert!(!form.ready_to_connect());
         let password = test_password();
-        form.apply(Field::Jump(JumpField::Password(password.clone())));
+        form.apply(Field::Jump(JumpField::Password(password.clone().into())));
         form.apply(Field::Proxy(ProxyField::Kind(Some(ProxyKind::Http))));
         form.apply(Field::Proxy(ProxyField::Host("proxy.test".to_string())));
         form.apply(Field::Proxy(ProxyField::Username("me".to_string())));
         assert!(!form.ready_to_connect());
-        form.apply(Field::Proxy(ProxyField::Password(password.clone())));
+        form.apply(Field::Proxy(ProxyField::Password(password.clone().into())));
         assert!(form.ready_to_connect());
         let route = form.to_route().expect("valid");
         assert_eq!(
@@ -582,7 +608,7 @@ mod tests {
         assert_eq!(form.to_params(), Err(FormError::MissingKey));
         form.apply(Field::KeyPath("\"C:\\keys\\id_ed25519\"".to_string()));
         let passphrase = test_password();
-        form.apply(Field::Passphrase(passphrase.clone()));
+        form.apply(Field::Passphrase(passphrase.clone().into()));
         assert_eq!(
             form.to_params().map(|params| params.authentication),
             Ok(Authentication::KeyFile {

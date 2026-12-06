@@ -2,6 +2,7 @@ use hoplix_core::{JumpHost, ProxyKind, SiteAuth, SiteJump, SiteProxy};
 
 use crate::connect_form::{AuthMethod, FormError};
 use crate::format::clean_path;
+use crate::secret_text::SecretText;
 
 // Types
 
@@ -13,9 +14,9 @@ pub enum JumpField {
     Port(String),
     Username(String),
     Method(AuthMethod),
-    Password(String),
+    Password(SecretText),
     KeyPath(String),
-    Passphrase(String),
+    Passphrase(SecretText),
     SavePassword(bool),
 }
 
@@ -25,7 +26,7 @@ pub enum ProxyField {
     Host(String),
     Port(String),
     Username(String),
-    Password(String),
+    Password(SecretText),
     SavePassword(bool),
 }
 
@@ -37,9 +38,9 @@ pub struct JumpForm {
     pub port: String,
     pub username: String,
     pub method: AuthMethod,
-    pub password: String,
+    pub password: SecretText,
     pub key_path: String,
-    pub passphrase: String,
+    pub passphrase: SecretText,
     pub save_password: bool,
     pub secret_from_store: bool,
 }
@@ -50,7 +51,7 @@ pub struct ProxyForm {
     pub host: String,
     pub port: String,
     pub username: String,
-    pub password: String,
+    pub password: SecretText,
     pub save_password: bool,
     pub secret_from_store: bool,
 }
@@ -114,8 +115,8 @@ impl JumpForm {
 
     pub fn set_secret(&mut self, secret: String) {
         match self.method {
-            AuthMethod::Password => self.password = secret,
-            AuthMethod::KeyFile => self.passphrase = secret,
+            AuthMethod::Password => self.password = secret.into(),
+            AuthMethod::KeyFile => self.passphrase = secret.into(),
             AuthMethod::Agent | AuthMethod::Anonymous => {}
         }
         self.secret_from_store = true;
@@ -201,7 +202,7 @@ impl ProxyForm {
     }
 
     pub fn set_secret(&mut self, secret: String) {
-        self.password = secret;
+        self.password = secret.into();
         self.secret_from_store = true;
     }
 
@@ -311,7 +312,7 @@ mod tests {
         form.set_secret(password.clone());
         assert_eq!(form.secret(), password);
         assert!(form.secret_from_store);
-        form.apply(JumpField::Password(test_password()));
+        form.apply(JumpField::Password(test_password().into()));
         assert!(!form.secret_from_store);
         form.apply(JumpField::Method(AuthMethod::Agent));
         assert_eq!(form.secret(), "");
