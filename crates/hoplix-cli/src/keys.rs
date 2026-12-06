@@ -2,13 +2,14 @@ use std::path::Path;
 
 use hoplix_core::ErrorKind;
 use hoplix_core::{
-    AuthorizedKey, KeyInstall, generate_key, install_public_key, public_key_path, read_public_key,
+    AuthorizedKey, KeyInstall, Site, generate_key, install_public_key, public_key_path,
+    read_public_key,
 };
 
-use crate::arguments::Options;
+use crate::arguments::{COPY_ID_TARGET, Options};
 use crate::connection::open;
 use crate::describe;
-use crate::sites::secret;
+use crate::sites::{find_site, load_sites, secret};
 use crate::target::Target;
 
 // SSH keys
@@ -70,6 +71,10 @@ pub(crate) fn authorized_entry(file: &Path) -> Result<AuthorizedKey, String> {
 
 pub(crate) async fn copy_id(file: &Path, target: &Target, options: &Options) -> Result<(), String> {
     let entry = authorized_entry(file)?;
+    if let Target::Site(reference) = target {
+        let sites = load_sites()?;
+        ssh_site(find_site(&sites, reference)?)?;
+    }
     let opened = open(target, options).await?;
     let label = opened.file_system.label().unwrap_or_default();
     let result = install_public_key(opened.file_system.as_ref(), &entry).await;
@@ -85,4 +90,12 @@ pub(crate) async fn copy_id(file: &Path, target: &Target, options: &Options) -> 
         ),
     }
     Ok(())
+}
+
+pub(crate) fn ssh_site(site: &Site) -> Result<(), String> {
+    if site.protocol.uses_ssh() {
+        Ok(())
+    } else {
+        Err(COPY_ID_TARGET.to_string())
+    }
 }
