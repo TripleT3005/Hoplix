@@ -65,6 +65,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli`: an IPv6 address without square brackets (for example `sftp://demo@fe80::1/`) was silently split at its last colon and led to a confusing connection error on a wrong port. It is now rejected with a hint to write it as `[fe80::1]:port`.
 - Opening a dialog or the command palette no longer resets the main window: the scroll position of file lists, search results, history and settings and the cursor in input fields stay as they were.
 - Linux and macOS: deleting a link to a folder, or a folder that contains one, failed with “not a folder”. Windows: a link to a folder whose target was gone could not be deleted. The link is now removed and its target left alone.
+- A full disk or an exceeded quota now shows “there is not enough space” instead of a general error, and the transfer is no longer retried in vain.
 
 #### Security
 
@@ -138,6 +139,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli`: Eine IPv6-Adresse ohne eckige Klammern (zum Beispiel `sftp://demo@fe80::1/`) wurde still am letzten Doppelpunkt zerlegt und führte zu einem unverständlichen Verbindungsfehler auf einem falschen Port. Sie wird jetzt mit dem Hinweis abgelehnt, sie als `[fe80::1]:port` zu schreiben.
 - Ein Dialog oder die Befehlspalette setzt das Hauptfenster nicht mehr zurück: Die Scrollposition von Dateilisten, Suchergebnissen, Verlauf und Einstellungen sowie der Cursor in Eingabefeldern bleiben erhalten.
 - Linux und macOS: Das Löschen einer Verknüpfung auf einen Ordner oder eines Ordners, der eine enthält, scheiterte mit „kein Ordner“. Windows: Eine Verknüpfung auf einen nicht mehr vorhandenen Ordner ließ sich nicht löschen. Jetzt wird die Verknüpfung entfernt und ihr Ziel nicht angetastet.
+- Bei voller Festplatte oder überschrittenem Kontingent heißt es jetzt „es ist nicht genug Platz frei“ statt eines allgemeinen Fehlers, und die Übertragung wird nicht mehr vergeblich wiederholt.
 
 #### Sicherheit
 

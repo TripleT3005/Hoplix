@@ -74,6 +74,9 @@ impl Error {
             io::ErrorKind::NotADirectory => ErrorKind::NotADirectory,
             io::ErrorKind::AlreadyExists => ErrorKind::AlreadyExists,
             io::ErrorKind::DirectoryNotEmpty => ErrorKind::DirectoryNotEmpty,
+            io::ErrorKind::StorageFull
+            | io::ErrorKind::QuotaExceeded
+            | io::ErrorKind::FileTooLarge => ErrorKind::InsufficientStorage,
             _ => ErrorKind::Other,
         };
         let detail = if kind == ErrorKind::Other {
@@ -122,6 +125,19 @@ mod tests {
         let error = Error::from_io(&io::Error::from(io::ErrorKind::NotFound), "/missing");
         assert_eq!(error.kind(), ErrorKind::NotFound);
         assert_eq!(error.detail(), "/missing");
+    }
+
+    #[test]
+    fn a_full_disk_or_quota_means_insufficient_storage() {
+        for kind in [
+            io::ErrorKind::StorageFull,
+            io::ErrorKind::QuotaExceeded,
+            io::ErrorKind::FileTooLarge,
+        ] {
+            let error = Error::from_io(&io::Error::from(kind), "/big.bin");
+            assert_eq!(error.kind(), ErrorKind::InsufficientStorage, "{kind:?}");
+            assert_eq!(error.detail(), "/big.bin");
+        }
     }
 
     #[test]
