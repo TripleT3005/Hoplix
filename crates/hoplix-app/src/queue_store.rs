@@ -296,6 +296,9 @@ impl Hoplix {
     }
 
     pub(crate) fn connect_waiting(&mut self, job: JobId) -> Task<Message> {
+        if self.connect_form.connecting {
+            return Task::none();
+        }
         let Some(location) = self.waiting_location(job).cloned() else {
             return Task::none();
         };
