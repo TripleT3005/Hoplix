@@ -973,9 +973,11 @@ Compare and sync:
   --dry-run                 Only show what sync or rename would do
 
 compare prints one line per difference: only-first, only-second, newer-first,
-newer-second, size (same time, different size), type (file and folder) or
-invalid-name (a name that is not allowed on the other side). cp -r and sync
-skip such names, report each one and end with exit code 1.
+newer-second, size (same time, different size), type (file and folder),
+invalid-name (a name that is not allowed on the other side) or unreadable (a
+folder that cannot be read). cp -r and sync skip names that are not allowed,
+report each one and end with exit code 1. compare, sync and find also end with
+exit code 1 when a folder cannot be read.
 ";
 
 #[cfg(test)]
@@ -1116,6 +1118,22 @@ mod tests {
         let options = invocation.options;
         assert!(options.delete && options.dry_run && options.skip_hidden && !options.mirror);
         assert_eq!(options.exclude, ["*.tmp", ".git"]);
+    }
+
+    #[test]
+    fn help_lists_every_compare_status() {
+        for word in [
+            "only-first",
+            "only-second",
+            "newer-first",
+            "newer-second",
+            "size (",
+            "type (",
+            "invalid-name (",
+            "unreadable (",
+        ] {
+            assert!(USAGE.contains(word), "{word}");
+        }
     }
 
     #[test]
@@ -1435,6 +1453,8 @@ mod tests {
             &["ls", "x", "--proxy", "socks5://user:pw@proxy.test"],
             &["ls", "x", "--proxy", "http://proxy.test/path"],
             &["ls", "x", "--proxy", "http://:8080"],
+            &["ls", "x", "--proxy", "socks5://::1:1080"],
+            &["ls", "x", "--jump", "hop@fe80::1", "--jump-agent"],
             &["ls", "x", "--proxy-user", "tester"],
             &[
                 "ls",
