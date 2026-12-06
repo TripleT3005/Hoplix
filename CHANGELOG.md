@@ -72,6 +72,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - WebDAV: if the connection broke off during an upload while the file was still being read, the error only said “broken pipe” instead of naming the connection error, and an internal error message was written to the console.
 - `hoplix-cli copy-id` accepted a `site://` target of an FTP or WebDAV server and wrote `~/.ssh/authorized_keys` over that connection. Like the app, it now adds keys only over SFTP and refuses other sites before connecting.
 - FTP and FTPS on servers that ignore case, such as IIS or FileZilla Server: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
+- If deleting several entries failed partway, those already deleted stayed in the file list, and comparing or synchronising the folder did nothing until it was refreshed. The list is now refreshed and the error is shown in the status bar. The same applies when creating or renaming fails.
+- Properties: if the dialog was closed while permissions were still being changed, the late result could close or show its error in the properties dialog of another file opened afterwards.
 
 #### Security
 
@@ -152,6 +154,8 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - WebDAV: Brach die Verbindung während eines Uploads ab, während die Datei noch gelesen wurde, hieß der Fehler nur „broken pipe“ statt den Verbindungsfehler zu nennen, und eine interne Fehlermeldung landete in der Konsole.
 - `hoplix-cli copy-id` nahm ein `site://`-Ziel eines FTP- oder WebDAV-Servers an und schrieb `~/.ssh/authorized_keys` über diese Verbindung. Wie die App trägt es Schlüssel jetzt nur noch über SFTP ein und lehnt andere Server vor dem Verbinden ab.
 - FTP und FTPS auf Servern, die Groß- und Kleinschreibung nicht unterscheiden, etwa IIS oder FileZilla Server: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
+- Schlug das Löschen mehrerer Einträge mittendrin fehl, blieben die schon gelöschten in der Dateiliste stehen, und Vergleichen oder Synchronisieren des Ordners tat nichts, bis er aktualisiert wurde. Die Liste wird jetzt aktualisiert und der Fehler in der Statusleiste angezeigt. Das gilt auch, wenn Anlegen oder Umbenennen fehlschlägt.
+- Eigenschaften: Wurde der Dialog geschlossen, während die Rechte noch geändert wurden, konnte das späte Ergebnis den danach geöffneten Eigenschaften-Dialog einer anderen Datei schließen oder dort seinen Fehler zeigen.
 
 #### Sicherheit
 
