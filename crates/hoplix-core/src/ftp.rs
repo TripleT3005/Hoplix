@@ -102,6 +102,7 @@ enum TransferState {
 struct FtpTransfer {
     state: TransferState,
     idle: Arc<StdMutex<Vec<Client>>>,
+    path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -675,7 +676,8 @@ impl FileSystem for FtpFileSystem {
                 .retr_as_stream(&path)
                 .await
                 .map_err(|error| ftp_error(&error, &path))?;
-            Ok(Box::new(FtpTransfer::new(client, stream, Arc::clone(&self.idle))) as Reader)
+            let transfer = FtpTransfer::new(client, stream, Arc::clone(&self.idle), path);
+            Ok(Box::new(transfer) as Reader)
         })
     }
 
@@ -694,7 +696,8 @@ impl FileSystem for FtpFileSystem {
                 client.append_with_stream(&path).await
             }
             .map_err(|error| ftp_error(&error, &path))?;
-            Ok(Box::new(FtpTransfer::new(client, stream, Arc::clone(&self.idle))) as Writer)
+            let transfer = FtpTransfer::new(client, stream, Arc::clone(&self.idle), path);
+            Ok(Box::new(transfer) as Writer)
         })
     }
 
@@ -884,13 +887,19 @@ impl Control {
 // Transfers
 
 impl FtpTransfer {
-    fn new(client: Client, stream: Transfer, idle: Arc<StdMutex<Vec<Client>>>) -> Self {
+    fn new(
+        client: Client,
+        stream: Transfer,
+        idle: Arc<StdMutex<Vec<Client>>>,
+        path: String,
+    ) -> Self {
         Self {
             state: TransferState::Open {
                 client: Box::new(client),
                 stream,
             },
             idle,
+            path,
         }
     }
 
@@ -924,7 +933,8 @@ impl FtpTransfer {
                 }
                 Poll::Ready(Ok(()))
             }
-            Err(error) => Poll::Ready(Err(io::Error::other(error.to_string()))),
+            // Most servers send their verdict, such as a full disk, only after the data.
+            Err(error) => Poll::Ready(Err(io::Error::other(ftp_error(&error, &self.path)))),
         }
     }
 }
@@ -1140,6 +1150,7 @@ fn ftp_error(error: &FtpError, path: &str) -> Error {
                 550 if text.contains("exists") => ErrorKind::AlreadyExists,
                 550 => ErrorKind::NotFound,
                 553 => ErrorKind::PermissionDenied,
+                452 | 552 => ErrorKind::InsufficientStorage,
                 _ => ErrorKind::Other,
             };
             if kind == ErrorKind::Other || kind == ErrorKind::ConnectionFailed {

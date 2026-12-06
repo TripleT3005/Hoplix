@@ -270,6 +270,14 @@ fn replies_map_to_error_kinds() {
         ErrorKind::PermissionDenied
     );
     assert_eq!(kind(reply(421, "Timeout")), ErrorKind::ConnectionFailed);
+    assert_eq!(
+        kind(reply(452, "Insufficient storage space")),
+        ErrorKind::InsufficientStorage
+    );
+    assert_eq!(
+        kind(reply(552, "Exceeded storage allocation")),
+        ErrorKind::InsufficientStorage
+    );
     assert_eq!(kind(reply(500, "Unknown command")), ErrorKind::Other);
     assert_eq!(
         kind(FtpError::ConnectionError(io::Error::from(
@@ -435,6 +443,17 @@ async fn failed_uploads_are_reported_even_when_the_reply_is_late() {
     );
     let results = upload(&server, 1).await;
     assert!(results[0].is_err(), "{results:?}");
+}
+
+#[tokio::test]
+async fn full_servers_are_reported_as_out_of_space() {
+    let server = mock_server("552 Exceeded storage allocation.\r\n");
+    let results = upload(&server, 1).await;
+    let Err(error) = &results[0] else {
+        panic!("upload succeeded");
+    };
+    assert_eq!(error.kind(), ErrorKind::InsufficientStorage, "{error}");
+    assert_eq!(error.detail(), "/upload-0.bin");
 }
 
 // Connection options
