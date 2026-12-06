@@ -1066,7 +1066,7 @@ impl Hoplix {
             TabMessage::Refresh => return self.refresh(id),
             TabMessage::PathEdited(path) => tab.path_input = path,
             TabMessage::PathSubmitted => {
-                let path = tab.path_input.trim().to_string();
+                let path = crate::format::clean_path(&tab.path_input).to_string();
                 if !path.is_empty() {
                     return self.navigate(id, path);
                 }
