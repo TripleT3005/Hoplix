@@ -15,7 +15,6 @@ use suppaftp::tokio::{
 use suppaftp::types::FileType;
 use suppaftp::{Encoding, FtpError, Mode, Status};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_rustls::TlsConnector;
 
@@ -265,8 +264,12 @@ impl Session {
         let stream = proxy.connect(&params.host, params.port).await?;
         let connected = match (params.protocol, &self.tls) {
             (Protocol::FtpsImplicit, Some(config)) => {
-                let relay = relay(stream).await?;
-                match Client::connect_secure_implicit(relay, connector(config), &params.host).await
+                match Client::connect_secure_implicit_with_stream(
+                    stream,
+                    connector(config),
+                    &params.host,
+                )
+                .await
                 {
                     Ok(mut client) => protect_data(&mut client).await.map(|()| client),
                     Err(error) => Err(error),
@@ -390,24 +393,6 @@ async fn protect_data(client: &mut Client) -> std::result::Result<(), FtpError> 
         .custom_command("PROT P", &[Status::CommandOk])
         .await?;
     Ok(())
-}
-
-async fn relay(stream: TcpStream) -> Result<std::net::SocketAddr> {
-    let relay_error = |error: io::Error| Error::new(ErrorKind::ConnectionFailed, error.to_string());
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .await
-        .map_err(relay_error)?;
-    let address = listener.local_addr().map_err(relay_error)?;
-    tokio::spawn(async move {
-        let mut upstream = stream;
-        if let Ok(Ok((mut local, _))) =
-            tokio::time::timeout(CONNECT_TIMEOUT, listener.accept()).await
-        {
-            drop(listener);
-            let _ = tokio::io::copy_bidirectional(&mut local, &mut upstream).await;
-        }
-    });
-    Ok(address)
 }
 
 pub fn ensure_passive_mode(proxy: Option<&Proxy>, active: bool) -> Result<()> {
