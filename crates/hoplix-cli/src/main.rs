@@ -25,7 +25,7 @@ use crate::renaming::rename_entries;
 use crate::sites::{export_sites, import_sites, print_sites};
 use crate::sync::{compare_folders, synchronise};
 use crate::transfers::transfer;
-use crate::watching::watch;
+use crate::watching::{check_local_folder, watch};
 
 // Constants
 
@@ -142,6 +142,8 @@ async fn run(invocation: Invocation) -> Result<(), String> {
             remote,
             recursive,
         } => {
+            // Checked before connecting, so a typo does not first ask for a password or code.
+            check_local_folder(&local)?;
             let target = open(&remote, options).await?;
             let result = watch(&local, &target, recursive, options).await;
             target.file_system.close().await;

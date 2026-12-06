@@ -91,16 +91,22 @@ async fn initial_uploads(
     Ok(ids.into_iter().zip(copies).collect())
 }
 
+pub(crate) fn check_local_folder(local: &str) -> Result<(), String> {
+    if Path::new(local).is_dir() {
+        Ok(())
+    } else {
+        Err(format!("{local} is not a folder"))
+    }
+}
+
 pub(crate) async fn watch(
     local: &str,
     target: &Opened,
     recursive: bool,
     options: &Options,
 ) -> Result<(), String> {
+    check_local_folder(local)?;
     let root = PathBuf::from(local);
-    if !root.is_dir() {
-        return Err(format!("{local} is not a folder"));
-    }
     let local_endpoint = SyncEndpoint::new(Arc::new(LocalFileSystem), local.to_string());
     let remote = SyncEndpoint::new(Arc::clone(&target.file_system), target.path.clone());
     hoplix_core::prepare_target(&remote)
@@ -266,6 +272,18 @@ fn watch_summary(uploaded: usize, failed: usize, aborted: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_existing_folders_can_be_watched() {
+        let folder = std::env::temp_dir();
+        assert_eq!(check_local_folder(&folder.to_string_lossy()), Ok(()));
+        let missing = folder.join(format!("hoplix-cli-missing-{}", std::process::id()));
+        let missing = missing.to_string_lossy().into_owned();
+        assert_eq!(
+            check_local_folder(&missing),
+            Err(format!("{missing} is not a folder"))
+        );
+    }
 
     #[test]
     fn lists_unfinished_uploads_sorted() {
