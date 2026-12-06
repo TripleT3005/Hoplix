@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use crate::{Error, ErrorKind, FileSystem, Result, date_time, wildcard};
@@ -486,6 +486,9 @@ impl RenamePlan {
         !self.has_errors() && self.changes() > 0
     }
 
+    // Takes the first step whose target is no longer the source of another pending step, and when
+    // only cycles are left, moves the first pending source to a temporary name. Counting the
+    // pending sources per name keeps this linear for large folders.
     pub fn steps(&self) -> Vec<RenameStep> {
         if self.has_errors() {
             return Vec::new();
@@ -500,36 +503,65 @@ impl RenamePlan {
                 to: row.new.clone(),
             })
             .collect();
+        let mut sources: Vec<String> = pending.iter().map(|step| key(&step.from)).collect();
+        let mut pending_sources: HashMap<String, usize> = HashMap::new();
+        let mut waiting: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, step) in pending.iter().enumerate() {
+            *pending_sources.entry(sources[index].clone()).or_default() += 1;
+            waiting.entry(key(&step.to)).or_default().push(index);
+        }
+        let mut ready: BTreeSet<usize> = waiting
+            .iter()
+            .filter(|(target, _)| !pending_sources.contains_key(*target))
+            .flat_map(|(_, indices)| indices.iter().copied())
+            .collect();
         let mut taken: HashSet<String> = self
             .others
             .iter()
             .chain(self.rows.iter().flat_map(|row| [&row.old, &row.new]))
             .map(|name| key(name))
             .collect();
+        let mut done = vec![false; pending.len()];
+        let mut remaining = pending.len();
+        let mut first = 0;
         let mut temporary = 0usize;
-        let mut steps = Vec::new();
-        while !pending.is_empty() {
-            let ready = pending.iter().position(|step| {
-                let target = key(&step.to);
-                pending.iter().all(|other| key(&other.from) != target)
-            });
-            if let Some(position) = ready {
-                steps.push(pending.remove(position));
-                continue;
-            }
-            let name = loop {
-                temporary += 1;
-                let candidate = format!("{TEMPORARY_PREFIX}{temporary}{TEMPORARY_SUFFIX}");
-                if taken.insert(key(&candidate)) {
-                    break candidate;
+        let mut steps = Vec::with_capacity(pending.len());
+        while remaining > 0 {
+            let index = if let Some(index) = ready.pop_first() {
+                done[index] = true;
+                remaining -= 1;
+                steps.push(pending[index].clone());
+                index
+            } else {
+                while done[first] {
+                    first += 1;
                 }
+                let name = loop {
+                    temporary += 1;
+                    let candidate = format!("{TEMPORARY_PREFIX}{temporary}{TEMPORARY_SUFFIX}");
+                    if taken.insert(key(&candidate)) {
+                        break candidate;
+                    }
+                };
+                let from = std::mem::replace(&mut pending[first].from, name.clone());
+                steps.push(RenameStep { from, to: name });
+                first
             };
-            let first = &mut pending[0];
-            steps.push(RenameStep {
-                from: first.from.clone(),
-                to: name.clone(),
-            });
-            first.from = name;
+            let freed = if done[index] {
+                std::mem::take(&mut sources[index])
+            } else {
+                let moved = key(&pending[index].from);
+                *pending_sources.entry(moved.clone()).or_default() += 1;
+                std::mem::replace(&mut sources[index], moved)
+            };
+            if let Some(count) = pending_sources.get_mut(&freed) {
+                *count -= 1;
+                if *count == 0 {
+                    pending_sources.remove(&freed);
+                    let unblocked = waiting.get(&freed).into_iter().flatten();
+                    ready.extend(unblocked.copied().filter(|&other| !done[other]));
+                }
+            }
         }
         steps
     }
@@ -953,6 +985,33 @@ mod tests {
         let mut back = simulate(&["a", "b", "c"], &steps, false);
         back.sort();
         assert_eq!(simulate(&["a", "b", "c"], &undone, false), back);
+    }
+
+    #[test]
+    fn long_chains_are_ordered_from_the_free_end() {
+        let count = 1_000;
+        let old: Vec<String> = (0..count)
+            .map(|index| format!("file{index:04}.txt"))
+            .collect();
+        let mut plan = plan(
+            &RenameRules::default(),
+            &old.iter().map(|name| file(name)).collect::<Vec<_>>(),
+            "demo",
+            &[],
+            true,
+            &valid,
+        );
+        for (index, row) in plan.rows.iter_mut().enumerate() {
+            row.new = format!("FILE{:04}.txt", index + 1);
+            row.status = RowStatus::Ready;
+        }
+        let steps = plan.steps();
+        assert_eq!(steps.len(), count);
+        assert_eq!(steps[0].from, "file0999.txt");
+        let start: Vec<&str> = old.iter().map(String::as_str).collect();
+        let renamed = simulate(&start, &steps, true);
+        assert_eq!(renamed[0], "FILE0001.txt");
+        assert_eq!(renamed[count - 1], "FILE1000.txt");
     }
 
     #[test]
