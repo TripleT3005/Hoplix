@@ -4,6 +4,7 @@ use hoplix_core::{Entry, Error, compare_names, is_safe_name};
 use iced::Task;
 
 use crate::app::{Dialog, Hoplix, Message};
+use crate::format::clean_path;
 use crate::site_form::SiteField;
 
 // Types
@@ -114,7 +115,7 @@ impl Hoplix {
     ) -> Task<Message> {
         self.dialog = Some(Dialog::FolderChooser(Box::new(FolderChooser::new(target))));
         match start.filter(|path| !path.trim().is_empty()) {
-            Some(path) => self.list_chooser(path.trim().trim_matches('"').to_string()),
+            Some(path) => self.list_chooser(clean_path(&path).to_string()),
             None => {
                 let local = Arc::clone(&self.services.local);
                 Task::perform(async move { local.home().await }, |result| {
@@ -155,7 +156,7 @@ impl Hoplix {
             }
             ChooserMessage::PathEdited(text) => chooser.path_input = text,
             ChooserMessage::PathSubmitted => {
-                let path = chooser.path_input.trim().trim_matches('"').to_string();
+                let path = clean_path(&chooser.path_input).to_string();
                 if path.is_empty() {
                     if cfg!(windows) {
                         chooser.show_drives();

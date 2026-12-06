@@ -24,6 +24,13 @@ pub fn size(bytes: u64, decimal_separator: &str) -> String {
     format!("{whole}{decimal_separator}{fraction} {}", UNITS[unit])
 }
 
+// Paths
+
+// Paths copied with "Copy as path" in Windows Explorer arrive in quotes.
+pub fn clean_path(path: &str) -> &str {
+    path.trim().trim_matches('"')
+}
+
 // Shortening
 
 pub fn shorten_end(text: &str, max: usize) -> String {
@@ -97,6 +104,19 @@ mod tests {
         assert_eq!(size(5 * 1024 * 1024, "."), "5.0 MiB");
         assert_eq!(size(1024 * 1024 - 1, "."), "1.0 MiB");
         assert_eq!(size(u64::MAX, "."), "16.0 EiB");
+    }
+
+    #[test]
+    fn pasted_paths_lose_spaces_and_quotes() {
+        assert_eq!(
+            clean_path("  \"C:\\Data\\list.hoplix-sites\" "),
+            "C:\\Data\\list.hoplix-sites"
+        );
+        assert_eq!(
+            clean_path("/home/demo/.ssh/id_ed25519"),
+            "/home/demo/.ssh/id_ed25519"
+        );
+        assert_eq!(clean_path(" \"\" "), "");
     }
 
     #[test]

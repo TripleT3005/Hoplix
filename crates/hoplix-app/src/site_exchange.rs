@@ -12,6 +12,7 @@ use hoplix_core::{
 use iced::Task;
 
 use crate::app::{Dialog, Hoplix, MasterMode, Message, SiteSelection};
+use crate::format::clean_path;
 use crate::i18n::Strings;
 use crate::site_actions::PendingAction;
 use crate::{local_time, ui};
@@ -358,7 +359,7 @@ impl Hoplix {
                 |result| Message::SiteExchange(ExchangeMessage::Decrypted(result)),
             );
         }
-        match read_file(Path::new(&clean_path(&dialog.path))) {
+        match read_file(Path::new(clean_path(&dialog.path))) {
             Ok(ExportFile::Plain(export)) => self.finish_import(export),
             Ok(ExportFile::Encrypted(sealed)) => {
                 dialog.sealed = Some(sealed);
@@ -458,12 +459,8 @@ pub fn error_text(strings: &Strings, error: &ExchangeError) -> String {
 
 // Files
 
-pub fn clean_path(path: &str) -> String {
-    path.trim().trim_matches('"').to_string()
-}
-
 fn is_file(path: &str) -> bool {
-    Path::new(&clean_path(path)).is_file()
+    Path::new(clean_path(path)).is_file()
 }
 
 pub fn default_path() -> String {
@@ -574,10 +571,6 @@ mod tests {
     #[test]
     fn default_paths_end_with_the_export_file_name() {
         assert!(default_path().ends_with(EXPORT_FILE_NAME));
-        assert_eq!(
-            clean_path("  \"C:\\Data\\list.hoplix-sites\" "),
-            "C:\\Data\\list.hoplix-sites"
-        );
         assert_eq!(today().len(), 10);
     }
 
