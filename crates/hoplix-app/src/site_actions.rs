@@ -723,7 +723,7 @@ impl Hoplix {
                 tasks.push(self.store_secret(name.clone(), Some(value.clone())));
             }
         }
-        if connect {
+        if connect && !self.connect_form.connecting {
             self.connect_form.fill_from_site(&site);
             if let Some(value) = secrets.main {
                 self.connect_form.set_secret(value);
@@ -971,6 +971,7 @@ impl Hoplix {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::Action;
     use crate::connect_form::Field;
     use crate::settings::Settings;
     use crate::ui_tests::test_password;
@@ -1167,6 +1168,35 @@ mod tests {
         assert_eq!(app.connect_form.protocol, Protocol::default());
         let _ = app.update(Message::ConnectField(Field::ToggleAdvanced));
         assert!(app.connect_form.advanced_open);
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn a_running_connection_ignores_recent_and_saved_connections() {
+        let directory = temporary_directory("busy-recent");
+        let mut app = app(&directory);
+        app.recent.record(hoplix_core::RecentConnection {
+            host: "recent.example.test".to_string(),
+            username: "demo".to_string(),
+            port: Protocol::default().default_port(),
+            ..hoplix_core::RecentConnection::default()
+        });
+        let saved = site("Web", "");
+        app.sites.upsert(saved.clone());
+        app.site_form = Some(SiteForm::edit(&saved));
+        app.connect_form.host = "first.example.test".to_string();
+        app.connect_form.connecting = true;
+        assert!(app.palette_items().iter().all(|item| !matches!(
+            item.action,
+            Action::ConnectRecent(_) | Action::ConnectSite(_)
+        )));
+
+        let _ = app.update(Message::RunAction(Action::ConnectRecent(0)));
+        let _ = app.update(Message::RecentSelected(0));
+        let _ = app.update(Message::SiteSave { connect: true });
+        assert!(app.connect_form.connecting);
+        assert_eq!(app.connect_form.host, "first.example.test");
+        assert_eq!(app.connect_form.site, None);
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 
