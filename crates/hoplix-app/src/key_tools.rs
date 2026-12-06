@@ -13,6 +13,7 @@ use iced::Task;
 use crate::app::{Dialog, Hoplix, Message, host_key_dialog, pending_trust};
 use crate::connect_form::{AuthMethod, ConnectForm, Field};
 use crate::folder_chooser::ChooserTarget;
+use crate::format::clean_path;
 use crate::site_form::SiteField;
 use crate::ui;
 
@@ -95,7 +96,7 @@ pub enum KeyMessage {
 
 impl KeyGenDialog {
     pub fn private_path(&self) -> PathBuf {
-        Path::new(clean(&self.folder)).join(clean(&self.name))
+        Path::new(clean_path(&self.folder)).join(clean_path(&self.name))
     }
 
     pub fn existing_files(&self) -> &[PathBuf] {
@@ -116,7 +117,7 @@ impl KeyGenDialog {
     }
 
     fn has_location(&self) -> bool {
-        !clean(&self.folder).is_empty() && is_safe_local_name(clean(&self.name))
+        !clean_path(&self.folder).is_empty() && is_safe_local_name(clean_path(&self.name))
     }
 
     pub fn can_confirm(&self) -> bool {
@@ -146,7 +147,7 @@ impl CopyIdDialog {
     }
 
     fn private_path(&self) -> Option<PathBuf> {
-        private_key_path(Path::new(clean(&self.public_path)))
+        private_key_path(Path::new(clean_path(&self.public_path)))
     }
 }
 
@@ -182,16 +183,12 @@ impl fmt::Debug for CopyIdDialog {
     }
 }
 
-fn clean(text: &str) -> &str {
-    text.trim().trim_matches('"')
-}
-
 fn upload_sign_in(form: &ConnectForm, public_path: &str) -> UploadSignIn {
     match form.effective_method() {
         AuthMethod::Agent => UploadSignIn::Agent,
         AuthMethod::KeyFile => {
-            let current = clean(&form.key_path);
-            let copied = private_key_path(Path::new(clean(public_path)));
+            let current = clean_path(&form.key_path);
+            let copied = private_key_path(Path::new(clean_path(public_path)));
             if !current.is_empty()
                 && copied.as_deref() != Some(Path::new(current))
                 && Path::new(current).is_file()
@@ -206,7 +203,7 @@ fn upload_sign_in(form: &ConnectForm, public_path: &str) -> UploadSignIn {
 }
 
 fn fingerprint_of(public_path: &str) -> Option<String> {
-    let path = clean(public_path);
+    let path = clean_path(public_path);
     if path.is_empty() {
         return None;
     }
@@ -412,7 +409,7 @@ impl Hoplix {
         let Some(Dialog::KeyGen(dialog)) = self.dialog.take() else {
             return Task::none();
         };
-        let folder = clean(&dialog.folder).to_string();
+        let folder = clean_path(&dialog.folder).to_string();
         let start = Some(folder).filter(|folder| Path::new(folder).is_dir());
         self.parked_dialog = Some(Dialog::KeyGen(dialog));
         self.open_folder_chooser(ChooserTarget::KeyFolder, start)
@@ -515,7 +512,7 @@ impl Hoplix {
         };
         let public_path = public_path
             .or_else(|| {
-                let current = clean(&form.key_path);
+                let current = clean_path(&form.key_path);
                 (!current.is_empty()).then(|| {
                     public_key_path(Path::new(current))
                         .to_string_lossy()
@@ -525,7 +522,7 @@ impl Hoplix {
             .unwrap_or_default();
         let private = private_key_path(Path::new(&public_path));
         let uses_key = form.effective_method() == AuthMethod::KeyFile
-            && private.as_deref() == Some(Path::new(clean(&form.key_path)));
+            && private.as_deref() == Some(Path::new(clean_path(&form.key_path)));
         let dialog = CopyIdDialog {
             target,
             address: address(form),
@@ -580,7 +577,7 @@ impl Hoplix {
         let sign_in = dialog.sign_in.clone();
         let password = dialog.password.clone();
         let trusted = dialog.trusted.clone();
-        let key = match read_public_key(Path::new(clean(&public_path))) {
+        let key = match read_public_key(Path::new(clean_path(&public_path))) {
             Ok(key) => key,
             Err(error) => {
                 self.fail_copy(error);
