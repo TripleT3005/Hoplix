@@ -6,7 +6,6 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
-use crate::file_system::ensure_directory;
 use crate::rate::RateLimiter;
 use crate::{
     ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, can_resume, fallback_name,
@@ -1088,7 +1087,7 @@ impl TransferQueue {
             let mut skipped = false;
             match &item {
                 Item::Directory { target } => {
-                    if ensure_directory(request.target.as_ref(), target).await? {
+                    if request.target.ensure_directory(target).await? {
                         self.remember_created(id, request.target.as_ref(), target);
                     }
                 }

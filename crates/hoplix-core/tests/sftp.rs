@@ -212,6 +212,45 @@ async fn file_operations_work_remotely() {
     assert_eq!(metadata.name, "data.txt");
     assert_eq!(metadata.size, Some(11));
 
+    assert!(
+        !file_system
+            .ensure_directory(&root)
+            .await
+            .expect("ensuring failed")
+    );
+    let fresh = file_system.join(&root, "fresh");
+    assert!(
+        file_system
+            .ensure_directory(&fresh)
+            .await
+            .expect("ensuring failed")
+    );
+    let error = file_system
+        .ensure_directory(&file)
+        .await
+        .expect_err("a file counts as a folder");
+    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    let error = file_system
+        .create_directory(&file)
+        .await
+        .expect_err("created over a file");
+    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    let orphan = file_system.join(&file_system.join(&root, "missing"), "child");
+    let error = file_system
+        .create_directory(&orphan)
+        .await
+        .expect_err("created without a parent");
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    let error = file_system
+        .ensure_directory(&orphan)
+        .await
+        .expect_err("ensured without a parent");
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    file_system
+        .remove_directory(&fresh)
+        .await
+        .expect("removing failed");
+
     let nested = file_system.join(&root, "nested");
     file_system
         .create_directory(&nested)

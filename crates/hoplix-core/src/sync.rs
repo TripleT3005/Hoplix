@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::file_system::ensure_directory;
 use crate::{
     CaseCheck, ConflictPolicy, Entry, ErrorKind, FileSystem, JobId, JobOptions, Result, SiteLimit,
     TransferQueue, TransferRequest, compare_names, is_safe_name, wildcard,
@@ -880,9 +879,7 @@ pub(crate) async fn delete_entry(
 
 pub(crate) async fn create_directory(target: &SyncEndpoint, path: &str) -> Result<()> {
     let full = target.resolve(path)?;
-    ensure_directory(target.file_system.as_ref(), &full)
-        .await
-        .map(|_| ())
+    target.file_system.ensure_directory(&full).await.map(|_| ())
 }
 
 pub(crate) fn copy_request(
