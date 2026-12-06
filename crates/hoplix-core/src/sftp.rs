@@ -13,7 +13,7 @@ use tokio::io::AsyncSeekExt;
 use tokio::sync::OnceCell;
 
 use crate::connection::{ConnectionParams, HostKeyApprover, HostKeyTrust};
-use crate::file_system::{Reader, Writer};
+use crate::file_system::{Reader, Writer, differs_only_in_case};
 use crate::keyboard_interactive::SharedPrompter;
 use crate::posix_path;
 use crate::route::Route;
@@ -254,7 +254,18 @@ impl FileSystem for SftpFileSystem {
             async move {
                 let session = &connection.session;
                 if session.try_exists(to.as_str()).await.unwrap_or(false) {
-                    return Err(Error::new(ErrorKind::AlreadyExists, to));
+                    if !is_spelling_of_source(session, &from, &to).await {
+                        return Err(Error::new(ErrorKind::AlreadyExists, to));
+                    }
+                    // OpenSSH's plain rename links the new name first, which a file system that
+                    // ignores case refuses as taken; `rename(2)` just changes the spelling.
+                    let renamed = session
+                        .posix_rename(from.as_str(), to.as_str())
+                        .await
+                        .map_err(|error| sftp_error(&error, &from))?;
+                    if renamed {
+                        return Ok(());
+                    }
                 }
                 session
                     .rename(from.as_str(), to.as_str())
@@ -558,6 +569,20 @@ fn parse_md5_hash_reply(reply: &[u8]) -> Option<Vec<u8>> {
         hash = take_string(&mut data)?;
     }
     (hash.len() == 16).then(|| hash.to_vec())
+}
+
+// A server that ignores case finds `A.txt` when only `a.txt` exists; only a listing shows whether
+// an entry with exactly the new name is there.
+async fn is_spelling_of_source(session: &SftpSession, from: &str, to: &str) -> bool {
+    if !differs_only_in_case(from, to) {
+        return false;
+    }
+    let name = posix_path::file_name(to);
+    let folder = posix_path::parent(to).unwrap_or_else(|| ".".to_string());
+    session
+        .read_dir(folder.as_str())
+        .await
+        .is_ok_and(|mut entries| !entries.any(|entry| entry.file_name() == name))
 }
 
 async fn list_directory(session: &SftpSession, path: &str) -> Result<Vec<Entry>> {
