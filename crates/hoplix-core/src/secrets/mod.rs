@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 pub use keyring::Keyring;
 pub use vault::{DEFAULT_ITERATIONS, VAULT_FILE, Vault};
 
-use crate::{Error, ErrorKind, Result};
+use crate::{Error, ErrorKind, Result, remove_if_present};
 
 // Constants
 
@@ -165,6 +165,22 @@ pub async fn move_to_vault(
     })
 }
 
+/// Creates the vault and moves the named secrets into it. If moving fails, the new vault file is
+/// removed again, so the keyring stays in use and a second attempt creates the vault anew.
+pub async fn create_vault_from_keyring(
+    keyring: &Keyring,
+    directory: PathBuf,
+    password: String,
+    names: &[String],
+) -> Result<Moved<Vault>> {
+    let path = Vault::path_in(&directory);
+    let vault = create_vault(directory, password).await?;
+    move_to_vault(keyring, vault, names).await.inspect_err(|_| {
+        // No secret has left the keyring yet, so removing the vault loses nothing.
+        let _ = remove_if_present(&path);
+    })
+}
+
 pub async fn move_to_keyring(vault: Vault, keyring: &Keyring) -> Result<Moved<()>> {
     let names = vault.names();
     for name in &names {
@@ -259,6 +275,40 @@ mod tests {
                 .map_err(|error| error.kind()),
             Err(ErrorKind::SecretStorage)
         );
+        assert!(Vault::exists(&directory));
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test]
+    async fn a_failed_move_removes_the_new_vault() {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-failed-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("creating failed");
+        let keyring = Keyring::in_memory();
+        keyring.set("site/a", "alpha").await.expect("stored");
+        // The vault refuses names with spaces, so moving fails after the first secret was saved.
+        keyring.set("site/b c", "beta").await.expect("stored");
+        let names = vec!["site/a".to_string(), "site/b c".to_string()];
+
+        let created =
+            create_vault_from_keyring(&keyring, directory.clone(), test_password(), &names).await;
+
+        assert!(created.is_err());
+        assert!(!Vault::exists(&directory));
+        assert_eq!(SecretBackend::detect(&directory), SecretBackend::Keyring);
+        for (name, secret) in [("site/a", "alpha"), ("site/b c", "beta")] {
+            assert_eq!(
+                keyring.get(name).await.expect("read").as_deref(),
+                Some(secret)
+            );
+        }
+
+        let names = vec!["site/a".to_string()];
+        let moved = create_vault_from_keyring(&keyring, directory.clone(), test_password(), &names)
+            .await
+            .expect("created");
+        assert_eq!(moved.target.names(), ["site/a"]);
         assert!(Vault::exists(&directory));
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
