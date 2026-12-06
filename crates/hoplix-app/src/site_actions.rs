@@ -732,19 +732,19 @@ impl Hoplix {
             if let Some(value) = value
                 && new_names.contains(name)
             {
-                tasks.push(self.store_secret(name.clone(), Some(value.clone())));
+                tasks.push(self.store_secret(name.clone(), Some(value.to_string())));
             }
         }
         if connect && !self.connect_form.connecting {
             self.connect_form.fill_from_site(&site);
             if let Some(value) = secrets.main {
-                self.connect_form.set_secret(value);
+                self.connect_form.set_secret(value.into_inner());
             }
             if let Some(value) = secrets.jump {
-                self.connect_form.jump.set_secret(value);
+                self.connect_form.jump.set_secret(value.into_inner());
             }
             if let Some(value) = secrets.proxy {
-                self.connect_form.proxy.set_secret(value);
+                self.connect_form.proxy.set_secret(value.into_inner());
             }
             let missing: Vec<String> = new_names
                 .into_iter()

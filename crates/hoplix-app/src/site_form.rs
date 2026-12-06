@@ -6,6 +6,7 @@ use iced::widget::{combo_box, text_editor};
 
 use crate::connect_form::{ConnectForm, Field, FormError};
 use crate::format::clean_path;
+use crate::secret_text::SecretText;
 
 // Types
 
@@ -21,9 +22,9 @@ pub enum SiteFormError {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SiteSecrets {
-    pub main: Option<String>,
-    pub jump: Option<String>,
-    pub proxy: Option<String>,
+    pub main: Option<SecretText>,
+    pub jump: Option<SecretText>,
+    pub proxy: Option<SecretText>,
 }
 
 #[derive(Debug, Clone)]
@@ -308,7 +309,8 @@ impl SiteForm {
             proxy,
             bookmarks: Bookmarks::default(),
         };
-        let filled = |secret: &str| Some(secret.to_string()).filter(|secret| !secret.is_empty());
+        let filled =
+            |secret: &str| Some(SecretText::from(secret)).filter(|secret| !secret.is_empty());
         let secrets = SiteSecrets {
             main: filled(self.connection.secret()),
             jump: site
@@ -363,7 +365,7 @@ mod tests {
         let (saved, secret) = form.to_site().expect("valid");
         assert_eq!(saved.name, "Web 2");
         assert_eq!(saved.folder, "Work/Clients");
-        assert_eq!(secret.main, Some(password));
+        assert_eq!(secret.main, Some(password.into()));
     }
 
     #[test]
@@ -385,7 +387,21 @@ mod tests {
         let (saved, secret) = form.to_site().expect("valid");
         assert_eq!(saved.auth, SiteAuth::KeyFile);
         assert_eq!(saved.key_path, "C:\\id");
-        assert_eq!(secret.main, Some(passphrase));
+        assert_eq!(secret.main, Some(passphrase.into()));
+    }
+
+    #[test]
+    fn debug_output_hides_every_secret() {
+        let passwords: Vec<String> = (0..3).map(|_| test_password()).collect();
+        let secrets = SiteSecrets {
+            main: Some(passwords[0].clone().into()),
+            jump: Some(passwords[1].clone().into()),
+            proxy: Some(passwords[2].clone().into()),
+        };
+        let output = format!("{secrets:?}");
+        for password in &passwords {
+            assert!(!output.contains(password), "Debug output reveals a secret");
+        }
     }
 
     #[test]
@@ -507,12 +523,15 @@ mod tests {
         assert!(saved.jump.as_ref().is_some_and(|jump| jump.save_secret));
         assert_eq!(saved.proxy.as_ref().map(|proxy| proxy.port), Some(1080));
         assert_eq!(secrets.main, None);
-        assert_eq!(secrets.jump, Some(jump_password));
+        assert_eq!(secrets.jump, Some(jump_password.into()));
         assert_eq!(secrets.proxy, None);
         form.apply(SiteField::Connection(Field::Proxy(ProxyField::Username(
             "me".to_string(),
         ))));
-        assert_eq!(form.to_site().expect("valid").1.proxy, Some(proxy_password));
+        assert_eq!(
+            form.to_site().expect("valid").1.proxy,
+            Some(proxy_password.into())
+        );
         let edited = SiteForm::edit(&saved);
         assert!(edited.had_jump_secret && !edited.had_proxy_secret);
         assert!(edited.connection.advanced_open);
@@ -547,7 +566,7 @@ mod tests {
         assert_eq!(saved.protocol, hoplix_core::Protocol::FtpsExplicit);
         assert_eq!(saved.port, 21);
         assert!(saved.save_secrets);
-        assert_eq!(secret.main, Some(password));
+        assert_eq!(secret.main, Some(password.into()));
     }
 
     #[test]
