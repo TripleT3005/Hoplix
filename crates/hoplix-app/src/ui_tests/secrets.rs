@@ -163,12 +163,13 @@ fn short_master_passwords_get_a_hint_but_are_allowed() {
     harness.pick_of("Saved passwords", 1, 2);
     assert_eq!(master_mode(&harness), Some(MasterMode::Create));
     assert!(!harness.contains("Passwords shorter than 12 characters"));
-    harness.type_text("short-pw");
-    confirm_input(&mut harness, "short-pw");
+    let short = short_test_password();
+    harness.type_text(&short);
+    confirm_input(&mut harness, &short);
     assert!(harness.contains("Passwords shorter than 12 characters are easy to crack"));
     assert!(harness.app.dialog.as_ref().is_some_and(Dialog::can_confirm));
     let password_input = harness.inputs()[0];
-    harness.fill_at(password_input.center(), "short-pw-and-longer");
+    harness.fill_at(password_input.center(), &test_password());
     assert!(!harness.contains("Passwords shorter than 12 characters"));
 }
 

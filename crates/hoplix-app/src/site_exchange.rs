@@ -579,14 +579,22 @@ fn known_documents_folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_tests::test_password;
 
     #[test]
     fn passwords_shorter_than_twelve_characters_are_short() {
-        assert!(!is_short_password(""));
-        assert!(is_short_password("hunter2"));
-        assert!(is_short_password("ÄÖÜäöüß1234"));
-        assert!(!is_short_password("ÄÖÜäöüß12345"));
-        assert!(!is_short_password("correct horse battery staple"));
+        let password = test_password();
+        let prefix = |count: usize| password.chars().take(count).collect::<String>();
+        // U+FFFD takes three bytes in UTF-8, so these show that characters count, not bytes.
+        let wide = |count: usize| {
+            std::iter::repeat_n(char::REPLACEMENT_CHARACTER, count).collect::<String>()
+        };
+        assert!(!is_short_password(&prefix(0)));
+        assert!(is_short_password(&prefix(RECOMMENDED_PASSWORD_LENGTH - 1)));
+        assert!(!is_short_password(&prefix(RECOMMENDED_PASSWORD_LENGTH)));
+        assert!(!is_short_password(&password));
+        assert!(is_short_password(&wide(RECOMMENDED_PASSWORD_LENGTH - 1)));
+        assert!(!is_short_password(&wide(RECOMMENDED_PASSWORD_LENGTH)));
     }
 
     #[test]

@@ -310,12 +310,9 @@ fn encrypted_exports_carry_passwords_and_check_the_password() {
     fill_id(&mut harness, PATH_INPUT, &file);
     harness.click("Include saved passwords");
     assert!(harness.contains("The file will be encrypted with this password"));
-    fill_id(&mut harness, PASSWORD_INPUT, "short-pw");
-    fill_id(
-        &mut harness,
-        crate::site_exchange::CONFIRM_INPUT,
-        "short-pw",
-    );
+    let short = short_test_password();
+    fill_id(&mut harness, PASSWORD_INPUT, &short);
+    fill_id(&mut harness, crate::site_exchange::CONFIRM_INPUT, &short);
     assert!(harness.contains("Passwords shorter than 12 characters are easy to crack"));
     assert!(harness.app.dialog.as_ref().is_some_and(Dialog::can_confirm));
     let export_password = test_password();
