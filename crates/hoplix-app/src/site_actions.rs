@@ -156,10 +156,12 @@ impl Hoplix {
                     self.secret_backend = SecretBackend::Vault;
                     self.dialog = None;
                     self.remember_portable_keyring(false);
+                    let waiting = self.pending_secret_names();
                     let lost: Vec<String> = moved
                         .missing
                         .into_iter()
                         .chain(moved.unreadable.clone())
+                        .filter(|name| !waiting.contains(name))
                         .collect();
                     self.forget_saved_flags(&lost);
                     self.notice = Some(if !moved.unreadable.is_empty() {
@@ -437,6 +439,15 @@ impl Hoplix {
             .iter()
             .flat_map(Site::saved_secret_names)
             .collect()
+    }
+
+    fn pending_secret_names(&self) -> Vec<String> {
+        match &self.pending {
+            Some(PendingAction::StoreSecrets(secrets)) => {
+                secrets.iter().map(|(name, _)| name.clone()).collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     // Secrets
