@@ -752,6 +752,7 @@ fn case_conflict(existing_name: Option<ExistingName>) -> Conflict {
         target_size: 5,
         can_resume: false,
         existing_name,
+        run: 1,
     }
 }
 

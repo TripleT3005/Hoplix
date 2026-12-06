@@ -800,6 +800,8 @@ pub async fn execute_plan_with(
         Side::Right => right,
     };
     let mut jobs = Vec::new();
+    // Answers for all to conflicts about upper and lower case hold for this sync only.
+    let run = queue.new_run();
     for action in &plan.actions {
         match action {
             SyncAction::Delete {
@@ -837,6 +839,7 @@ pub async fn execute_plan_with(
                             CaseCheck::Known
                         },
                         case_folders: path.matches('/').count(),
+                        run: Some(run),
                     },
                 ));
             }
