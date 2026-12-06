@@ -3,7 +3,7 @@ use std::sync::Arc;
 use hoplix_core::{
     BoxFuture, CompareOptions, CompareStatus, ComparedEntry, DEFAULT_PARALLELISM, Entry, Error,
     ErrorKind, FileSystem, Pattern, Reader, Side, SyncAction, SyncDirection, SyncEndpoint,
-    SyncMode, SyncOptions, SyncPlan, Writer, create_directory_all,
+    SyncMode, SyncOptions, SyncPlan, Writer, create_directory_all, shown_name,
 };
 
 use crate::arguments::Options;
@@ -103,9 +103,9 @@ fn status_word(status: CompareStatus) -> &'static str {
 
 fn display_path(entry: &ComparedEntry) -> String {
     if entry.is_directory() && entry.status != CompareStatus::KindDiffers {
-        format!("{}/", entry.path)
+        format!("{}/", shown_name(&entry.path))
     } else {
-        entry.path.clone()
+        shown_name(&entry.path).into_owned()
     }
 }
 
@@ -195,10 +195,12 @@ pub(crate) async fn synchronise(
 }
 
 pub(crate) fn warn_skipped(path: &str) {
+    let path = shown_name(path);
     eprintln!("hoplix-cli: skipped, the name is not allowed here: {path}");
 }
 
 pub(crate) fn warn_unreadable(path: &str) {
+    let path = shown_name(path);
     eprintln!("hoplix-cli: skipped, the folder cannot be read: {path}");
 }
 
@@ -211,6 +213,7 @@ pub(crate) fn skipped_summary(count: usize) -> String {
 }
 
 pub(crate) fn missing_folder_line(path: &str) -> String {
+    let path = shown_name(path);
     format!("create    {path} (the target folder does not exist yet)")
 }
 
@@ -310,27 +313,36 @@ pub(crate) fn plan_lines(plan: &SyncPlan) -> Vec<String> {
         .actions
         .iter()
         .map(|action| match action {
-            SyncAction::CreateDirectory { path, .. } => format!("create    {path}/"),
-            SyncAction::Copy { path, size, .. } => format!("copy      {path} ({size} bytes)"),
+            SyncAction::CreateDirectory { path, .. } => {
+                format!("create    {}/", shown_name(path))
+            }
+            SyncAction::Copy { path, size, .. } => {
+                format!("copy      {} ({size} bytes)", shown_name(path))
+            }
             SyncAction::Delete {
                 path, is_directory, ..
-            } => format!("delete    {path}{}", if *is_directory { "/" } else { "" }),
+            } => format!(
+                "delete    {}{}",
+                shown_name(path),
+                if *is_directory { "/" } else { "" }
+            ),
         })
         .collect();
-    lines.extend(
-        plan.conflicts
-            .iter()
-            .map(|path| format!("skip      {path} (file and folder with the same name)")),
-    );
+    lines.extend(plan.conflicts.iter().map(|path| {
+        format!(
+            "skip      {} (file and folder with the same name)",
+            shown_name(path)
+        )
+    }));
     lines.extend(
         plan.rejected
             .iter()
-            .map(|path| format!("skip      {path} (name not allowed here)")),
+            .map(|path| format!("skip      {} (name not allowed here)", shown_name(path))),
     );
     lines.extend(
         plan.unreadable
             .iter()
-            .map(|path| format!("skip      {path}/ (folder cannot be read)")),
+            .map(|path| format!("skip      {}/ (folder cannot be read)", shown_name(path))),
     );
     lines
 }

@@ -62,7 +62,7 @@ pub use file_system::{
     BoxFuture, FileSystem, Reader, WINDOWS_RESERVED_NAMES, Writer, can_resume, copy_file,
     create_directory_all, fallback_name, invalid_name, is_safe_local_name, is_safe_name,
     is_safe_windows_name, is_valid_name, is_windows_reserved, read_head, remove_recursive,
-    shown_child,
+    shown_child, shown_name,
 };
 pub use ftp::{FtpFileSystem, ensure_passive_mode};
 pub use history::{

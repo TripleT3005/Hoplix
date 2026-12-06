@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::Debug;
 use std::future::Future;
 use std::pin::Pin;
@@ -5,6 +6,7 @@ use std::time::SystemTime;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::keyboard_interactive::is_bidi_control;
 use crate::{Entry, Error, ErrorKind, HashAlgorithm, Properties, Result};
 
 // Types
@@ -334,23 +336,51 @@ pub fn invalid_name(name: &str) -> Error {
 pub fn shown_child(file_system: &dyn FileSystem, directory: &str, name: &str) -> String {
     let base = file_system.join(directory, "");
     let separator = if base.ends_with(['/', '\\']) { "" } else { "/" };
-    let shown: String = name
+    format!("{base}{separator}{}", shown_name(name))
+}
+
+// Names from a server or another user reach the terminal: control characters such as ESC could
+// rewrite the output, set the window title or fill the clipboard (OSC 52), and bidirectional
+// formatting characters could make one name look like another.
+pub fn shown_name(name: &str) -> Cow<'_, str> {
+    let is_unsafe = |character: char| character.is_control() || is_bidi_control(character);
+    if !name.chars().any(is_unsafe) {
+        return Cow::Borrowed(name);
+    }
+    let mut shown = String::with_capacity(name.len() + 8);
+    for character in name
         .chars()
-        .map(|character| {
-            if character.is_control() {
-                character.escape_debug().to_string()
-            } else {
-                character.to_string()
-            }
-        })
-        .collect();
-    format!("{base}{separator}{shown}")
+        .filter(|&character| !is_bidi_control(character))
+    {
+        if character.is_control() {
+            shown.extend(character.escape_debug());
+        } else {
+            shown.push(character);
+        }
+    }
+    Cow::Owned(shown)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::LocalFileSystem;
+
+    #[test]
+    fn shown_names_mask_control_and_drop_bidi_characters() {
+        assert!(matches!(
+            shown_name("Grüße 日本.txt"),
+            Cow::Borrowed("Grüße 日本.txt")
+        ));
+        assert_eq!(
+            shown_name("a\u{1b}]52;c;cm0gLXJm\u{7}b"),
+            r"a\u{1b}]52;c;cm0gLXJm\u{7}b"
+        );
+        assert_eq!(shown_name("line\r\n\t\u{9b}2K"), r"line\r\n\t\u{9b}2K");
+        assert_eq!(shown_name("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
+        assert_eq!(shown_name("\u{2066}x\u{200F}"), "x");
+        assert_eq!(shown_name(&shown_name("a\u{1b}b")), r"a\u{1b}b");
+    }
 
     #[tokio::test]
     async fn files_copy_and_resume() {

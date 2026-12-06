@@ -96,6 +96,74 @@ fn stale_listings_are_ignored_and_failures_keep_entries() {
 }
 
 #[test]
+fn finished_transfers_into_a_listing_tab_wait_for_one_more_listing() {
+    use crate::transfers::{Direction, TransferTarget};
+    use hoplix_core::JobStatus;
+
+    let mut app = app_with_layout(Layout::Modern);
+    let _ = app.navigate(1, "/target".to_string());
+    app.finish_listing(1, 1, "/target".to_string(), Ok(vec![file("a")]));
+    let file_system = Arc::clone(&app.panes[0].tabs[0].file_system);
+    let finish = |app: &mut Hoplix, id: JobId| {
+        app.transfer_targets.insert(
+            id,
+            TransferTarget {
+                file_system: Arc::clone(&file_system),
+                directory: "/target".to_string(),
+                direction: Direction::Copy,
+                site_limits: Vec::new(),
+            },
+        );
+        let _ = app.update(Message::TransferEvent(TransferEvent::Updated(
+            JobSnapshot {
+                id,
+                name: format!("file{id}"),
+                source_path: format!("/source/file{id}"),
+                target_path: format!("/target/file{id}"),
+                is_directory: false,
+                status: JobStatus::Completed,
+                transferred: 1,
+                existing_bytes: 0,
+                total: Some(1),
+                files_done: 1,
+                files_total: Some(1),
+                skipped: 0,
+                rejected: Vec::new(),
+                bytes_per_second: 0.0,
+                current_file: None,
+                checksum: None,
+                elapsed: Duration::ZERO,
+            },
+        )));
+    };
+
+    finish(&mut app, 1);
+    assert_eq!(app.panes[0].tabs[0].request, 2);
+    assert_eq!(app.panes[0].tabs[0].state, LoadState::Loading);
+    finish(&mut app, 2);
+    finish(&mut app, 3);
+    assert_eq!(app.panes[0].tabs[0].request, 2);
+    assert!(app.panes[0].tabs[0].relist_pending);
+
+    let listed = |app: &mut Hoplix, request: u64| {
+        let entries = vec![file("a"), file("file1")];
+        let _ = app.update(Message::Listed(
+            1,
+            request,
+            "/target".to_string(),
+            Ok(entries),
+        ));
+    };
+    listed(&mut app, 2);
+    assert_eq!(app.panes[0].tabs[0].request, 3);
+    assert!(!app.panes[0].tabs[0].relist_pending);
+    listed(&mut app, 3);
+    let tab = &app.panes[0].tabs[0];
+    assert_eq!(tab.request, 3);
+    assert_eq!(tab.state, LoadState::Ready);
+}
+
+#[test]
 fn refreshing_keeps_the_selection_and_cursor_on_the_same_entries() {
     let mut app = app_with_layout(Layout::Modern);
     let _ = app.navigate(1, "/folder".to_string());

@@ -505,6 +505,16 @@ fn option_server(
     reported: [u8; 4],
     bind: [u8; 4],
 ) -> OptionServer {
+    serve_options(listing, epsv, reported, bind, true)
+}
+
+fn serve_options(
+    listing: &'static [u8],
+    epsv: bool,
+    reported: [u8; 4],
+    bind: [u8; 4],
+    answers_noop: bool,
+) -> OptionServer {
     use std::io::{BufRead, BufReader, Write};
     use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 
@@ -538,6 +548,10 @@ fn option_server(
                         .map(|(_, rest)| rest.to_string())
                         .unwrap_or_default();
                     let reply = match verb.as_str() {
+                        "NOOP" if !answers_noop => {
+                            line.clear();
+                            continue;
+                        }
                         "USER" => "331 password\r\n".to_string(),
                         "PASS" => "230 logged in\r\n".to_string(),
                         "FEAT" if epsv => {
@@ -1072,5 +1086,35 @@ async fn idle_connections_send_noop_keepalives() {
     let file_system = connect_to(&server, &ConnectionOptions::default()).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!server.commands().iter().any(|line| line == "NOOP"));
+    file_system.close().await;
+}
+
+#[tokio::test]
+async fn unanswered_keepalives_lead_to_a_new_connection() {
+    let server = serve_options(LISTING, true, LOOPBACK, LOOPBACK, false);
+    let options = ConnectionOptions {
+        connect_timeout: Some(Duration::from_millis(500)),
+        keepalive_interval: Some(Duration::from_millis(100)),
+        ..ConnectionOptions::default()
+    };
+    let file_system = connect_to(&server, &options).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !server.commands().iter().any(|line| line == "NOOP") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("no keepalive was sent");
+    let entries = tokio::time::timeout(Duration::from_secs(10), file_system.list("/"))
+        .await
+        .expect("the listing waited for the unanswered keepalive")
+        .expect("listing failed");
+    assert_eq!(entries.len(), 1);
+    let logins = server
+        .commands()
+        .iter()
+        .filter(|line| line.starts_with("USER "))
+        .count();
+    assert!(logins >= 2, "{:?}", server.commands());
     file_system.close().await;
 }
