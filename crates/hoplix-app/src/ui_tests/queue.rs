@@ -428,6 +428,37 @@ fn folder_copies_ask_before_replacing_a_name_in_another_spelling() {
 }
 
 #[test]
+fn enter_skips_a_name_in_another_spelling_and_overwrites_the_same_name() {
+    let mut harness = classic("conflict-case-enter", |root| {
+        write_files(&root.data(), &["photos/notes.txt", "photos/same.txt"]);
+        let existing = root.data().join("target").join("photos");
+        fs::create_dir_all(&existing).expect("creating failed");
+        fs::write(existing.join("Notes.txt"), "old").expect("writing failed");
+        fs::write(existing.join("same.txt"), "old").expect("writing failed");
+    });
+    let copied = target(&harness).join("photos");
+    let ignores_case = copied.join("NOTES.TXT").exists();
+    harness.send(Message::TransferSetting(TransferSetting::Parallel(1)));
+    let folder = harness.find_all(&format!("photos{}", std::path::MAIN_SEPARATOR))[0];
+    harness.click_at(folder.center());
+    harness.click("Copy to other side →");
+
+    if ignores_case {
+        harness.drive_transfers_until(|app| app.dialog.is_some());
+        assert!(harness.contains("The existing file is named “Notes.txt”"));
+        harness.key(Named::Enter);
+    }
+    harness.drive_transfers_until(|app| app.dialog.is_some());
+    assert!(!harness.contains("upper and lower case"));
+    harness.key(Named::Enter);
+    harness.drive_transfers_until(finished);
+    assert!(harness.app.dialog.is_none());
+    let read = |name: &str| fs::read_to_string(copied.join(name)).expect("missing");
+    assert_eq!(read("Notes.txt"), "old");
+    assert_eq!(read("same.txt"), "photos/same.txt");
+}
+
+#[test]
 fn one_answer_covers_a_folder_in_another_spelling() {
     let names = ["a.txt", "b.txt", "c.txt"];
     let mut harness = classic("conflict-case-all", |root| {

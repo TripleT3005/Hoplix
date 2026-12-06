@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use hoplix_core::ConflictDecision;
 use iced::Task;
 
 use super::{Dialog, Hoplix, LoadState, Message, Operation};
+use crate::transfers::default_decision;
 
 impl Hoplix {
     // Dialogs
@@ -15,7 +15,9 @@ impl Hoplix {
         match dialog {
             Dialog::HostKey { .. } => return self.answer_host_key(Some(false)),
             Dialog::Prompt(_) => return self.answer_prompt(true),
-            Dialog::Conflict { .. } => return self.answer_conflict(ConflictDecision::Overwrite),
+            Dialog::Conflict { conflict, .. } => {
+                return self.answer_conflict(default_decision(&conflict));
+            }
             Dialog::Sync(_) => return self.start_sync(),
             Dialog::Watch(_) => return self.start_watch(),
             Dialog::BatchRename(_) => return self.confirm_batch_rename(),

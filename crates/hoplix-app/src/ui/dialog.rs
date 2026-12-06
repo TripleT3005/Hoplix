@@ -6,6 +6,7 @@ use iced::{Alignment, Background, Color, Element, Length};
 
 use crate::app::{Dialog, Hoplix, MasterMode, Message};
 use crate::prompts::{FIRST_INPUT_ID, PromptDialog, PromptMessage};
+use crate::transfers::default_decision;
 use crate::{format, theme, ui};
 
 // Constants
@@ -377,9 +378,14 @@ fn conflict_body<'a>(
 
 fn conflict_buttons<'a>(app: &'a Hoplix, conflict: &'a Conflict) -> Element<'a, Message> {
     let strings = &app.strings;
+    let primary = default_decision(conflict);
     let choice = |key: &str, decision: ConflictDecision| {
         button(text(strings.get(key).to_string()))
-            .style(theme::secondary_button)
+            .style(if decision == primary {
+                theme::primary_button
+            } else {
+                theme::secondary_button
+            })
             .on_press(Message::ConflictAnswered(decision))
     };
     let mut buttons = row![
@@ -398,11 +404,10 @@ fn conflict_buttons<'a>(app: &'a Hoplix, conflict: &'a Conflict) -> Element<'a, 
         buttons = buttons.push(choice("transfer.conflict.resume", ConflictDecision::Resume));
     }
     buttons
-        .push(
-            button(text(strings.get("transfer.conflict.overwrite")))
-                .style(theme::primary_button)
-                .on_press(Message::ConflictAnswered(ConflictDecision::Overwrite)),
-        )
+        .push(choice(
+            "transfer.conflict.overwrite",
+            ConflictDecision::Overwrite,
+        ))
         .into()
 }
 
