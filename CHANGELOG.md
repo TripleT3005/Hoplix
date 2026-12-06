@@ -50,7 +50,6 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch` on Linux and macOS: after a sign-in question had been asked on the terminal, Ctrl+C ended the command at once with exit code 130, without the summary and without closing the connection.
 - `hoplix-cli sites import`: if a password could not be saved, the import stopped halfway and the remaining passwords were missing. Now all passwords are tried and the command reports how many could not be saved.
 - Exporting the transfer history no longer leaves a cut-off file behind when writing fails.
-- Adding a key to `authorized_keys` over WebDAV rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked or the old one restored, and names it in the error otherwise. A copy left by an earlier attempt is never overwritten; Hoplix asks you to check and remove it first.
 - Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, `hoplix-cli sync` reports it, and both end with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
 - `hoplix-cli` without `--key`, `--agent` or `--password-env`: SSH servers that only accept passwords (no keyboard-interactive sign-in) got an empty password and refused the connection. The command now asks for the password on the terminal.
@@ -67,6 +66,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - A full disk or an exceeded quota now shows “there is not enough space” instead of a general error, and the transfer is no longer retried in vain.
 - If the transfer history or the list of unfinished transfers contained bytes that are not valid UTF-8, Hoplix replaced them and saved the changed paths back, so resuming could miss the file. Like the other lists, such a file is now left untouched, and Hoplix says so.
 - Batch renaming: planning names that shift into each other, such as numbering 1,000 files one higher, took several seconds and froze the window while typing; it now takes about a millisecond.
+- `hoplix-cli copy-id` accepted a `site://` target of an FTP or WebDAV server and wrote `~/.ssh/authorized_keys` over that connection. Like the app, it now adds keys only over SFTP and refuses other sites before connecting.
 
 #### Security
 
@@ -125,7 +125,6 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli watch` unter Linux und macOS: Nachdem im Terminal eine Anmeldefrage gestellt worden war, beendete Strg+C den Befehl sofort mit Exit-Code 130, ohne Zusammenfassung und ohne die Verbindung zu schließen.
 - `hoplix-cli sites import`: Ließ sich ein Passwort nicht speichern, brach der Import mittendrin ab und die übrigen Passwörter fehlten. Jetzt werden alle Passwörter versucht, und der Befehl meldet, wie viele nicht gespeichert werden konnten.
 - Der Export des Übertragungsverlaufs hinterlässt keine abgeschnittene Datei mehr, wenn das Schreiben fehlschlägt.
-- Beim Hinzufügen eines Schlüssels zu `authorized_keys` über WebDAV wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft oder die alte wiederhergestellt ist, und nennt sie sonst in der Fehlermeldung. Eine Kopie von einem früheren Versuch wird nie überschrieben; Hoplix bittet dann, sie zuerst zu prüfen und zu entfernen.
 - Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn, und beide enden mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
 - `hoplix-cli` ohne `--key`, `--agent` oder `--password-env`: SSH-Server, die nur Passwörter annehmen (ohne Keyboard-Interactive-Anmeldung), bekamen ein leeres Passwort und lehnten die Verbindung ab. Der Befehl fragt jetzt im Terminal nach dem Passwort.
@@ -142,6 +141,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Bei voller Festplatte oder überschrittenem Kontingent heißt es jetzt „es ist nicht genug Platz frei“ statt eines allgemeinen Fehlers, und die Übertragung wird nicht mehr vergeblich wiederholt.
 - Enthielten der Übertragungsverlauf oder die Liste unfertiger Übertragungen Bytes, die kein gültiges UTF-8 sind, ersetzte Hoplix sie und speicherte die veränderten Pfade zurück, sodass das Fortsetzen die Datei verfehlen konnte. Wie bei den anderen Listen bleibt eine solche Datei jetzt unangetastet, und Hoplix sagt das.
 - Stapel-Umbenennen: Das Planen von Namen, die ineinander verschoben werden, etwa 1.000 Dateien um eins höher nummerieren, dauerte mehrere Sekunden und blockierte beim Tippen das Fenster; jetzt dauert es etwa eine Millisekunde.
+- `hoplix-cli copy-id` nahm ein `site://`-Ziel eines FTP- oder WebDAV-Servers an und schrieb `~/.ssh/authorized_keys` über diese Verbindung. Wie die App trägt es Schlüssel jetzt nur noch über SFTP ein und lehnt andere Server vor dem Verbinden ab.
 
 #### Sicherheit
 
