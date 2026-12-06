@@ -67,7 +67,14 @@ pub(crate) async fn compare_folders(
     }
     let equal = entries.len() - differences.len();
     println!("{} difference(s), {equal} equal", differences.len());
-    Ok(())
+    let unreadable = differences
+        .iter()
+        .filter(|entry| entry.status == CompareStatus::Unreadable)
+        .count();
+    match unreadable {
+        0 => Ok(()),
+        count => Err(unreadable_summary(count)),
+    }
 }
 
 fn times_note(endpoint: &SyncEndpoint) -> String {

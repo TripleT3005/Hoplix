@@ -15,7 +15,8 @@ use crate::keys::{authorized_entry, create_key};
 use crate::renaming::rename_entries;
 use crate::sites::secret;
 use crate::sync::{
-    MissingFolder, compare_options, folder, missing_folder_line, plan_lines, synchronise,
+    MissingFolder, compare_folders, compare_options, folder, missing_folder_line, plan_lines,
+    synchronise, unreadable_summary,
 };
 use crate::target::Target;
 use crate::transfers::{completed_line, transfer};
@@ -34,6 +35,7 @@ fn missing_variables_are_described_without_their_name() {
 #[derive(Debug)]
 struct Mapped {
     base: PathBuf,
+    denied: Option<&'static str>,
 }
 
 impl Mapped {
@@ -55,6 +57,11 @@ impl FileSystem for Mapped {
     }
 
     fn list(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<Vec<Entry>>> {
+        if self.denied == Some(path) {
+            return Box::pin(async {
+                Err(Error::new(ErrorKind::PermissionDenied, "access denied"))
+            });
+        }
         LocalFileSystem.list(&self.local(path))
     }
 
@@ -109,7 +116,10 @@ fn server_root(name: &str) -> (PathBuf, Opened) {
     std::fs::write(server.join("top.txt"), b"top").expect("writing failed");
     std::fs::write(server.join("docs").join("a.txt"), b"a").expect("writing failed");
     let opened = Opened {
-        file_system: Arc::new(Mapped { base: server }),
+        file_system: Arc::new(Mapped {
+            base: server,
+            denied: None,
+        }),
         path: "/".to_string(),
         max_transfers: None,
     };
@@ -320,6 +330,7 @@ fn a_missing_target_keeps_the_abilities_of_its_file_system() {
 
     let remote = MissingFolder(Arc::new(Mapped {
         base: PathBuf::from("unused"),
+        denied: None,
     }));
     assert_eq!(
         remote.label().as_deref(),
@@ -575,6 +586,34 @@ fn remembering_is_asked_for_and_untrusted_keys_are_refused() {
         next_trust(failed, &[], 1, TARGET, &accepting(false)),
         Err(format!("connection failed: {TARGET}"))
     );
+}
+
+// Comparing
+
+#[test]
+fn comparing_fails_after_the_output_when_a_folder_cannot_be_read() {
+    let (directory, source) = server_root("compare-unreadable");
+    let server = directory.join("server");
+    std::fs::create_dir_all(server.join("docs").join("locked")).expect("creating failed");
+    let copy = directory.join("copy");
+    std::fs::create_dir_all(copy.join("docs").join("locked")).expect("creating failed");
+    std::fs::write(copy.join("top.txt"), b"top").expect("writing failed");
+    let target = local_target(&copy);
+
+    let complete = block_on(compare_folders(&source, &target, true, &Options::default()));
+    assert_eq!(complete, Ok(()));
+
+    let denied = Opened {
+        file_system: Arc::new(Mapped {
+            base: server,
+            denied: Some("/docs/locked"),
+        }),
+        path: "/".to_string(),
+        max_transfers: None,
+    };
+    let incomplete = block_on(compare_folders(&denied, &target, true, &Options::default()));
+    assert_eq!(incomplete, Err(unreadable_summary(1)));
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
 // SSH keys
