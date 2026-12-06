@@ -183,6 +183,7 @@ impl ConnectForm {
             key_path: site.key_path.clone(),
             site: Some(site.id.clone()),
             save_password: site.save_secrets,
+            connecting: self.connecting,
             ..Self::default()
         };
         self.fill_route(site.jump.as_ref(), site.proxy.as_ref());
@@ -201,6 +202,7 @@ impl ConnectForm {
             username: recent.username.clone(),
             method: AuthMethod::from_site_auth(recent.auth.effective(recent.protocol)),
             key_path: recent.key_path.clone(),
+            connecting: self.connecting,
             ..Self::default()
         };
         self.fill_route(recent.jump.as_ref(), recent.proxy.as_ref());

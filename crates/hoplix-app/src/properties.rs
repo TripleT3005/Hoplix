@@ -53,7 +53,7 @@ pub enum PropertiesMessage {
     Recursive(bool),
     Files(bool),
     Folders(bool),
-    Applied(Result<usize, Error>),
+    Applied(String, Result<usize, Error>),
 }
 
 // Dialog
@@ -191,7 +191,12 @@ impl Hoplix {
             PropertiesMessage::Recursive(value) => dialog.recursive = value,
             PropertiesMessage::Files(value) => dialog.files = value,
             PropertiesMessage::Folders(value) => dialog.folders = value,
-            PropertiesMessage::Applied(result) => {
+            PropertiesMessage::Applied(path, result) => {
+                // A dialog closed while applying may be followed by a new one, which must not
+                // take the result of the earlier change.
+                if path != dialog.path || !dialog.applying {
+                    return Task::none();
+                }
                 dialog.applying = false;
                 match result {
                     Ok(_) => {
@@ -262,8 +267,11 @@ impl Hoplix {
             dialog.error = None;
         }
         Task::perform(
-            async move { set_permissions_with(file_system, &path, change).await },
-            |result| Message::Properties(PropertiesMessage::Applied(result)),
+            async move {
+                let result = set_permissions_with(file_system, &path, change).await;
+                (path, result)
+            },
+            |(path, result)| Message::Properties(PropertiesMessage::Applied(path, result)),
         )
     }
 
@@ -344,5 +352,33 @@ mod tests {
         ));
         assert!(app.properties_task.is_none());
         assert_eq!(size(&app), Some(SizeState::Done(FolderSize::default())));
+    }
+
+    #[test]
+    fn late_results_of_an_earlier_change_keep_the_dialog() {
+        let mut app = app_with_dialog();
+        let error = Error::new(hoplix_core::ErrorKind::PermissionDenied, "");
+        let _ = app.update_properties(PropertiesMessage::Applied("other".to_string(), Ok(1)));
+        let _ = app.update_properties(PropertiesMessage::Applied("folder".to_string(), Ok(1)));
+        let _ = app.update_properties(PropertiesMessage::Applied(
+            "folder".to_string(),
+            Err(error.clone()),
+        ));
+        assert!(matches!(
+            &app.dialog,
+            Some(Dialog::Properties(dialog)) if dialog.error.is_none()
+        ));
+
+        if let Some(Dialog::Properties(dialog)) = &mut app.dialog {
+            dialog.applying = true;
+        }
+        let _ = app.update_properties(PropertiesMessage::Applied(
+            "folder".to_string(),
+            Err(error.clone()),
+        ));
+        assert!(matches!(
+            &app.dialog,
+            Some(Dialog::Properties(dialog)) if dialog.error == Some(error) && !dialog.applying
+        ));
     }
 }

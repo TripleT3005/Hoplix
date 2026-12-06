@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use tokio_rustls::TlsConnector;
 
 use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol};
-use crate::file_system::{Reader, Writer};
+use crate::file_system::{Reader, Writer, differs_only_in_case};
 use crate::options::{ConnectionOptions, FileNameEncoding, FtpMode};
 use crate::posix_path;
 use crate::proxy::Proxy;
@@ -102,6 +102,7 @@ enum TransferState {
 struct FtpTransfer {
     state: TransferState,
     idle: Arc<StdMutex<Vec<Client>>>,
+    path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -528,6 +529,23 @@ impl FtpFileSystem {
     }
 }
 
+// Renaming
+
+impl FtpFileSystem {
+    // A server that ignores case finds `A.txt` when only `a.txt` exists; only a listing shows
+    // whether an entry with exactly the new name is there.
+    async fn is_spelling_of_source(&self, from: &str, to: &str) -> bool {
+        if !differs_only_in_case(from, to) {
+            return false;
+        }
+        let name = posix_path::file_name(to);
+        let folder = posix_path::parent(to).unwrap_or_else(|| ".".to_string());
+        self.list(&folder)
+            .await
+            .is_ok_and(|entries| !entries.iter().any(|entry| entry.name == name))
+    }
+}
+
 // Interface
 
 impl FileSystem for FtpFileSystem {
@@ -653,7 +671,7 @@ impl FileSystem for FtpFileSystem {
     fn rename(&self, from: &str, to: &str) -> BoxFuture<'_, Result<()>> {
         let (from, to) = (from.to_string(), to.to_string());
         Box::pin(async move {
-            if self.metadata(&to).await.is_ok() {
+            if self.metadata(&to).await.is_ok() && !self.is_spelling_of_source(&from, &to).await {
                 return Err(Error::new(ErrorKind::AlreadyExists, to));
             }
             let mut control = self.control().await?;
@@ -675,7 +693,8 @@ impl FileSystem for FtpFileSystem {
                 .retr_as_stream(&path)
                 .await
                 .map_err(|error| ftp_error(&error, &path))?;
-            Ok(Box::new(FtpTransfer::new(client, stream, Arc::clone(&self.idle))) as Reader)
+            let transfer = FtpTransfer::new(client, stream, Arc::clone(&self.idle), path);
+            Ok(Box::new(transfer) as Reader)
         })
     }
 
@@ -694,7 +713,8 @@ impl FileSystem for FtpFileSystem {
                 client.append_with_stream(&path).await
             }
             .map_err(|error| ftp_error(&error, &path))?;
-            Ok(Box::new(FtpTransfer::new(client, stream, Arc::clone(&self.idle))) as Writer)
+            let transfer = FtpTransfer::new(client, stream, Arc::clone(&self.idle), path);
+            Ok(Box::new(transfer) as Writer)
         })
     }
 
@@ -884,13 +904,19 @@ impl Control {
 // Transfers
 
 impl FtpTransfer {
-    fn new(client: Client, stream: Transfer, idle: Arc<StdMutex<Vec<Client>>>) -> Self {
+    fn new(
+        client: Client,
+        stream: Transfer,
+        idle: Arc<StdMutex<Vec<Client>>>,
+        path: String,
+    ) -> Self {
         Self {
             state: TransferState::Open {
                 client: Box::new(client),
                 stream,
             },
             idle,
+            path,
         }
     }
 
@@ -924,7 +950,8 @@ impl FtpTransfer {
                 }
                 Poll::Ready(Ok(()))
             }
-            Err(error) => Poll::Ready(Err(io::Error::other(error.to_string()))),
+            // Most servers send their verdict, such as a full disk, only after the data.
+            Err(error) => Poll::Ready(Err(io::Error::other(ftp_error(&error, &self.path)))),
         }
     }
 }
@@ -1140,6 +1167,7 @@ fn ftp_error(error: &FtpError, path: &str) -> Error {
                 550 if text.contains("exists") => ErrorKind::AlreadyExists,
                 550 => ErrorKind::NotFound,
                 553 => ErrorKind::PermissionDenied,
+                452 | 552 => ErrorKind::InsufficientStorage,
                 _ => ErrorKind::Other,
             };
             if kind == ErrorKind::Other || kind == ErrorKind::ConnectionFailed {

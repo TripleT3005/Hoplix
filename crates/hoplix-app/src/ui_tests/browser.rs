@@ -286,6 +286,21 @@ fn delete_asks_for_confirmation() {
 }
 
 #[test]
+fn a_failed_delete_refreshes_the_list_and_keeps_the_error() {
+    let mut harness = with_files("delete-failed", &["a.txt", "b.txt", "c.txt"]);
+    harness.click("a.txt");
+    harness.click_with("b.txt", Modifiers::CTRL);
+    fs::remove_file(harness.root.data().join("b.txt")).expect("removing failed");
+    harness.key(Named::Delete);
+    let buttons = harness.find_all("Delete");
+    harness.click_at(buttons.last().expect("no delete button").center());
+    assert!(!harness.root.data().join("a.txt").exists());
+    assert_eq!(harness.names(), ["c.txt"]);
+    assert_eq!(harness.tab().state, LoadState::Ready);
+    assert!(harness.app.notice.is_some());
+}
+
+#[test]
 fn clicking_outside_keeps_dialogs_whose_cancelling_has_consequences() {
     let mut harness = with_files("dialog-outside-kept", &["a.txt"]);
     let host_key = Dialog::HostKey {

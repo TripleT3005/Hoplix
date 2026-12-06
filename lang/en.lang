@@ -493,6 +493,7 @@ history.export.text = Export text
 history.export.no_path = Enter the path of the file to export to.
 history.export.done = {count} entries exported to {path}
 history.export.failed = Exporting failed: {detail}
+history.export.missing_folder = The folder does not exist: {path}
 history.empty = No finished transfers yet.
 history.off = The transfer history is switched off in the settings.
 transfer.conflict.title = File already exists
