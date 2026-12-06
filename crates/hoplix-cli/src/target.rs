@@ -195,6 +195,7 @@ pub(crate) fn split_host_port(address: &str, default_port: u16) -> Result<(Strin
         return Ok((host.to_string(), port));
     }
     match address.rsplit_once(':') {
+        Some((host, _)) if host.contains(':') => Err(INVALID_ADDRESS.to_string()),
         Some((host, port)) => Ok((host.to_string(), parse_port(port)?)),
         None => Ok((address.to_string(), default_port)),
     }
@@ -369,9 +370,30 @@ mod tests {
             "sftp://demo@host:abc/",
             "sftp://demo@[::1/",
             "sftp://demo@host/%zz",
+            "sftp://demo@fe80::1/x",
+            "sftp://demo@::1/",
         ] {
             assert!(Target::parse(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn ipv6_addresses_need_brackets() {
+        for address in ["fe80::1", "::1", "fe80::1:22", "fe80::"] {
+            assert_eq!(
+                split_host_port(address, 22),
+                Err(INVALID_ADDRESS.to_string()),
+                "{address}"
+            );
+        }
+        assert_eq!(
+            split_host_port("[fe80::1]:2200", 22),
+            Ok(("fe80::1".to_string(), 2200))
+        );
+        assert_eq!(
+            split_host_port("host.test:2200", 22),
+            Ok(("host.test".to_string(), 2200))
+        );
     }
 
     #[test]
