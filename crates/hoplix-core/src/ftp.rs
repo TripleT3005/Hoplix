@@ -76,6 +76,7 @@ struct Control {
     client: Client,
     last_used: Instant,
     broken: bool,
+    pending: bool,
 }
 
 pub struct FtpFileSystem {
@@ -171,6 +172,7 @@ impl FtpFileSystem {
             client,
             last_used: Instant::now(),
             broken: false,
+            pending: false,
         }));
         if let Some(interval) = options.keepalive() {
             keep_alive(Arc::downgrade(&control), interval, session.timeout());
@@ -187,11 +189,14 @@ impl FtpFileSystem {
     async fn control(&self) -> Result<MutexGuard<'_, Control>> {
         let mut control = self.control.lock().await;
         let alive = !control.broken
+            && !control.pending
             && (control.last_used.elapsed() < KEEPALIVE_AFTER
-                || responds(&mut control.client, self.session.timeout()).await);
+                || control.responds(self.session.timeout()).await);
         if !alive {
+            control.broken = true;
             control.client = self.session.open().await?.0;
             control.broken = false;
+            control.pending = false;
         }
         control.last_used = Instant::now();
         Ok(control)
@@ -386,7 +391,7 @@ fn keep_alive(control: Weak<Mutex<Control>>, interval: Duration, limit: Duration
             if control.broken || control.last_used.elapsed() < interval {
                 continue;
             }
-            if responds(&mut control.client, limit).await {
+            if control.responds(limit).await {
                 control.last_used = Instant::now();
             } else {
                 control.broken = true;
@@ -515,15 +520,20 @@ impl FtpFileSystem {
         let mut control = self.control().await?;
         let line = match command {
             HashCommand::Hash => {
-                let selected = control.client.opts("HASH", Some(algorithm.name())).await;
+                let selected = control
+                    .call(async |client| client.opts("HASH", Some(algorithm.name())).await)
+                    .await;
                 control.check(selected, path)?;
                 format!("HASH {path}")
             }
             HashCommand::Legacy(verb) => format!("{verb} {path}"),
         };
         let reply = match control
-            .client
-            .custom_command(line, &[Status::File, Status::RequestedFileActionOk])
+            .call(async |client| {
+                client
+                    .custom_command(line, &[Status::File, Status::RequestedFileActionOk])
+                    .await
+            })
             .await
         {
             Ok(response) => response,
@@ -569,7 +579,7 @@ impl FileSystem for FtpFileSystem {
     fn home(&self) -> BoxFuture<'_, Result<String>> {
         Box::pin(async {
             let mut control = self.control().await?;
-            let result = control.client.pwd().await;
+            let result = control.call(async |client| client.pwd().await).await;
             control.check(result, "/")
         })
     }
@@ -578,16 +588,21 @@ impl FileSystem for FtpFileSystem {
         let path = path.to_string();
         Box::pin(async move {
             let mut control = self.control().await?;
-            let changed = control.client.cwd(&path).await;
+            let changed = control.call(async |client| client.cwd(&path).await).await;
             if let Err(error) = changed {
                 let error = control.check::<()>(Err(error), &path).unwrap_err();
                 return Err(control.refine_missing(error, &path).await);
             }
-            let result = if self.capabilities.mlsd {
-                control.client.mlsd(None).await
-            } else {
-                control.client.list(None).await
-            };
+            let machine_readable = self.capabilities.mlsd;
+            let result = control
+                .call(async |client| {
+                    if machine_readable {
+                        client.mlsd(None).await
+                    } else {
+                        client.list(None).await
+                    }
+                })
+                .await;
             let lines = control.check(result, &path)?;
             let mut entries: Vec<Entry> = lines
                 .iter()
@@ -595,7 +610,11 @@ impl FileSystem for FtpFileSystem {
                 .collect();
             for entry in entries.iter_mut().filter(|entry| entry.is_link) {
                 let target = posix_path::join(&path, &entry.name);
-                if control.client.cwd(&target).await.is_ok() {
+                if control
+                    .call(async |client| client.cwd(&target).await)
+                    .await
+                    .is_ok()
+                {
                     entry.kind = EntryKind::Directory;
                     entry.size = None;
                 }
@@ -610,16 +629,22 @@ impl FileSystem for FtpFileSystem {
             let name = self.file_name(&path).to_string();
             let mut control = self.control().await?;
             if self.capabilities.mlst {
-                let result = control.client.mlst(Some(&path)).await;
+                let result = control
+                    .call(async |client| client.mlst(Some(&path)).await)
+                    .await;
                 let line = control.check(result, &path)?;
                 return ListParser::parse_mlst(&line)
                     .map(|file| entry_from(name, &file))
                     .map_err(|error| Error::new(ErrorKind::Other, format!("{path}: {error}")));
             }
-            if control.client.cwd(&path).await.is_ok() {
+            if control
+                .call(async |client| client.cwd(&path).await)
+                .await
+                .is_ok()
+            {
                 return Ok(directory_entry(name));
             }
-            let result = control.client.size(&path).await;
+            let result = control.call(async |client| client.size(&path).await).await;
             let size = control.check(result, &path)?;
             Ok(Entry {
                 name,
@@ -640,7 +665,7 @@ impl FileSystem for FtpFileSystem {
                 return Err(Error::new(ErrorKind::AlreadyExists, path));
             }
             let mut control = self.control().await?;
-            let result = control.client.mkdir(&path).await;
+            let result = control.call(async |client| client.mkdir(&path).await).await;
             control.check(result, &path)
         })
     }
@@ -649,7 +674,7 @@ impl FileSystem for FtpFileSystem {
         let path = path.to_string();
         Box::pin(async move {
             let mut control = self.control().await?;
-            let result = control.client.rm(&path).await;
+            let result = control.call(async |client| client.rm(&path).await).await;
             control.check(result, &path)
         })
     }
@@ -659,7 +684,7 @@ impl FileSystem for FtpFileSystem {
         Box::pin(async move {
             let result = {
                 let mut control = self.control().await?;
-                let result = control.client.rmdir(&path).await;
+                let result = control.call(async |client| client.rmdir(&path).await).await;
                 control.check(result, &path)
             };
             match result {
@@ -684,7 +709,9 @@ impl FileSystem for FtpFileSystem {
                 return Err(Error::new(ErrorKind::AlreadyExists, to));
             }
             let mut control = self.control().await?;
-            let result = control.client.rename(&from, &to).await;
+            let result = control
+                .call(async |client| client.rename(&from, &to).await)
+                .await;
             control.check(result, &from)
         })
     }
@@ -743,8 +770,11 @@ impl FileSystem for FtpFileSystem {
             };
             let mut control = self.control().await?;
             let result = control
-                .client
-                .custom_command(format!("{command} {stamp} {path}"), &[Status::File])
+                .call(async |client| {
+                    client
+                        .custom_command(format!("{command} {stamp} {path}"), &[Status::File])
+                        .await
+                })
                 .await;
             control.check(result, &path).map(|_| ())
         })
@@ -757,8 +787,11 @@ impl FileSystem for FtpFileSystem {
             if properties.entry.modified.is_none() && !properties.entry.is_directory() {
                 let mut control = self.control().await?;
                 let result = control
-                    .client
-                    .custom_command(format!("MDTM {path}"), &[Status::File])
+                    .call(async |client| {
+                        client
+                            .custom_command(format!("MDTM {path}"), &[Status::File])
+                            .await
+                    })
                     .await;
                 if let Ok(reply) = control.check(result, &path) {
                     properties.entry.modified =
@@ -768,7 +801,9 @@ impl FileSystem for FtpFileSystem {
             let mut details = UnixDetails::default();
             if self.capabilities.mlst {
                 let mut control = self.control().await?;
-                let result = control.client.mlst(Some(&path)).await;
+                let result = control
+                    .call(async |client| client.mlst(Some(&path)).await)
+                    .await;
                 if let Ok(line) = control.check(result, &path) {
                     details = machine_details(&line);
                 }
@@ -778,8 +813,12 @@ impl FileSystem for FtpFileSystem {
             {
                 let name = self.file_name(&path).to_string();
                 let mut control = self.control().await?;
-                if control.client.cwd(&parent).await.is_ok() {
-                    let result = control.client.list(None).await;
+                if control
+                    .call(async |client| client.cwd(&parent).await)
+                    .await
+                    .is_ok()
+                {
+                    let result = control.call(async |client| client.list(None).await).await;
                     if let Some(found) = control.check(result, &parent).ok().and_then(|lines| {
                         lines
                             .iter()
@@ -806,8 +845,11 @@ impl FileSystem for FtpFileSystem {
         Box::pin(async move {
             let mut control = self.control().await?;
             let result = control
-                .client
-                .site(format!("CHMOD {} {path}", mode_text(mode)))
+                .call(async |client| {
+                    client
+                        .site(format!("CHMOD {} {path}", mode_text(mode)))
+                        .await
+                })
                 .await;
             match result {
                 Err(FtpError::UnexpectedResponse(response))
@@ -891,6 +933,23 @@ impl fmt::Debug for FtpFileSystem {
 // Control connection
 
 impl Control {
+    // suppaftp reads a reply only after sending its command; a future dropped in between, for
+    // example by a stopped search or a timeout, leaves the reply for the next command to read.
+    async fn call<T>(
+        &mut self,
+        command: impl AsyncFnOnce(&mut Client) -> std::result::Result<T, FtpError>,
+    ) -> std::result::Result<T, FtpError> {
+        self.pending = true;
+        let result = command(&mut self.client).await;
+        self.pending = false;
+        result
+    }
+
+    async fn responds(&mut self, limit: Duration) -> bool {
+        let noop = self.call(async |client| client.noop().await);
+        matches!(tokio::time::timeout(limit, noop).await, Ok(Ok(())))
+    }
+
     fn check<T>(&mut self, result: std::result::Result<T, FtpError>, path: &str) -> Result<T> {
         result.map_err(|error| {
             if matches!(error, FtpError::ConnectionError(_) | FtpError::BadResponse)
@@ -903,7 +962,12 @@ impl Control {
     }
 
     async fn refine_missing(&mut self, error: Error, path: &str) -> Error {
-        if error.kind() == ErrorKind::NotFound && self.client.size(path).await.is_ok() {
+        if error.kind() == ErrorKind::NotFound
+            && self
+                .call(async |client| client.size(path).await)
+                .await
+                .is_ok()
+        {
             return Error::new(ErrorKind::NotADirectory, path);
         }
         error
