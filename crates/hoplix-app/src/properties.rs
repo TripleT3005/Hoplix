@@ -38,6 +38,7 @@ pub struct PropertiesDialog {
     pub files: bool,
     pub folders: bool,
     pub applying: bool,
+    pub generation: u64,
     pub error: Option<Error>,
 }
 
@@ -53,7 +54,7 @@ pub enum PropertiesMessage {
     Recursive(bool),
     Files(bool),
     Folders(bool),
-    Applied(String, Result<usize, Error>),
+    Applied(u64, Result<usize, Error>),
 }
 
 // Dialog
@@ -191,10 +192,10 @@ impl Hoplix {
             PropertiesMessage::Recursive(value) => dialog.recursive = value,
             PropertiesMessage::Files(value) => dialog.files = value,
             PropertiesMessage::Folders(value) => dialog.folders = value,
-            PropertiesMessage::Applied(path, result) => {
-                // A dialog closed while applying may be followed by a new one, which must not
-                // take the result of the earlier change.
-                if path != dialog.path || !dialog.applying {
+            PropertiesMessage::Applied(generation, result) => {
+                // A dialog closed while applying may be followed by a new one, also for the same
+                // path, which must not take the result of the earlier change.
+                if generation != dialog.generation || !dialog.applying {
                     return Task::none();
                 }
                 dialog.applying = false;
@@ -234,6 +235,7 @@ impl Hoplix {
             files: true,
             folders: true,
             applying: false,
+            generation: 0,
             error: None,
         })));
         Task::perform(
@@ -262,16 +264,16 @@ impl Hoplix {
         let Some(file_system) = self.tab_by_id(tab).map(|tab| Arc::clone(&tab.file_system)) else {
             return Task::none();
         };
+        self.properties_generation += 1;
+        let generation = self.properties_generation;
         if let Some(Dialog::Properties(dialog)) = &mut self.dialog {
             dialog.applying = true;
+            dialog.generation = generation;
             dialog.error = None;
         }
         Task::perform(
-            async move {
-                let result = set_permissions_with(file_system, &path, change).await;
-                (path, result)
-            },
-            |(path, result)| Message::Properties(PropertiesMessage::Applied(path, result)),
+            async move { set_permissions_with(file_system, &path, change).await },
+            move |result| Message::Properties(PropertiesMessage::Applied(generation, result)),
         )
     }
 
@@ -302,6 +304,7 @@ mod tests {
             files: true,
             folders: true,
             applying: false,
+            generation: 0,
             error: None,
         })));
         app
@@ -358,24 +361,24 @@ mod tests {
     fn late_results_of_an_earlier_change_keep_the_dialog() {
         let mut app = app_with_dialog();
         let error = Error::new(hoplix_core::ErrorKind::PermissionDenied, "");
-        let _ = app.update_properties(PropertiesMessage::Applied("other".to_string(), Ok(1)));
-        let _ = app.update_properties(PropertiesMessage::Applied("folder".to_string(), Ok(1)));
-        let _ = app.update_properties(PropertiesMessage::Applied(
-            "folder".to_string(),
-            Err(error.clone()),
-        ));
+        let _ = app.update_properties(PropertiesMessage::Applied(1, Ok(1)));
+        let _ = app.update_properties(PropertiesMessage::Applied(0, Err(error.clone())));
         assert!(matches!(
             &app.dialog,
             Some(Dialog::Properties(dialog)) if dialog.error.is_none()
         ));
 
+        // The first dialog for this path started change 1 and was closed; this one runs change 2.
         if let Some(Dialog::Properties(dialog)) = &mut app.dialog {
             dialog.applying = true;
+            dialog.generation = 2;
         }
-        let _ = app.update_properties(PropertiesMessage::Applied(
-            "folder".to_string(),
-            Err(error.clone()),
+        let _ = app.update_properties(PropertiesMessage::Applied(1, Ok(1)));
+        assert!(matches!(
+            &app.dialog,
+            Some(Dialog::Properties(dialog)) if dialog.applying
         ));
+        let _ = app.update_properties(PropertiesMessage::Applied(2, Err(error.clone())));
         assert!(matches!(
             &app.dialog,
             Some(Dialog::Properties(dialog)) if dialog.error == Some(error) && !dialog.applying
