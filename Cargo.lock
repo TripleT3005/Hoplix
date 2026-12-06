@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "hoplix-app"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "hoplix-core",
  "iced",
@@ -1754,7 +1754,7 @@ dependencies = [
 
 [[package]]
 name = "hoplix-cli"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "hoplix-core",
  "percent-encoding",
@@ -1764,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "hoplix-core"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "crc32fast",
  "data-encoding",

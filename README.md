@@ -82,7 +82,7 @@ Settings such as the language, the layout or the editor are stored per user and 
 - **Edit** (F4) opens a file in your editor and, for files from a server, offers to upload the saved changes; **Preview** (F3) shows text files next to the list.
 - **Commands** (Ctrl+K) opens the command palette, a right-click the context menu; *Settings* holds appearance, language, layout, transfer and connection options.
 
-<p><img src="assets/sites-light.png" alt="The site manager with the groups Customers, Project, Private and Work, demo sites for SFTP, SCP, FTPS, WebDAV and S3 and the editor open for an SFTP site with key sign-in" width="70%"></p>
+<p><img src="assets/sites-light.png" alt="The site manager with the groups Customers, Project, Private and Work, demo sites for SFTP, FTPS, FTPES and WebDAV and the editor open for an SFTP site with key sign-in" width="70%"></p>
 
 The [full usage guide](https://github.com/TripleT3005/Hoplix/blob/main/docs/usage.md) describes every function and setting.
 
@@ -263,7 +263,7 @@ Einstellungen wie Sprache, Ansicht oder Editor gelten pro Benutzer und werden ni
 - **Bearbeiten** (F4) öffnet eine Datei in deinem Editor und bietet bei Dateien vom Server an, die gespeicherten Änderungen hochzuladen; **Vorschau** (F3) zeigt Textdateien neben der Liste.
 - **Befehle** (Strg+K) öffnet die Befehlspalette, ein Rechtsklick das Kontextmenü; die *Einstellungen* enthalten Aussehen, Sprache, Ansicht sowie Optionen für Übertragungen und Verbindungen.
 
-<p><img src="assets/sites-light-de.png" alt="Die Serververwaltung mit den Gruppen Kunden, Projekt, Privat und Arbeit, Beispielservern für SFTP, SCP, FTPS, WebDAV und S3 und dem geöffneten Editor für einen SFTP-Server mit Schlüsselanmeldung" width="70%"></p>
+<p><img src="assets/sites-light-de.png" alt="Die Serververwaltung mit den Gruppen Kunden, Projekt, Privat und Arbeit, Beispielservern für SFTP, FTPS, FTPES und WebDAV und dem geöffneten Editor für einen SFTP-Server mit Schlüsselanmeldung" width="70%"></p>
 
 Die [ausführliche Anleitung](https://github.com/TripleT3005/Hoplix/blob/main/docs/usage.de.md) beschreibt jede Funktion und Einstellung.
 
