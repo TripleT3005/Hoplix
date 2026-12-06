@@ -36,7 +36,7 @@ fn watch_options(recursive: bool, options: &Options) -> WatchOptions {
 
 async fn scan_folder(root: &Path, options: &WatchOptions) -> Result<hoplix_core::Snapshot, String> {
     let (root, options) = (root.to_path_buf(), options.clone());
-    let shown = root.display().to_string();
+    let shown = shown_name(&root.display().to_string()).into_owned();
     tokio::task::spawn_blocking(move || hoplix_core::scan(&root, &options))
         .await
         .map_err(|error| error.to_string())?
@@ -45,13 +45,20 @@ async fn scan_folder(root: &Path, options: &WatchOptions) -> Result<hoplix_core:
 
 fn change_line(change: &WatchChange) -> Option<String> {
     match change {
-        WatchChange::CreateDirectory(path) => Some(format!("created   {path}/")),
-        WatchChange::Delete { path, is_directory } => Some(format!(
-            "deleted   {path}{}",
-            if *is_directory { "/" } else { "" }
+        WatchChange::CreateDirectory(path) => Some(path_line("created", path, "/")),
+        WatchChange::Delete { path, is_directory } => Some(path_line(
+            "deleted",
+            path,
+            if *is_directory { "/" } else { "" },
         )),
         WatchChange::Upload { .. } => None,
     }
+}
+
+// Names in a watched folder can come from others (a synced or downloaded folder), and Linux and
+// macOS allow control characters in them.
+fn path_line(label: &str, path: &str, suffix: &str) -> String {
+    format!("{label:<9} {}{suffix}", shown_name(path))
 }
 
 async fn initial_uploads(
@@ -95,13 +102,14 @@ pub(crate) fn check_local_folder(local: &str) -> Result<(), String> {
     if Path::new(local).is_dir() {
         Ok(())
     } else {
-        Err(format!("{local} is not a folder"))
+        Err(format!("{} is not a folder", shown_name(local)))
     }
 }
 
 fn start_line(local: &str, remote: &str, interval: Duration) -> String {
     format!(
-        "watching {local} for {} every {} s, press Ctrl+C to stop",
+        "watching {} for {} every {} s, press Ctrl+C to stop",
+        shown_name(local),
         shown_name(remote),
         interval.as_secs()
     )
@@ -169,7 +177,8 @@ pub(crate) async fn watch(
                     let path = change.path();
                     if let Some((_, error)) = failures.iter().find(|(other, _)| other == path) {
                         failed += 1;
-                        eprintln!("failed    {path}: {}", describe(error.clone()));
+                        let reason = format!(": {}", describe(error.clone()));
+                        eprintln!("{}", path_line("failed", path, &reason));
                         continue;
                     }
                     if let Some(line) = change_line(change) {
@@ -183,7 +192,8 @@ pub(crate) async fn watch(
                         }
                         Err(error) => {
                             failed += 1;
-                            eprintln!("failed    {path}: {}", describe(error));
+                            let reason = format!(": {}", describe(error));
+                            eprintln!("{}", path_line("failed", path, &reason));
                         }
                     }
                 }
@@ -198,22 +208,24 @@ pub(crate) async fn watch(
                             JobStatus::Completed if job.skipped > 0 => {
                                 let path = finish_upload(&queue, &mut jobs, job.id);
                                 skipped += 1;
-                                println!("skipped   {path}");
+                                println!("{}", path_line("skipped", &path, ""));
                             }
                             JobStatus::Completed => {
                                 let path = finish_upload(&queue, &mut jobs, job.id);
                                 uploaded += 1;
-                                println!("uploaded  {path} ({} bytes)", job.transferred);
+                                let size = format!(" ({} bytes)", job.transferred);
+                                println!("{}", path_line("uploaded", &path, &size));
                             }
                             JobStatus::Failed(error) => {
                                 let path = finish_upload(&queue, &mut jobs, job.id);
                                 failed += 1;
-                                eprintln!("failed    {path}: {}", describe(error.clone()));
+                                let reason = format!(": {}", describe(error.clone()));
+                                eprintln!("{}", path_line("failed", &path, &reason));
                             }
                             JobStatus::Cancelled => {
                                 let path = finish_upload(&queue, &mut jobs, job.id);
                                 failed += 1;
-                                eprintln!("failed    {path}: cancelled");
+                                eprintln!("{}", path_line("failed", &path, ": cancelled"));
                             }
                             JobStatus::Retrying(attempt) => {
                                 eprintln!(
@@ -242,7 +254,7 @@ pub(crate) async fn watch(
     driver.abort();
     let unfinished = unfinished_uploads(jobs);
     for path in &unfinished {
-        eprintln!("aborted   {path}");
+        eprintln!("{}", path_line("aborted", path, ""));
     }
     println!(
         "{}",
@@ -317,6 +329,42 @@ mod tests {
                 Duration::from_secs(5)
             ),
             r"watching backup for sftp://demo@files.example.test/home\u{1b}[2J every 5 s, press Ctrl+C to stop"
+        );
+    }
+
+    #[test]
+    fn watched_names_are_shown_without_control_characters() {
+        let name = "a\u{1b}]52;c;YQ==\u{7}b\u{202e}fdp.exe";
+        let shown = r"a\u{1b}]52;c;YQ==\u{7}bfdp.exe";
+        assert_eq!(
+            change_line(&WatchChange::CreateDirectory(name.to_string())),
+            Some(format!("created   {shown}/"))
+        );
+        assert_eq!(
+            change_line(&WatchChange::Delete {
+                path: name.to_string(),
+                is_directory: false,
+            }),
+            Some(format!("deleted   {shown}"))
+        );
+        assert_eq!(
+            path_line("uploaded", name, " (3 bytes)"),
+            format!("uploaded  {shown} (3 bytes)")
+        );
+        assert_eq!(
+            path_line("failed", name, ": cancelled"),
+            format!("failed    {shown}: cancelled")
+        );
+        assert_eq!(path_line("aborted", name, ""), format!("aborted   {shown}"));
+        assert_eq!(
+            start_line(
+                name,
+                "sftp://demo@files.example.test/",
+                Duration::from_secs(5)
+            ),
+            format!(
+                "watching {shown} for sftp://demo@files.example.test/ every 5 s, press Ctrl+C to stop"
+            )
         );
     }
 

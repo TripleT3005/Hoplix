@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use hoplix_core::{
     ANONYMOUS_USER, Authentication, ConnectionOptions, ConnectionParams, Error, ErrorKind,
     FileSystem, HostKeyApprover, HostKeyTrust, JumpHost, LocalFileSystem, Protocol,
-    ProxyCredentials, Relay, Route, SharedPrompter, TrustStore,
+    ProxyCredentials, Relay, Route, SharedPrompter, TrustStore, shown_name,
 };
 
 use crate::arguments::Options;
@@ -147,8 +147,9 @@ pub(crate) fn refused_anonymous(params: &ConnectionParams, error: &Error) -> Opt
             .strip_prefix(&format!("{ANONYMOUS_USER}@"))
             .unwrap_or(&label);
         format!(
-            "the server {target} refused the anonymous sign-in; it probably does not allow it. Sign in with a user name and password, for example {} with --password-env <name>",
-            params.url("/").replacen("://", "://<user>@", 1)
+            "the server {} refused the anonymous sign-in; it probably does not allow it. Sign in with a user name and password, for example {} with --password-env <name>",
+            shown_name(target),
+            shown_name(&params.url("/").replacen("://", "://<user>@", 1))
         )
     })
 }
@@ -170,7 +171,7 @@ pub(crate) fn next_trust(
     } else {
         "certificate"
     };
-    let host = error.hop().unwrap_or(target);
+    let host = shown_name(error.hop().unwrap_or(target));
     let fingerprint = &trust.fingerprint;
     if !options.accept_host_key && !options.remember_host_key {
         return Err(format!(
@@ -281,10 +282,9 @@ pub(crate) fn chosen_authentication(
             }),
         );
     }
-    options
-        .password_env
-        .as_deref()
-        .map(|name| secret(name, &format!("password of {label}")).map(Authentication::Password))
+    options.password_env.as_deref().map(|name| {
+        secret(name, &format!("password of {}", shown_name(label))).map(Authentication::Password)
+    })
 }
 
 pub(crate) fn key_passphrase(options: &Options) -> Result<Option<String>, String> {

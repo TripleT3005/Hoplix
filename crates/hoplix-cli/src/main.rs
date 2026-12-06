@@ -158,8 +158,8 @@ async fn run(invocation: Invocation) -> Result<(), String> {
 
 fn describe(error: hoplix_core::Error) -> String {
     let text = describe_kind(&error);
-    match error.hop() {
-        Some(hop) if !text.contains(hop) => format!("{text} (at {hop})"),
+    match error.hop().map(shown_name) {
+        Some(hop) if !text.contains(hop.as_ref()) => format!("{text} (at {hop})"),
         _ => text,
     }
 }

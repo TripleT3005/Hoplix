@@ -415,6 +415,76 @@ fn keys_are_only_approved_with_the_option_and_once_per_hop() {
     assert_eq!(trusted.lock().expect("poisoned").len(), 2);
 }
 
+// Terminal escapes
+
+const HOSTILE_HOP: &str = "u\u{1b}]52;c;YQ==\u{7}@h\u{202e}op.example.test:22";
+const SHOWN_HOP: &str = r"u\u{1b}]52;c;YQ==\u{7}@hop.example.test:22";
+
+fn assert_no_raw_controls(text: &str) {
+    assert!(
+        !text.contains(['\u{1b}', '\u{7}', '\u{202e}']),
+        "raw control character in {text:?}"
+    );
+}
+
+#[test]
+fn hop_names_in_errors_are_shown_once_and_without_control_characters() {
+    let failed = Error::new(ErrorKind::ConnectionFailed, "timed out").at_hop(HOSTILE_HOP);
+    let text = describe(failed);
+    assert_no_raw_controls(&text);
+    assert_eq!(
+        text,
+        format!("connection failed: timed out (at {SHOWN_HOP})")
+    );
+
+    let named = Error::new(ErrorKind::AuthenticationFailed, HOSTILE_HOP).at_hop(HOSTILE_HOP);
+    assert_eq!(describe(named), format!("sign-in failed for {SHOWN_HOP}"));
+}
+
+#[test]
+fn host_key_notices_show_the_hop_without_control_characters() {
+    let (_, notice) = next_trust(
+        unknown(JUMP, Some(HOSTILE_HOP)),
+        &[],
+        2,
+        TARGET,
+        &accepting(false),
+    )
+    .expect("jump");
+    assert_no_raw_controls(&notice);
+    assert_eq!(
+        notice,
+        format!("Trusting server key {SHARED} of {SHOWN_HOP}")
+    );
+
+    let refused = next_trust(
+        unknown(JUMP, Some(HOSTILE_HOP)),
+        &[],
+        2,
+        TARGET,
+        &Options::default(),
+    )
+    .expect_err("not accepted");
+    assert_no_raw_controls(&refused);
+    assert!(refused.starts_with(&format!("the server key of {SHOWN_HOP} is not trusted")));
+}
+
+#[test]
+fn refused_anonymous_sign_ins_show_the_host_without_control_characters() {
+    let params = ConnectionParams {
+        protocol: Protocol::Ftp,
+        host: "ftp\u{1b}[2J\u{202e}.example.test".to_string(),
+        port: 21,
+        username: hoplix_core::ANONYMOUS_USER.to_string(),
+        authentication: hoplix_core::Authentication::anonymous(),
+    };
+    let refused = Error::new(ErrorKind::AuthenticationFailed, params.label());
+    let message = refused_anonymous(&params, &refused).expect("no anonymous hint");
+    assert_no_raw_controls(&message);
+    assert!(message.starts_with(r"the server ftp\u{1b}[2J.example.test"));
+    assert!(message.contains(r"ftp://<user>@ftp\u{1b}[2J.example.test"));
+}
+
 // Transfers
 
 fn finished(transferred: u64, existing_bytes: u64, skipped: usize) -> JobSnapshot {
