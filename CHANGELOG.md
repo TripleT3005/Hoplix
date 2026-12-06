@@ -70,6 +70,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Batch renaming: changing only upper and lower case (`a.txt` to `A.txt`) in a server folder failed with “already exists” on servers that ignore case, such as OpenSSH on Windows.
 - WebDAV: if the connection broke off during an upload while the file was still being read, the error only said “broken pipe” instead of naming the connection error, and an internal error message was written to the console.
 - `hoplix-cli copy-id` accepted a `site://` target of an FTP or WebDAV server and wrote `~/.ssh/authorized_keys` over that connection. Like the app, it now adds keys only over SFTP and refuses other sites before connecting.
+- FTP and FTPS on servers that ignore case, such as IIS or FileZilla Server: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
 
 #### Security
 
@@ -148,6 +149,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Stapel-Umbenennen: Nur die Groß- und Kleinschreibung zu ändern (`a.txt` zu `A.txt`), scheiterte in einem Serverordner mit „existiert bereits“, wenn der Server sie nicht unterscheidet, etwa OpenSSH unter Windows.
 - WebDAV: Brach die Verbindung während eines Uploads ab, während die Datei noch gelesen wurde, hieß der Fehler nur „broken pipe“ statt den Verbindungsfehler zu nennen, und eine interne Fehlermeldung landete in der Konsole.
 - `hoplix-cli copy-id` nahm ein `site://`-Ziel eines FTP- oder WebDAV-Servers an und schrieb `~/.ssh/authorized_keys` über diese Verbindung. Wie die App trägt es Schlüssel jetzt nur noch über SFTP ein und lehnt andere Server vor dem Verbinden ab.
+- FTP und FTPS auf Servern, die Groß- und Kleinschreibung nicht unterscheiden, etwa IIS oder FileZilla Server: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
 
 #### Sicherheit
 
