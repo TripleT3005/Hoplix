@@ -56,6 +56,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - If generating an SSH key with a passphrase failed, for example because the folder could not be written, the passphrase fields were emptied, so a second click created a key without a passphrase. The passphrase now stays until the key exists.
 - Starting a connection while another one was still being established, for example with a double click on a site, mixed up both: the tab, the recent connections and saved passwords could belong to the wrong site. Hoplix now finishes the running connection first, and the choices in the connect form no longer change while connecting.
 - Properties: “Apply” no longer stays busy when the tab of the file is gone.
+- Opening a dialog or the command palette no longer resets the main window: the scroll position of file lists, search results, history and settings and the cursor in input fields stay as they were.
 
 #### Security
 
@@ -118,6 +119,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Schlug das Erzeugen eines SSH-Schlüssels mit Passphrase fehl, etwa weil der Ordner nicht beschreibbar war, wurden die Passphrase-Felder geleert, und ein zweiter Klick erzeugte einen Schlüssel ohne Passphrase. Die Passphrase bleibt jetzt stehen, bis der Schlüssel erzeugt ist.
 - Wurde eine Verbindung gestartet, während eine andere noch aufgebaut wurde, etwa per Doppelklick auf einen Server, vermischte Hoplix beide: Tab, letzte Verbindungen und gespeicherte Passwörter konnten zum falschen Server gehören. Hoplix baut jetzt erst die laufende Verbindung zu Ende auf, und die Auswahllisten im Verbindungsformular ändern sich währenddessen nicht mehr.
 - Eigenschaften: „Übernehmen“ bleibt nicht mehr hängen, wenn der Tab der Datei geschlossen wurde.
+- Ein Dialog oder die Befehlspalette setzt das Hauptfenster nicht mehr zurück: Die Scrollposition von Dateilisten, Suchergebnissen, Verlauf und Einstellungen sowie der Cursor in Eingabefeldern bleiben erhalten.
 
 #### Sicherheit
 

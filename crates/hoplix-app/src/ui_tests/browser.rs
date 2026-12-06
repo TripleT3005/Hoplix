@@ -204,6 +204,30 @@ fn arrow_keys_scroll_only_when_the_row_leaves_the_view() {
     assert_eq!(offset(&harness), Some(0.0));
 }
 
+#[test]
+fn a_dialog_keeps_the_scroll_position_of_the_file_list() {
+    let names: Vec<String> = (0..200)
+        .map(|index| format!("item {index:03}.txt"))
+        .collect();
+    let files: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut harness = with_files("dialog-scroll", &files);
+    harness.redraw();
+    harness.key(Named::End);
+    harness.key(Named::End);
+    harness.redraw();
+    assert_eq!(harness.selected(), ["item 199.txt"]);
+    assert!(harness.has("item 199.txt"));
+    assert!(!harness.has("item 000.txt"));
+
+    harness.click("New folder");
+    assert!(matches!(harness.app.dialog, Some(Dialog::NewFolder { .. })));
+    assert!(harness.has("item 199.txt"));
+    harness.key(Named::Escape);
+    assert!(harness.app.dialog.is_none());
+    assert!(harness.has("item 199.txt"));
+    assert!(!harness.has("item 000.txt"));
+}
+
 // Operations
 
 #[test]

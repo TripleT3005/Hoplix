@@ -169,7 +169,7 @@ fn a_new_version_is_offered_once_and_stays_in_the_status_bar() {
     open_settings(&mut harness);
     harness.click("Check now");
     assert!(harness.has("Hoplix 100.0.0-beta.1 is available"));
-    harness.click("Open release page");
+    harness.click_topmost("Open release page");
     assert_eq!(harness.app.dialog, None);
     assert_eq!(
         opened_urls(&harness),
