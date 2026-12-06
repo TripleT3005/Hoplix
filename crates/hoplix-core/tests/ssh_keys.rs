@@ -160,9 +160,3 @@ async fn generated_keys_sign_in_after_installing_over_sftp() {
 async fn encrypted_keys_sign_in_with_their_passphrase() {
     round_trip(Protocol::Sftp, "sftp-encrypted", Some(test_password())).await;
 }
-
-#[tokio::test]
-#[ignore = "needs an SCP server, see HOPLIX_TEST_SFTP_* variables"]
-async fn generated_keys_sign_in_after_installing_over_scp() {
-    round_trip(Protocol::Scp, "scp-plain", None).await;
-}

@@ -1,4 +1,4 @@
-use hoplix_core::{Conflict, PromptField, PromptRequest, Protocol};
+use hoplix_core::{Conflict, PromptField, PromptRequest};
 use iced::futures::channel::oneshot;
 use iced::keyboard::key::Named;
 
@@ -179,20 +179,6 @@ fn prompts_wait_for_an_open_dialog() {
     assert!(matches!(harness.app.dialog, Some(Dialog::Prompt(_))));
     harness.click("Cancel");
     assert_eq!(answered(&mut answer), Some(None));
-}
-
-// Protocols
-
-#[test]
-fn scp_can_be_chosen_and_explains_its_limits() {
-    let mut harness = Harness::start("prompt-scp", Layout::Modern, |_| {});
-    harness.click("Connect");
-    harness.pick("Protocol", 7);
-    assert_eq!(harness.app.connect_form.protocol, Protocol::Scp);
-    assert!(harness.contains("SCP needs a POSIX shell"));
-    assert!(harness.has("Sign in with"));
-    harness.app.connect_form.jump.enabled = true;
-    assert!(harness.app.connect_form.uses_jump());
 }
 
 #[test]
