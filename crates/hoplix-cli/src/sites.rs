@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use hoplix_core::{
-    Authentication, ConnectionParams, Error, ErrorKind, ExportError, ExportFile, ExportScope,
-    Keyring, Route, SecretBackend, Site, SiteExport, SiteList, Vault, config_dir, decrypt_export,
-    encrypt_export, jump_secret_name, proxy_secret_name, secret_name, unlock_vault, utc_date,
+    ConnectionParams, Error, ErrorKind, ExportError, ExportFile, ExportScope, Keyring, Route,
+    SecretBackend, Site, SiteExport, SiteList, Vault, config_dir, decrypt_export, encrypt_export,
+    jump_secret_name, proxy_secret_name, secret_name, unlock_vault, utc_date,
 };
 
 use crate::arguments::Options;
-use crate::connection::route;
+use crate::connection::{chosen_authentication, key_passphrase, route};
 use crate::describe;
 use crate::target::SiteTarget;
 
@@ -49,10 +49,19 @@ pub(crate) async fn site_connection(
     options: &Options,
 ) -> Result<(ConnectionParams, Route), String> {
     let own_route = options.jump.is_some() || options.proxy.is_some();
-    let password_env = options.password_env.as_deref();
-    let own_sign_in = options.agent || options.key.is_some() || password_env.is_some();
+    let chosen = chosen_authentication(options, site.protocol, &site.display_path()).transpose()?;
+    let own_passphrase = match chosen {
+        Some(_) => None,
+        None => key_passphrase(options)?,
+    };
+    if own_passphrase.is_some() && !site.uses_key_file() {
+        return Err(format!(
+            "the site {} does not sign in with a key file: --passphrase-env only works with --key or such a site",
+            site.display_path()
+        ));
+    }
     let mut wanted = Vec::new();
-    if !own_sign_in {
+    if chosen.is_none() && own_passphrase.is_none() {
         wanted.push(secret_name(&site.id));
     }
     if !own_route {
@@ -73,29 +82,13 @@ pub(crate) async fn site_connection(
             saved.remove(&proxy_secret_name(&site.id)),
         )
     };
-    let mut params = site.to_params(None);
-    if options.agent {
-        params.authentication = Authentication::Agent;
+    if let Some(authentication) = chosen {
+        let mut params = site.to_params(None);
+        params.authentication = authentication;
         return Ok((params, route));
     }
-    if let Some(key) = &options.key {
-        let passphrase = options
-            .passphrase_env
-            .as_deref()
-            .map(|name| secret(name, "key passphrase"))
-            .transpose()?;
-        params.authentication = Authentication::KeyFile {
-            path: PathBuf::from(key),
-            passphrase,
-        };
-        return Ok((params, route));
-    }
-    if let Some(name) = password_env {
-        params.authentication = Authentication::Password(secret(
-            name,
-            &format!("password of {}", site.display_path()),
-        )?);
-        return Ok((params, route));
+    if own_passphrase.is_some() {
+        return Ok((site.to_params(own_passphrase), route));
     }
     let saved = saved.remove(&secret_name(&site.id));
     if saved.is_none() && !site.uses_key_file() && !site.uses_agent() && !site.is_anonymous() {
@@ -104,8 +97,7 @@ pub(crate) async fn site_connection(
             site.name
         ));
     }
-    let params = site.to_params(saved);
-    Ok((params, route))
+    Ok((site.to_params(saved), route))
 }
 
 async fn saved_secrets(
@@ -313,8 +305,121 @@ pub(crate) fn secret(name: &str, purpose: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use hoplix_core::Authentication;
+
     use super::*;
+    use crate::arguments::JumpTarget;
     use crate::target::Target;
+
+    const SITES: &str = "[site]
+id = key1
+name = Keyed
+protocol = sftp
+host = keyed.example.test
+username = demo
+auth = key
+key_path = id_demo
+save_secrets = true
+jump_host = hop.example.test
+jump_username = hopper
+[site]
+id = pass1
+name = Plain
+protocol = sftp
+host = plain.example.test
+username = demo
+auth = password
+[site]
+id = ftp1
+name = Files
+protocol = ftp
+host = files.example.test
+username = demo
+auth = password
+";
+
+    // The variable only has to exist; PATH does on every platform, and tests cannot set one.
+    const VARIABLE: &str = "PATH";
+
+    fn connect(id: &str, options: &Options) -> Result<(ConnectionParams, Route), String> {
+        let sites = SiteList::parse(SITES);
+        let site = sites.get(id).expect("test site");
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(site_connection(site, options))
+    }
+
+    fn variable() -> String {
+        std::env::var(VARIABLE).expect("PATH is set")
+    }
+
+    #[test]
+    fn passphrase_variables_replace_the_saved_passphrase_of_key_sites() {
+        let options = Options {
+            passphrase_env: Some(VARIABLE.to_string()),
+            ..Options::default()
+        };
+        let (params, route) = connect("key1", &options).expect("connection");
+        assert_eq!(
+            params.authentication,
+            Authentication::KeyFile {
+                path: PathBuf::from("id_demo"),
+                passphrase: Some(variable()),
+            }
+        );
+        assert_eq!(route.jump_hosts.len(), 1);
+        assert_eq!(route.jump_hosts[0].host, "hop.example.test");
+
+        assert_eq!(
+            connect("pass1", &options).map(|_| ()),
+            Err("the site Plain does not sign in with a key file: --passphrase-env only works with --key or such a site".to_string())
+        );
+    }
+
+    #[test]
+    fn own_sign_ins_and_routes_replace_the_saved_ones() {
+        let agent = Options {
+            agent: true,
+            jump: Some(JumpTarget {
+                username: "other".to_string(),
+                host: "other-hop.example.test".to_string(),
+                port: 22,
+            }),
+            ..Options::default()
+        };
+        let (params, route) = connect("key1", &agent).expect("connection");
+        assert_eq!(params.authentication, Authentication::Agent);
+        assert_eq!(route.jump_hosts.len(), 1);
+        assert_eq!(route.jump_hosts[0].host, "other-hop.example.test");
+        assert_eq!(
+            connect("ftp1", &agent).map(|_| ()),
+            Err("--agent only works with SFTP".to_string())
+        );
+
+        let key = Options {
+            key: Some(PathBuf::from("id_other")),
+            passphrase_env: Some(VARIABLE.to_string()),
+            ..Options::default()
+        };
+        let (params, _) = connect("pass1", &key).expect("connection");
+        assert_eq!(
+            params.authentication,
+            Authentication::KeyFile {
+                path: PathBuf::from("id_other"),
+                passphrase: Some(variable()),
+            }
+        );
+
+        let password = Options {
+            password_env: Some(VARIABLE.to_string()),
+            ..Options::default()
+        };
+        let (params, _) = connect("key1", &password).expect("connection");
+        assert_eq!(params.authentication, Authentication::Password(variable()));
+    }
 
     #[test]
     fn retired_sites_are_named_by_name_or_group() {

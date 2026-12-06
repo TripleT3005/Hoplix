@@ -5,6 +5,7 @@ use hoplix_core::{
     Site, SiteAuth, SiteJump, SiteProxy,
 };
 
+use crate::format::clean_path;
 use crate::route_form::{JumpField, JumpForm, ProxyField, ProxyForm, parse_port};
 
 // Types
@@ -155,7 +156,7 @@ impl ConnectForm {
             self.port.clone(),
             self.username.trim().to_string(),
             self.effective_method(),
-            self.key_path.trim().to_string(),
+            clean_path(&self.key_path).to_string(),
             self.effective_base_path(),
         )
     }
@@ -334,7 +335,7 @@ impl ConnectForm {
         let authentication = match self.effective_method() {
             AuthMethod::Password => Authentication::Password(self.password.clone()),
             AuthMethod::KeyFile => {
-                let path = self.key_path.trim().trim_matches('"');
+                let path = clean_path(&self.key_path);
                 if path.is_empty() {
                     return Err(FormError::MissingKey);
                 }
@@ -484,6 +485,22 @@ mod tests {
 
         form.fill_from_site(&site);
         form.edit(Field::Host("other.example.test".to_string()));
+        assert_eq!(form.site, None);
+    }
+
+    #[test]
+    fn quoting_the_same_key_file_keeps_the_site() {
+        let mut site = Site::new("Web");
+        site.host = "files.example.test".to_string();
+        site.username = "demo".to_string();
+        site.auth = SiteAuth::KeyFile;
+        site.key_path = "C:\\keys\\id_ed25519".to_string();
+        let mut form = ConnectForm::default();
+        form.fill_from_site(&site);
+        form.edit(Field::KeyPath(" \"C:\\keys\\id_ed25519\" ".to_string()));
+        assert_eq!(form.site.as_deref(), Some(site.id.as_str()));
+
+        form.edit(Field::KeyPath("C:\\keys\\other".to_string()));
         assert_eq!(form.site, None);
     }
 
