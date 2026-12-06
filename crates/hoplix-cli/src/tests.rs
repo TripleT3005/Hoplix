@@ -873,3 +873,40 @@ fn keys_are_only_copied_to_sites_that_use_sftp() {
         assert_eq!(ssh_site(&site), ftp_address, "{protocol:?}");
     }
 }
+
+// Server names on the terminal
+
+#[test]
+fn server_names_are_printed_without_control_characters() {
+    let hostile = "evil\u{1b}]52;c;cm0gLXJm\u{7}\u{202E}txt.exe";
+    let masked = r"evil\u{1b}]52;c;cm0gLXJm\u{7}txt.exe";
+    assert_eq!(
+        crate::files::list_line(&spelling(hostile, Some(4))),
+        format!("-              4  {masked}")
+    );
+    let plan = hoplix_core::SyncPlan {
+        actions: vec![
+            hoplix_core::SyncAction::CreateDirectory {
+                side: hoplix_core::Side::Right,
+                path: "dir\r".to_string(),
+            },
+            hoplix_core::SyncAction::Copy {
+                from: hoplix_core::Side::Left,
+                path: hostile.to_string(),
+                size: 4,
+                modified: None,
+                case_clash: false,
+            },
+        ],
+        rejected: vec!["bad\u{9b}2K".to_string()],
+        ..hoplix_core::SyncPlan::default()
+    };
+    assert_eq!(
+        plan_lines(&plan),
+        [
+            r"create    dir\r/".to_string(),
+            format!("copy      {masked} (4 bytes)"),
+            r"skip      bad\u{9b}2K (name not allowed here)".to_string(),
+        ]
+    );
+}

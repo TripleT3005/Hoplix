@@ -97,3 +97,52 @@ jobs:
         uses: TripleT3005/TripleT3005/actions/rust-minimum-version@main
         with:
           args: --workspace --all-targets --locked
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-integration-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-integration-${{ runner.os }}-
+
+      - name: Build the tests
+        run: cargo test -p hoplix-core --locked --tests --no-run
+
+      # The container writes the generated credentials as root with mode 600.
+      - name: Start the test servers
+        env:
+          HOPLIX_TEST_HOME: ${{ runner.temp }}
+        run: |
+          docker compose --file tests/servers/compose.yaml --profile servers up --detach --build --wait servers
+          state="$HOPLIX_TEST_HOME/.hoplix-test-servers"
+          sudo chown -R "$(id -u):$(id -g)" "$state"
+          cat "$state/test.env" >> "$GITHUB_ENV"
+
+      - name: Test SFTP, SSH, FTP and WebDAV against the servers
+        run: cargo test -p hoplix-core --locked --test sftp --test keyboard_interactive --test ssh_keys --test ftp --test restore --test webdav -- --ignored --test-threads=1 --skip nextcloud
+
+      - name: Test FTP with explicit TLS
+        run: HOPLIX_TEST_FTP_PROTOCOL=ftpes cargo test -p hoplix-core --locked --test ftp -- --ignored --test-threads=1
+
+      - name: Test FTP with implicit TLS
+        run: HOPLIX_TEST_FTP_PROTOCOL=ftps HOPLIX_TEST_FTP_PORT="$HOPLIX_TEST_FTPS_PORT" cargo test -p hoplix-core --locked --test ftp -- --ignored --test-threads=1
+
+      - name: Show the server logs
+        if: failure()
+        env:
+          HOPLIX_TEST_HOME: ${{ runner.temp }}
+        run: docker compose --file tests/servers/compose.yaml --profile servers logs servers

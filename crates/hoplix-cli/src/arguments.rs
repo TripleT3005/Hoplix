@@ -184,6 +184,7 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Result<Invocation,
     let mut command = command_from(&positional, recursive)?;
     check_keys(&mut command, &mut options)?;
     check_route(&options)?;
+    check_passphrase(&command, &options)?;
     check_scope(&command, &options, recursive)?;
     check_transfer_options(&command, &options)?;
     Ok(Invocation { command, options })
@@ -476,6 +477,50 @@ fn check_route(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+fn check_passphrase(command: &Command, options: &Options) -> Result<(), String> {
+    let keygen = matches!(command, Command::KeyGen(_));
+    let other_sign_in = options.agent || options.password_env.is_some();
+    if options.passphrase_env.is_none() || options.key.is_some() || keygen {
+        return Ok(());
+    }
+    if other_sign_in || !names_a_site(command) {
+        return Err(
+            "--passphrase-env only works with --key, keygen or a site that signs in with a key file"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn names_a_site(command: &Command) -> bool {
+    let site = |target: &Target| matches!(target, Target::Site(_));
+    match command {
+        Command::List(target)
+        | Command::Stat(target)
+        | Command::MakeDirectory(target)
+        | Command::Remove { target, .. }
+        | Command::Chmod { target, .. }
+        | Command::Find { target, .. }
+        | Command::Rename { target, .. }
+        | Command::CopyId { target, .. }
+        | Command::Watch { remote: target, .. } => site(target),
+        Command::Copy { from, to, .. }
+        | Command::Move { from, to }
+        | Command::Compare {
+            left: from,
+            right: to,
+            ..
+        }
+        | Command::Sync { from, to, .. } => site(from) || site(to),
+        Command::Help
+        | Command::Version
+        | Command::Sites
+        | Command::ExportSites(_)
+        | Command::ImportSites(_)
+        | Command::KeyGen(_) => false,
+    }
+}
+
 fn unsupported_option(argument: &str) -> String {
     let name = argument.split('=').next().unwrap_or_default();
     if SECRET_OPTIONS.contains(&name) {
@@ -757,7 +802,8 @@ the terminal; without --key, --agent or --password-env all of the server's
 questions are asked there. --password-env answers the 'Password:' question
 once per attempt, also when the server starts over after a wrong code.
 Saved sites are targets too: site://<name>/path (encode / in group/name as %2F).
-They use the saved password or passphrase unless you pass --password-env or --key.
+They use the saved password or passphrase unless you pass --password-env, --key
+or, for a site that signs in with a key file, --passphrase-env.
 
 Options:
   --key <file>              Sign in with this private key file (copy-id: the
@@ -765,6 +811,7 @@ Options:
   --agent                   Sign in with the keys of the running SSH agent (SSH;
                             Windows: OpenSSH agent or Pageant, else SSH_AUTH_SOCK)
   --passphrase-env <name>   Read the key passphrase from this environment variable
+                            (with --key, keygen or a site with a key file)
   --password-env <name>     Read the password from this environment variable
                             (alias --from-password-env)
   --to-password-env <name>  get, put, cp, compare and sync: read the password of
@@ -937,6 +984,52 @@ mod tests {
         assert!(run(&["ls", "x", "--agent", "--key", "id"]).is_err());
         assert!(run(&["ls", "x", "--key", "id", "--password-env", "PASS"]).is_err());
         assert!(run(&["ls", "sftp://host/x"]).is_err());
+    }
+
+    #[test]
+    fn key_passphrases_need_a_key() {
+        let refused = "--passphrase-env only works with --key, keygen or a site that signs in with a key file";
+        for arguments in [
+            &["ls", "sftp://demo@host/", "--passphrase-env", "P"][..],
+            &["get", "sftp://demo@host/a", "a", "--passphrase-env", "P"],
+            &["ls", "site://Web", "--passphrase-env", "P", "--agent"],
+            &[
+                "ls",
+                "site://Web",
+                "--passphrase-env",
+                "P",
+                "--password-env",
+                "Q",
+            ],
+        ] {
+            assert_eq!(
+                run(arguments).map(|_| ()),
+                Err(refused.to_string()),
+                "{arguments:?}"
+            );
+        }
+        for arguments in [
+            &["ls", "site://Web", "--passphrase-env", "P"][..],
+            &["get", "site://Web/a", "a", "--passphrase-env", "P"],
+            &[
+                "cp",
+                "sftp://demo@host/a",
+                "site://Web/a",
+                "--passphrase-env",
+                "P",
+            ],
+            &[
+                "ls",
+                "sftp://demo@host/",
+                "--key",
+                "id",
+                "--passphrase-env",
+                "P",
+            ],
+            &["keygen", "id", "--passphrase-env", "P"],
+        ] {
+            assert!(run(arguments).is_ok(), "{arguments:?}");
+        }
     }
 
     #[test]

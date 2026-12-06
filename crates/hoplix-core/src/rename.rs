@@ -368,7 +368,14 @@ fn find_wildcard(
     from: usize,
     case_sensitive: bool,
 ) -> Option<(usize, usize)> {
-    (from..=text.len()).find_map(|start| {
+    // A leading `*` absorbs any prefix, so a match at a later start is also a
+    // match from `from` with the same end; checking later starts only costs time.
+    let last_start = if pattern.first() == Some(&'*') {
+        from.min(text.len())
+    } else {
+        text.len()
+    };
+    (from..=last_start).find_map(|start| {
         (start..=text.len())
             .rev()
             .find(|&end| wildcard::matches(pattern, &text[start..end], case_sensitive))
@@ -871,6 +878,41 @@ mod tests {
         assert_eq!(replace("x (1) y (2)", "(?)", "", false, false), "x  y ");
         assert_eq!(replace("abc", "*", "z", false, false), "z");
         assert_eq!(replace("", "*", "z", false, false), "z");
+        assert_eq!(replace("a (1) b (1)", "* (1)", "", false, false), "");
+        assert_eq!(replace("a (1) b (1)", "* (1)", "", false, true), "");
+        assert_eq!(replace("a (1) b", "* (1)", "", false, false), " b");
+        assert_eq!(replace("abc", "*c", "x", false, false), "x");
+        assert_eq!(replace("ABC", "*b", "x", false, false), "xC");
+        assert_eq!(replace("ABC", "*b", "x", true, false), "ABC");
+        assert_eq!(replace("photo.jpg", "* (1)", "", false, false), "photo.jpg");
+        assert_eq!(replace("photo.jpg", "*?x", "", false, false), "photo.jpg");
+    }
+
+    #[test]
+    fn leading_star_search_finds_the_same_matches_as_checking_every_start() {
+        fn every_start(text: &[char], pattern: &[char], from: usize) -> Option<(usize, usize)> {
+            (from..=text.len()).find_map(|start| {
+                (start..=text.len())
+                    .rev()
+                    .find(|&end| wildcard::matches(pattern, &text[start..end], false))
+                    .map(|end| (start, end))
+            })
+        }
+        let texts = ["", "a", "abc", "a (1) b (1)", "IMG_0001 (2).jpg", "xyxyx"];
+        let patterns = ["*", "**", "*a", "*b*", "* (?)", "*(1)", "*y?", "*z", "*?"];
+        for text in texts {
+            let text: Vec<char> = text.chars().collect();
+            for pattern in patterns {
+                let pattern: Vec<char> = pattern.chars().collect();
+                for from in 0..=text.len() {
+                    assert_eq!(
+                        find_wildcard(&text, &pattern, from, false),
+                        every_start(&text, &pattern, from),
+                        "{pattern:?} in {text:?} from {from}"
+                    );
+                }
+            }
+        }
     }
 
     // Case

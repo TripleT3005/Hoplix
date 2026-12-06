@@ -5,6 +5,7 @@ use hoplix_core::{
 use iced::widget::{combo_box, text_editor};
 
 use crate::connect_form::{ConnectForm, Field, FormError};
+use crate::format::clean_path;
 
 // Types
 
@@ -296,14 +297,9 @@ impl SiteForm {
             port: params.port,
             username: params.username,
             auth: self.connection.site_auth(),
-            key_path: self
-                .connection
-                .key_path
-                .trim()
-                .trim_matches('"')
-                .to_string(),
+            key_path: clean_path(&self.connection.key_path).to_string(),
             remote_path: self.remote_path.trim().to_string(),
-            local_path: self.local_path.trim().trim_matches('"').to_string(),
+            local_path: clean_path(&self.local_path).to_string(),
             notes: notes.trim_end().to_string(),
             save_secrets: self.connection.save_password && self.connection.uses_secret(),
             options,
