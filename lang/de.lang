@@ -388,7 +388,7 @@ error.wrong_master_password = Das Master-Passwort ist falsch.
 error.vault_locked = Die gespeicherten Passwörter sind gesperrt.
 error.secret_storage = Der Schlüsselbund des Systems ist nicht verfügbar: {detail}
 error.checksum_mismatch = Die Prüfsumme der Kopie stimmt nicht mit dem Original überein: {detail}
-error.insufficient_storage = Der Server hat die Datei abgelehnt: Sie ist zu groß oder es ist nicht genug Platz frei: {detail}
+error.insufficient_storage = Die Datei passt nicht: Sie ist zu groß oder es ist nicht genug Platz frei: {detail}
 error.invalid_name = Übersprungen, der Name ist hier nicht erlaubt: {detail}
 
 # Transfers
