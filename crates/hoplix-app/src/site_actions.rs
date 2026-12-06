@@ -750,6 +750,9 @@ impl Hoplix {
     }
 
     pub(crate) fn connect_site(&mut self, id: &str) -> Task<Message> {
+        if self.connect_form.connecting {
+            return Task::none();
+        }
         let Some(site) = self.sites.get(id).cloned() else {
             return Task::none();
         };
@@ -966,9 +969,10 @@ impl Hoplix {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connect_form::Field;
     use crate::settings::Settings;
     use crate::ui_tests::test_password;
-    use hoplix_core::{SiteList, Vault};
+    use hoplix_core::{Protocol, SiteList, Vault};
     use std::path::PathBuf;
 
     fn temporary_directory(name: &str) -> PathBuf {
@@ -1142,6 +1146,25 @@ mod tests {
         assert_eq!(app.connect_form.site.as_deref(), Some(id.as_str()));
         assert_eq!(app.connect_form.host, "files.example.test");
         assert!(!app.connect_form.connecting);
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn a_running_connection_keeps_its_form() {
+        let directory = temporary_directory("busy");
+        let mut app = app(&directory);
+        app.sites.upsert(site("Web", ""));
+        let id = app.sites.sites[0].id.clone();
+        app.connect_form.host = "first.example.test".to_string();
+        app.connect_form.connecting = true;
+        let _ = app.update(Message::SiteConnect(id));
+        let _ = app.update(Message::ConnectField(Field::Protocol(Protocol::Ftp)));
+        let _ = app.update(Message::ConnectSubmitted);
+        assert_eq!(app.connect_form.site, None);
+        assert_eq!(app.connect_form.host, "first.example.test");
+        assert_eq!(app.connect_form.protocol, Protocol::default());
+        let _ = app.update(Message::ConnectField(Field::ToggleAdvanced));
+        assert!(app.connect_form.advanced_open);
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 

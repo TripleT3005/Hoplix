@@ -30,6 +30,14 @@ pub enum TransferSetting {
 
 impl Hoplix {
     pub(crate) fn update_transfer_setting(&mut self, setting: TransferSetting) {
+        let typed = matches!(
+            setting,
+            TransferSetting::DownloadLimit(_) | TransferSetting::UploadLimit(_)
+        );
+        let stored = matches!(
+            setting,
+            TransferSetting::RestoreTransfers(_) | TransferSetting::HistoryLimit(_)
+        );
         let settings = &mut self.settings;
         let direction =
             |limit: Option<usize>| limit.map(|count| count.clamp(1, MAX_PARALLEL_TRANSFERS));
@@ -64,8 +72,16 @@ impl Hoplix {
             }
         }
         self.apply_transfer_settings();
-        self.apply_store_settings();
-        self.save_settings();
+        if stored {
+            self.apply_store_settings();
+        }
+        // The limit fields change with every keystroke; they are saved on Enter or when
+        // leaving the settings page, like the editor field.
+        if typed {
+            self.settings_unsaved = true;
+        } else {
+            self.save_settings();
+        }
     }
 
     pub(crate) fn apply_transfer_settings(&self) {

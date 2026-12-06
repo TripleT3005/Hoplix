@@ -1,10 +1,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use hoplix_core::{JobOptions, TransferRequest};
+use hoplix_core::Location;
 use iced::window;
 
 use crate::app::{Hoplix, Message, Pane, TabId};
+use crate::queue_store::Endpoints;
 use crate::transfers::{Direction, DropTarget, TransferTarget, same_file_system};
 
 // Types
@@ -119,32 +120,17 @@ impl Hoplix {
         } else {
             Direction::Copy
         };
-        let site_limits = self.site_limits(&[tab]);
-        let target = Arc::clone(&tab.file_system);
-        let directory = tab.path.clone();
-        let job = self.transfers.add_with(
-            TransferRequest {
-                source,
-                source_path,
-                target: Arc::clone(&target),
-                target_directory: directory.clone(),
-                target_name: None,
-            },
-            JobOptions {
-                keep_modified: true,
-                site_limits: site_limits.clone(),
-                ..JobOptions::default()
-            },
-        );
-        self.transfer_targets.insert(
-            job,
-            TransferTarget {
-                file_system: target,
-                directory,
-                direction,
-                site_limits,
-            },
-        );
+        let target = TransferTarget {
+            file_system: Arc::clone(&tab.file_system),
+            directory: tab.path.clone(),
+            direction,
+            site_limits: self.site_limits(&[tab]),
+        };
+        let endpoints = self.location_of(tab).map(|target| Endpoints {
+            source: Location::Local,
+            target,
+        });
+        self.queue_transfer(source, source_path, target, endpoints);
         self.transfer_panel_open = true;
         Ok(())
     }

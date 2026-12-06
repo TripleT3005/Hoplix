@@ -463,9 +463,9 @@ impl Hoplix {
         };
         let path = dialog.private_path();
         let comment = dialog.comment.trim().to_string();
-        let passphrase =
-            Some(std::mem::take(&mut dialog.passphrase)).filter(|text| !text.is_empty());
-        dialog.confirm.clear();
+        // The fields keep the passphrase until the key exists, so a retry after an error
+        // cannot silently create an unprotected key.
+        let passphrase = Some(dialog.passphrase.clone()).filter(|text| !text.is_empty());
         let overwrite = dialog.overwrite;
         dialog.busy = true;
         dialog.error = None;
@@ -488,6 +488,8 @@ impl Hoplix {
         dialog.busy = false;
         match result {
             Ok(generated) => {
+                dialog.passphrase.clear();
+                dialog.confirm.clear();
                 let target = dialog.target;
                 let private = generated.private_path.to_string_lossy().into_owned();
                 dialog.generated = Some(generated);

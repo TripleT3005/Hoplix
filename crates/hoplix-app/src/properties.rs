@@ -252,13 +252,15 @@ impl Hoplix {
             self.stop_properties_task();
             return Task::none();
         };
-        dialog.applying = true;
-        dialog.error = None;
         let path = dialog.path.clone();
         let tab = dialog.tab;
         let Some(file_system) = self.tab_by_id(tab).map(|tab| Arc::clone(&tab.file_system)) else {
             return Task::none();
         };
+        if let Some(Dialog::Properties(dialog)) = &mut self.dialog {
+            dialog.applying = true;
+            dialog.error = None;
+        }
         Task::perform(
             async move { set_permissions_with(file_system, &path, change).await },
             |result| Message::Properties(PropertiesMessage::Applied(result)),
@@ -309,6 +311,20 @@ mod tests {
         let mut app = app_with_dialog();
         let _ = app.update_properties(PropertiesMessage::CountSize);
         assert_eq!(size(&app), Some(SizeState::Idle));
+    }
+
+    #[test]
+    fn applying_without_the_tab_does_not_stick() {
+        let mut app = app_with_dialog();
+        if let Some(Dialog::Properties(dialog)) = &mut app.dialog {
+            dialog.can_change = true;
+            dialog.mode = "755".to_string();
+        }
+        let _ = app.confirm_properties();
+        assert!(matches!(
+            &app.dialog,
+            Some(Dialog::Properties(dialog)) if !dialog.applying
+        ));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::IsTerminal;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -153,9 +154,10 @@ pub(crate) async fn wait_for(
     retries: u32,
 ) -> Result<(), String> {
     let interactive = std::io::stderr().is_terminal();
-    let mut finished: Vec<JobId> = Vec::new();
+    let all: HashSet<JobId> = jobs.iter().copied().collect();
+    let mut pending = all.clone();
     let mut failures = Vec::new();
-    while finished.len() < jobs.len() {
+    while !pending.is_empty() {
         let Some(event) = events.recv().await else {
             return Err("the transfer stopped unexpectedly".to_string());
         };
@@ -165,23 +167,25 @@ pub(crate) async fn wait_for(
                 job,
                 path,
                 verification,
-            } if jobs.contains(&job) => {
+            } if all.contains(&job) => {
                 report_verification(&path, verification, interactive);
                 continue;
             }
             _ => continue,
         };
-        if !jobs.contains(&job.id) || finished.contains(&job.id) {
+        if !pending.contains(&job.id) {
             continue;
         }
         match &job.status {
-            JobStatus::Completed => finished.push(job.id),
+            JobStatus::Completed => {
+                pending.remove(&job.id);
+            }
             JobStatus::Failed(error) => {
-                finished.push(job.id);
+                pending.remove(&job.id);
                 failures.push(format!("{}: {}", job.source_path, describe(error.clone())));
             }
             JobStatus::Cancelled => {
-                finished.push(job.id);
+                pending.remove(&job.id);
                 failures.push(format!("{}: cancelled", job.source_path));
             }
             JobStatus::Retrying(attempt) => {
@@ -190,7 +194,11 @@ pub(crate) async fn wait_for(
             _ => {}
         }
         if interactive {
-            eprint!("\r\x1b[2K{}/{} file(s)", finished.len(), jobs.len());
+            eprint!(
+                "\r\x1b[2K{}/{} file(s)",
+                all.len() - pending.len(),
+                all.len()
+            );
         }
     }
     if interactive {

@@ -15,6 +15,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Comparing and synchronising large folders is faster: the sync dialog stays responsive with many files, and transfers of many small files take less work to show their progress.
 - The transfer history stays smooth with thousands of entries: like the file list, it only builds the rows in view.
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` no longer need the Visual C++ Redistributable, because the C runtime is now built in.
+- `hoplix-cli sync` with many thousand files spends less time keeping track of the finished files.
 
 #### Removed
 
@@ -51,9 +52,17 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Exporting the transfer history no longer leaves a cut-off file behind when writing fails.
 - S3: a certificate you had trusted could be missed when another server with the same port had been trusted later, and a certificate trusted for a look-alike host name such as `evil-s3.example.com` could count for `s3.example.com`. Only the server itself and its subdomains (buckets) match now.
 - Adding a key to `authorized_keys` over WebDAV or S3 rewrites the whole file. If the transfer broke off, the other keys in it could be lost. Hoplix now saves a copy as `authorized_keys.hoplix-backup` first, removes it once the new file has been checked, and names it in the error otherwise.
-- Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, and `hoplix-cli sync` reports it and ends with exit code 1.
+- Comparing and synchronising folders no longer stops when a subfolder cannot be read for lack of permission. The folder is marked “folder cannot be read”, left alone by the synchronisation (nothing in it is copied or deleted) and listed as skipped; `hoplix-cli compare` shows it as `unreadable`, `hoplix-cli sync` reports it, and both end with exit code 1.
 - `hoplix-cli watch`: stopping with Ctrl+C while uploads were still running ended silently as if everything had been uploaded. The unfinished files are now listed, and the command ends with an error.
 - `hoplix-cli` without `--key`, `--agent` or `--password-env`: SSH servers that only accept passwords (no keyboard-interactive sign-in) got an empty password and refused the connection. The command now asks for the password on the terminal.
+- Changing a transfer setting no longer rewrites the whole transfer history, and the download and upload limits are no longer saved on every key press, but with Enter, when you leave the settings or when Hoplix closes.
+- Files dropped onto Hoplix from outside are now restored with the other unfinished transfers after a restart.
+- Keep server folder up to date: an upload you cancel in the queue is no longer counted as failed and no longer reported with the English error “cancelled”.
+- If generating an SSH key with a passphrase failed, for example because the folder could not be written, the passphrase fields were emptied, so a second click created a key without a passphrase. The passphrase now stays until the key exists.
+- Starting a connection while another one was still being established, for example with a double click on a site, mixed up both: the tab, the recent connections and saved passwords could belong to the wrong site. Hoplix now finishes the running connection first, and the choices in the connect form no longer change while connecting.
+- Properties: “Apply” no longer stays busy when the tab of the file is gone.
+- `hoplix-cli watch` kept every finished upload in memory, so a watch running for days used more and more memory and got slower with each upload.
+- `hoplix-cli`: an IPv6 address without square brackets (for example `sftp://demo@fe80::1/`) was silently split at its last colon and led to a confusing connection error on a wrong port. It is now rejected with a hint to write it as `[fe80::1]:port`.
 
 #### Security
 
@@ -74,6 +83,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Vergleichen und Synchronisieren großer Ordner geht schneller: Der Synchronisieren-Dialog bleibt auch bei vielen Dateien flüssig, und Übertragungen vieler kleiner Dateien brauchen weniger Aufwand für die Fortschrittsanzeige.
 - Der Übertragungsverlauf bleibt auch mit Tausenden Einträgen flüssig: Wie die Dateiliste baut er nur die sichtbaren Zeilen auf.
 - Unter Windows brauchen `hoplix.exe` und `hoplix-cli.exe` das Visual C++ Redistributable nicht mehr, weil die C-Laufzeit jetzt eingebaut ist.
+- `hoplix-cli sync` braucht bei vielen Tausend Dateien weniger Zeit, um die fertigen Dateien mitzuzählen.
 
 #### Entfernt
 
@@ -110,9 +120,17 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Der Export des Übertragungsverlaufs hinterlässt keine abgeschnittene Datei mehr, wenn das Schreiben fehlschlägt.
 - S3: Ein vertrautes Zertifikat konnte übersehen werden, wenn später ein anderer Server mit demselben Port vertraut wurde, und ein Zertifikat für einen ähnlichen Hostnamen wie `evil-s3.example.com` konnte für `s3.example.com` gelten. Jetzt passen nur der Server selbst und seine Subdomains (Buckets).
 - Beim Hinzufügen eines Schlüssels zu `authorized_keys` über WebDAV oder S3 wird die ganze Datei neu geschrieben. Brach die Übertragung ab, konnten die übrigen Schlüssel darin verloren gehen. Hoplix legt jetzt vorher eine Kopie als `authorized_keys.hoplix-backup` an, entfernt sie, sobald die neue Datei geprüft ist, und nennt sie sonst in der Fehlermeldung.
-- Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn und endet mit Exit-Code 1.
+- Vergleichen und Synchronisieren von Ordnern bricht nicht mehr ab, wenn ein Unterordner mangels Berechtigung nicht lesbar ist. Der Ordner wird als „Ordner nicht lesbar“ markiert, beim Synchronisieren ausgelassen (darin wird nichts kopiert oder gelöscht) und als übersprungen gezählt; `hoplix-cli compare` zeigt ihn als `unreadable`, `hoplix-cli sync` meldet ihn, und beide enden mit Exit-Code 1.
 - `hoplix-cli watch`: Wurde mit Strg+C beendet, während noch Uploads liefen, endete der Befehl ohne Hinweis, als wäre alles hochgeladen. Die nicht fertigen Dateien werden jetzt aufgelistet, und der Befehl endet mit einem Fehler.
 - `hoplix-cli` ohne `--key`, `--agent` oder `--password-env`: SSH-Server, die nur Passwörter annehmen (ohne Keyboard-Interactive-Anmeldung), bekamen ein leeres Passwort und lehnten die Verbindung ab. Der Befehl fragt jetzt im Terminal nach dem Passwort.
+- Das Ändern einer Übertragungs-Einstellung schreibt nicht mehr den ganzen Übertragungsverlauf neu, und Download- und Upload-Limit werden nicht mehr bei jedem Tastendruck gespeichert, sondern mit Enter, beim Verlassen der Einstellungen oder beim Schließen von Hoplix.
+- Von außen auf Hoplix gezogene Dateien werden nach einem Neustart mit den anderen unfertigen Übertragungen wiederhergestellt.
+- Server-Ordner aktuell halten: Ein Upload, den du in der Warteschlange abbrichst, zählt nicht mehr als fehlgeschlagen und wird nicht mehr mit dem englischen Fehler „cancelled“ gemeldet.
+- Schlug das Erzeugen eines SSH-Schlüssels mit Passphrase fehl, etwa weil der Ordner nicht beschreibbar war, wurden die Passphrase-Felder geleert, und ein zweiter Klick erzeugte einen Schlüssel ohne Passphrase. Die Passphrase bleibt jetzt stehen, bis der Schlüssel erzeugt ist.
+- Wurde eine Verbindung gestartet, während eine andere noch aufgebaut wurde, etwa per Doppelklick auf einen Server, vermischte Hoplix beide: Tab, letzte Verbindungen und gespeicherte Passwörter konnten zum falschen Server gehören. Hoplix baut jetzt erst die laufende Verbindung zu Ende auf, und die Auswahllisten im Verbindungsformular ändern sich währenddessen nicht mehr.
+- Eigenschaften: „Übernehmen“ bleibt nicht mehr hängen, wenn der Tab der Datei geschlossen wurde.
+- `hoplix-cli watch` behielt jeden fertigen Upload im Speicher, sodass ein tagelang laufendes `watch` immer mehr Speicher brauchte und mit jedem Upload langsamer wurde.
+- `hoplix-cli`: Eine IPv6-Adresse ohne eckige Klammern (zum Beispiel `sftp://demo@fe80::1/`) wurde still am letzten Doppelpunkt zerlegt und führte zu einem unverständlichen Verbindungsfehler auf einem falschen Port. Sie wird jetzt mit dem Hinweis abgelehnt, sie als `[fe80::1]:port` zu schreiben.
 
 #### Sicherheit
 

@@ -66,7 +66,7 @@ S3-Ziele schreibst du als `s3://bucket/ordner/datei`; sie brauchen `--access-key
 
 ## compare und sync
 
-`compare <a> <b> [-r]` gibt pro Unterschied eine Zeile aus (`only-first`, `only-second`, `newer-first`, `newer-second`, `size`, `type`, `invalid-name`, `unreadable` für einen Unterordner, der sich nicht auflisten lässt) und eine Zusammenfassung. Ein nicht lesbarer Unterordner beendet den Vergleich nicht; `sync` lässt ihn aus, meldet ihn und endet mit Exit-Code 1. `sync <von> <nach> [-r]` kopiert neue und neuere Dateien aus `<von>`, sodass `<nach>` dazu passt, und legt `<nach>` samt fehlender übergeordneter Ordner an, wenn es fehlt; `--mirror` ersetzt auch Dateien, die in `<nach>` neuer sind, `--delete` löscht zusätzlich, was in `<von>` fehlt, `--dry-run` zeigt nur den Plan. Beide kennen `--size-only`, `--skip-hidden` und `--exclude <Muster>` (mehrfach).
+`compare <a> <b> [-r]` gibt pro Unterschied eine Zeile aus (`only-first`, `only-second`, `newer-first`, `newer-second`, `size`, `type`, `invalid-name`, `unreadable` für einen Unterordner, der sich nicht auflisten lässt) und eine Zusammenfassung. Ein nicht lesbarer Unterordner beendet den Vergleich nicht; `compare` endet nach der Ausgabe mit Exit-Code 1, `sync` lässt den Ordner aus, meldet ihn und endet ebenfalls mit Exit-Code 1. `sync <von> <nach> [-r]` kopiert neue und neuere Dateien aus `<von>`, sodass `<nach>` dazu passt, und legt `<nach>` samt fehlender übergeordneter Ordner an, wenn es fehlt; `--mirror` ersetzt auch Dateien, die in `<nach>` neuer sind, `--delete` löscht zusätzlich, was in `<von>` fehlt, `--dry-run` zeigt nur den Plan. Beide kennen `--size-only`, `--skip-hidden` und `--exclude <Muster>` (mehrfach).
 
 ## watch
 
