@@ -432,7 +432,9 @@ fn master_password<'a>(
         text_input(strings.get("master.password"), password)
             .id(INPUT_ID)
             .secure(true)
-            .on_input_maybe((!busy).then_some(Message::DialogInput))
+            .on_input_maybe(
+                (!busy).then_some(|text: String| Message::MasterPasswordInput(text.into()))
+            )
             .on_submit_maybe(submit.clone())
             .padding(8),
     ]
@@ -441,7 +443,9 @@ fn master_password<'a>(
         body = body.push(
             text_input(strings.get("master.confirm"), confirm)
                 .secure(true)
-                .on_input_maybe((!busy).then_some(Message::DialogConfirmInput))
+                .on_input_maybe(
+                    (!busy).then_some(|text: String| Message::MasterConfirmInput(text.into())),
+                )
                 .on_submit_maybe(submit)
                 .padding(8),
         );
@@ -473,10 +477,10 @@ fn prompt_body<'a>(app: &'a Hoplix, prompt: &'a PromptDialog) -> Element<'a, Mes
         }
     }
     for (index, field) in request.fields.iter().enumerate() {
-        let value = prompt.answers.get(index).map_or("", String::as_str);
+        let value = prompt.answers.get(index).map_or("", |answer| &**answer);
         let mut input = text_input(field.text.trim(), value)
             .secure(!field.echo)
-            .on_input(move |value| Message::Prompt(PromptMessage::Input(index, value)))
+            .on_input(move |value| Message::Prompt(PromptMessage::Input(index, value.into())))
             .on_submit(Message::DialogConfirmed)
             .padding(8);
         if index == 0 {

@@ -11,6 +11,7 @@ use iced::Task;
 
 use crate::app::{Dialog, Hoplix, MasterMode, Message, Page, Pane, SiteSelection, Tab};
 use crate::folder_chooser::ChooserTarget;
+use crate::secret_text::SecretText;
 use crate::session::TabOrigin;
 use crate::site_exchange::ExportDialog;
 use crate::site_form::SiteForm;
@@ -21,7 +22,7 @@ use crate::ui;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingAction {
     Connect { site: String, names: Vec<String> },
-    StoreSecrets(Vec<(String, String)>),
+    StoreSecrets(Vec<(String, SecretText)>),
     Export(Box<ExportDialog>),
     SwitchToKeyring,
     ChangePassword,
@@ -238,7 +239,9 @@ impl Hoplix {
                 self.save_sites();
                 self.forget_secrets(&removed)
             }
-            Dialog::MasterPassword { mode, password, .. } => self.run_master_dialog(mode, password),
+            Dialog::MasterPassword { mode, password, .. } => {
+                self.run_master_dialog(mode, password.into_inner())
+            }
             _ => Task::none(),
         }
     }
@@ -246,8 +249,8 @@ impl Hoplix {
     pub(crate) fn open_master_dialog(&mut self, mode: MasterMode) {
         self.dialog = Some(Dialog::MasterPassword {
             mode,
-            password: String::new(),
-            confirm: String::new(),
+            password: SecretText::default(),
+            confirm: SecretText::default(),
             error: None,
             busy: false,
         });
@@ -340,7 +343,12 @@ impl Hoplix {
     fn resume_pending(&mut self) -> Task<Message> {
         match self.pending.take() {
             Some(PendingAction::Connect { site, names }) => self.load_secrets(&site, names),
-            Some(PendingAction::StoreSecrets(secrets)) => self.store_secrets(secrets),
+            Some(PendingAction::StoreSecrets(secrets)) => self.store_secrets(
+                secrets
+                    .into_iter()
+                    .map(|(name, secret)| (name, secret.into_inner()))
+                    .collect(),
+            ),
             Some(PendingAction::Export(mut dialog)) => {
                 dialog.busy = false;
                 self.dialog = Some(Dialog::ExportSites(dialog));
@@ -470,10 +478,10 @@ impl Hoplix {
 
     fn queue_vault_secret(&mut self, name: String, secret: String) -> Task<Message> {
         if let Some(PendingAction::StoreSecrets(secrets)) = &mut self.pending {
-            secrets.push((name, secret));
+            secrets.push((name, secret.into()));
             return Task::none();
         }
-        self.request_vault(PendingAction::StoreSecrets(vec![(name, secret)]))
+        self.request_vault(PendingAction::StoreSecrets(vec![(name, secret.into())]))
     }
 
     fn load_secrets(&mut self, site: &str, names: Vec<String>) -> Task<Message> {
@@ -485,7 +493,7 @@ impl Hoplix {
                     let mut found = Vec::new();
                     for name in names {
                         let secret = keyring.get(&name).await?;
-                        found.push((name, secret));
+                        found.push((name, secret.map(SecretText::from)));
                     }
                     Ok(found)
                 },
@@ -495,7 +503,11 @@ impl Hoplix {
                 Some(vault) => {
                     let result = names
                         .into_iter()
-                        .map(|name| vault.get(&name).map(|secret| (name, secret)))
+                        .map(|name| {
+                            vault
+                                .get(&name)
+                                .map(|secret| (name, secret.map(SecretText::from)))
+                        })
                         .collect();
                     self.finish_secret_load(&id, result)
                 }
@@ -515,7 +527,7 @@ impl Hoplix {
     fn finish_secret_load(
         &mut self,
         id: &str,
-        result: Result<Vec<(String, Option<String>)>, Error>,
+        result: Result<Vec<(String, Option<SecretText>)>, Error>,
     ) -> Task<Message> {
         if let Ok(secrets) = &result {
             let absent: Vec<String> = secrets
@@ -532,7 +544,7 @@ impl Hoplix {
             Ok(secrets) => {
                 let form = &mut self.connect_form;
                 for (name, secret) in secrets {
-                    let Some(secret) = secret else {
+                    let Some(secret) = secret.map(SecretText::into_inner) else {
                         continue;
                     };
                     match SecretSlot::parse(&name) {
@@ -1302,8 +1314,8 @@ mod tests {
         assert_eq!(
             app.pending,
             Some(PendingAction::StoreSecrets(vec![
-                (secret_name(&first.id), secrets[0].clone()),
-                (secret_name(&second.id), secrets[1].clone()),
+                (secret_name(&first.id), secrets[0].clone().into()),
+                (secret_name(&second.id), secrets[1].clone().into()),
             ]))
         );
         let vault = Vault::unlock(&directory, &master).expect("unlocked");
@@ -1330,12 +1342,29 @@ mod tests {
         let can = |app: &Hoplix| app.dialog.as_ref().is_some_and(Dialog::can_confirm);
         assert!(!can(&app));
         let chosen = test_password();
-        let _ = app.update(Message::DialogInput(chosen.clone()));
+        let _ = app.update(Message::MasterPasswordInput(chosen.clone().into()));
         assert!(!can(&app));
-        let _ = app.update(Message::DialogConfirmInput(test_password()));
+        let _ = app.update(Message::MasterConfirmInput(test_password().into()));
         assert!(!can(&app));
-        let _ = app.update(Message::DialogConfirmInput(chosen));
+        let _ = app.update(Message::MasterConfirmInput(chosen.clone().into()));
         assert!(can(&app));
+        let dialog = format!("{:?}", app.dialog);
+        let pending = format!(
+            "{:?}",
+            PendingAction::StoreSecrets(vec![("site/a".to_string(), chosen.clone().into())])
+        );
+        let message = format!("{:?}", Message::MasterConfirmInput(chosen.clone().into()));
+        let loaded = format!(
+            "{:?}",
+            Message::SecretsLoaded(
+                "site".to_string(),
+                Ok(vec![("site/a".to_string(), Some(chosen.clone().into()))]),
+            )
+        );
+        for output in [dialog, pending, message, loaded] {
+            assert!(output.contains("***"), "{output}");
+            assert!(!output.contains(&chosen), "{output}");
+        }
         let _ = app.update(Message::DialogCancelled);
         assert_eq!(app.dialog, None);
         assert_eq!(app.secret_backend, SecretBackend::Keyring);

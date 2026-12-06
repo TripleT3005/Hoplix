@@ -10,6 +10,7 @@ use iced::futures::{SinkExt, StreamExt};
 use iced::{Subscription, Task};
 
 use crate::app::{Dialog, Hoplix, Message};
+use crate::secret_text::SecretText;
 
 // Constants
 
@@ -28,14 +29,14 @@ pub struct PromptTicket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptDialog {
     pub request: PromptRequest,
-    pub answers: Vec<String>,
+    pub answers: Vec<SecretText>,
     ticket: PromptTicket,
 }
 
 #[derive(Debug, Clone)]
 pub enum PromptMessage {
     Requested(Box<PromptDialog>),
-    Input(usize, String),
+    Input(usize, SecretText),
 }
 
 #[derive(Debug, Default)]
@@ -83,7 +84,7 @@ impl PromptDialog {
     #[cfg(test)]
     pub fn new(request: PromptRequest) -> (Self, oneshot::Receiver<Option<Vec<String>>>) {
         let (reply, answer) = oneshot::channel();
-        let answers = vec![String::new(); request.fields.len()];
+        let answers = vec![SecretText::default(); request.fields.len()];
         let dialog = Self {
             request,
             answers,
@@ -93,7 +94,7 @@ impl PromptDialog {
     }
 
     fn from_reply(request: PromptRequest, reply: Reply) -> Self {
-        let answers = vec![String::new(); request.fields.len()];
+        let answers = vec![SecretText::default(); request.fields.len()];
         Self {
             request,
             answers,
@@ -199,7 +200,7 @@ impl Hoplix {
         let PromptDialog {
             answers, ticket, ..
         } = *dialog;
-        ticket.send(confirmed.then_some(answers));
+        ticket.send(confirmed.then(|| answers.into_iter().map(SecretText::into_inner).collect()));
         self.show_next_prompt()
     }
 }
@@ -247,12 +248,22 @@ mod tests {
                     panic!("no prompt arrived");
                 };
                 assert_eq!(dialog.request, request());
-                assert_eq!(dialog.answers, [String::new()]);
+                assert_eq!(dialog.answers, [SecretText::default()]);
                 dialog.ticket.send(Some(vec!["42".to_string()]));
             };
             iced::futures::join!(asking, replying).0
         });
         assert_eq!(answered, Some(vec!["42".to_string()]));
+    }
+
+    #[test]
+    fn debug_output_hides_the_answers() {
+        let (mut dialog, _answer) = PromptDialog::new(request());
+        dialog.answers[0] = SecretText::from("one-time-code-4711");
+        let input = PromptMessage::Input(0, SecretText::from("one-time-code-4711"));
+        for output in [format!("{dialog:?}"), format!("{input:?}")] {
+            assert!(!output.contains("4711"), "{output}");
+        }
     }
 
     #[test]
