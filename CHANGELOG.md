@@ -101,6 +101,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - A path in quotes pasted into the path field above the file list, such as one from “Copy as path” in Windows Explorer, now opens the folder instead of showing an error.
 - FTP and FTPS: after stopping a search or the counting of a folder size, the tab could report errors such as “/: 250 ok”, and the result of one action could be taken for the next, for example a deletion reported as done. The same could happen when a server answered a check too late. Hoplix now connects again after an interrupted command.
 - `hoplix-cli` now also shows control characters such as ESC only as escapes (`\u{1b}`), and leaves out bidirectional formatting characters, in the names of jump hosts, proxies and servers in error messages and sign-in questions, in the names and groups of saved sites in error messages, and in the file names that `watch` reports. Before, a crafted name in an imported site list or a file in a watched folder could still rewrite output in the terminal, change the window title or, in some terminals, fill the clipboard.
+- A password saved with a new site is no longer lost when the first master password is set afterwards, as in portable Hoplix. Before, the site was saved without its password, and connecting asked for it again.
 
 #### Security
 
@@ -213,6 +214,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Ein in die Pfadzeile über der Dateiliste eingefügter Pfad in Anführungszeichen, etwa aus „Als Pfad kopieren“ im Windows-Explorer, öffnet jetzt den Ordner, statt einen Fehler zu melden.
 - FTP und FTPS: Nach dem Stoppen einer Suche oder der Zählung einer Ordnergröße konnte der Tab Fehler wie „/: 250 ok“ melden, und das Ergebnis einer Aktion konnte der nächsten zugeordnet werden, etwa ein Löschen als erledigt gemeldet. Dasselbe konnte passieren, wenn ein Server eine Prüfung zu spät beantwortete. Hoplix verbindet sich nach einem unterbrochenen Befehl jetzt neu.
 - `hoplix-cli` zeigt Steuerzeichen wie ESC jetzt auch in den Namen von Jump-Hosts, Proxys und Servern in Fehlermeldungen und Anmeldeabfragen, in Namen und Gruppen gespeicherter Server in Fehlermeldungen und in den Dateinamen, die `watch` meldet, nur als Escape (`\u{1b}`) und lässt Zeichen zur Steuerung der Schreibrichtung weg. Bisher konnte ein präparierter Name in einer importierten Serverliste oder eine Datei in einem beobachteten Ordner weiterhin Ausgaben im Terminal überschreiben, den Fenstertitel ändern oder in manchen Terminals die Zwischenablage füllen.
+- Ein mit einem neuen Server gespeichertes Passwort geht nicht mehr verloren, wenn danach das erste Master-Passwort festgelegt wird, wie im portablen Hoplix. Bisher wurde der Server ohne sein Passwort gespeichert, und beim Verbinden wurde erneut danach gefragt.
 
 #### Sicherheit
 
