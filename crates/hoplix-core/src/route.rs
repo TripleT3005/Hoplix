@@ -5,7 +5,6 @@ use crate::connection::{
 };
 use crate::keyboard_interactive::SharedPrompter;
 use crate::proxy::Proxy;
-use crate::scp::ScpFileSystem;
 use crate::{
     ConnectionOptions, Error, ErrorKind, FileSystem, FtpFileSystem, Result, S3FileSystem,
     SftpFileSystem, TrustStore, WebDavFileSystem,
@@ -78,7 +77,7 @@ fn ssh_label(username: &str, host: &str, port: u16) -> String {
 // Routes
 
 impl Route {
-    pub const SSH_ONLY: &str = "jump hosts and SSH relays only work with SFTP and SCP";
+    pub const SSH_ONLY: &str = "jump hosts and SSH relays only work with SFTP";
 
     pub fn is_direct(&self) -> bool {
         self.proxy.is_none() && !self.uses_ssh()
@@ -140,19 +139,6 @@ pub async fn connect_via_approving(
     match params.protocol {
         Protocol::Sftp => {
             let file_system = SftpFileSystem::connect_prompting(
-                params,
-                route,
-                options,
-                &trust_store.known_hosts,
-                trusted,
-                prompter,
-                approver,
-            )
-            .await?;
-            Ok(Arc::new(file_system))
-        }
-        Protocol::Scp => {
-            let file_system = ScpFileSystem::connect_prompting(
                 params,
                 route,
                 options,

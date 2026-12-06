@@ -442,7 +442,7 @@ fn check_keys(command: &mut Command, options: &mut Options) -> Result<(), String
             match target {
                 Target::Remote(remote) if remote.protocol.uses_ssh() => {}
                 Target::Site(_) => {}
-                _ => return Err("copy-id needs an sftp://, scp:// or site:// target".to_string()),
+                _ => return Err("copy-id needs an sftp:// or site:// target".to_string()),
             }
         }
         _ => {}
@@ -852,7 +852,7 @@ Commands:
                           <file>.pub; existing files are only replaced with
                           --overwrite
   copy-id --key <file.pub> <target>
-                          Sign in to an sftp://, scp:// or site:// target once
+                          Sign in to an sftp:// or site:// target once
                           (--password-env, --agent or the saved password) and add
                           the public key to ~/.ssh/authorized_keys; other lines
                           stay, a key that is already there is not added again
@@ -865,7 +865,6 @@ ftps:// (FTPS with implicit TLS), dav:// (WebDAV over unencrypted HTTP) and
 davs:// (WebDAV over HTTPS); for WebDAV the path is the full server path, e.g.
 davs://user@host/remote.php/dav/files/user/Documents. FTP URLs without a user
 sign in anonymously. WebDAV uploads cannot be resumed and start again.
-scp:// is SSH without resume and needs a POSIX shell and GNU ls on the server.
 When an SSH server asks for more, such as a one-time code, hoplix-cli asks on
 the terminal; without --key, --agent or --password-env all of the server's
 questions are asked there. --password-env answers the 'Password:' question
@@ -898,7 +897,7 @@ Options:
 
 Jump host and proxy (they apply to all servers of the command and replace
 the jump host and proxy saved with a site):
-  --jump <user@host[:port]> Connect to the SFTP or SCP server through this SSH host
+  --jump <user@host[:port]> Connect to the SFTP server through this SSH host
   --jump-key <file>         Sign in to the jump host with this private key file
   --jump-passphrase-env <name>
                             Read the passphrase of --jump-key from this variable
@@ -935,8 +934,8 @@ S3:
 
 Transfers:
   --resume                  Continue interrupted files (existing smaller files are
-                            completed, equal ones skipped; SCP and WebDAV uploads
-                            copy smaller ones again); default: overwrite
+                            completed, equal ones skipped; WebDAV uploads copy
+                            smaller ones again); default: overwrite
   --skip-existing           Leave files that already exist untouched
   --keep-both               Store new files next to existing ones as name (1).ext
   --retries <n>             Retry a file this often when the connection drops
@@ -1900,7 +1899,7 @@ mod tests {
                 "--key",
                 "demo_key.pub",
                 "--agent",
-                "scp://demo@files"
+                "sftp://demo@files"
             ])
             .is_ok()
         );
