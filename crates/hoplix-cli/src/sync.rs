@@ -33,7 +33,7 @@ pub(crate) async fn folder(opened: &Opened) -> Result<SyncEndpoint, String> {
         .await
         .map_err(describe)?;
     if !entry.is_directory() {
-        return Err(format!("{} is not a folder", opened.path));
+        return Err(format!("{} is not a folder", shown_name(&opened.path)));
     }
     Ok(SyncEndpoint::new(
         Arc::clone(&opened.file_system),
@@ -77,13 +77,14 @@ pub(crate) async fn compare_folders(
     }
 }
 
-fn times_note(endpoint: &SyncEndpoint) -> String {
+pub(crate) fn times_note(endpoint: &SyncEndpoint) -> String {
     let name = endpoint
         .file_system
         .url(&endpoint.path)
         .unwrap_or_else(|| endpoint.path.clone());
     format!(
-        "{name} cannot keep modification times; files that are newer there are compared by size"
+        "{} cannot keep modification times; files that are newer there are compared by size",
+        shown_name(&name)
     )
 }
 

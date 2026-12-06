@@ -4,7 +4,7 @@ use std::path::Path;
 use hoplix_core::{
     ConnectionParams, Error, ErrorKind, ExportError, ExportFile, ExportScope, Keyring, Route,
     SecretBackend, Site, SiteExport, SiteList, Vault, config_dir, decrypt_export, encrypt_export,
-    jump_secret_name, proxy_secret_name, secret_name, unlock_vault, utc_date,
+    jump_secret_name, proxy_secret_name, secret_name, shown_name, unlock_vault, utc_date,
 };
 
 use crate::arguments::Options;
@@ -130,14 +130,8 @@ async fn saved_secrets(
 
 pub(crate) fn print_sites() -> Result<(), String> {
     let sites = load_sites()?;
-    let sorted = sites.sorted();
-    let width = sorted
-        .iter()
-        .map(|site| site.display_path().chars().count())
-        .max()
-        .unwrap_or(0);
-    for site in sorted {
-        println!("{:<width$}  {}", site.display_path(), site.address());
+    for line in site_lines(&sites.sorted()) {
+        println!("{line}");
     }
     if !sites.retired.is_empty() {
         eprintln!(
@@ -146,6 +140,23 @@ pub(crate) fn print_sites() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+fn site_lines(sites: &[&Site]) -> Vec<String> {
+    let names: Vec<String> = sites
+        .iter()
+        .map(|site| shown_name(&site.display_path()).into_owned())
+        .collect();
+    let width = names
+        .iter()
+        .map(|name| name.chars().count())
+        .max()
+        .unwrap_or(0);
+    names
+        .iter()
+        .zip(sites)
+        .map(|(name, site)| format!("{name:<width$}  {}", shown_name(&site.address())))
+        .collect()
 }
 
 pub(crate) async fn export_sites(file: &Path, options: &Options) -> Result<(), String> {
@@ -227,12 +238,11 @@ pub(crate) async fn import_sites(file: &Path, options: &Options) -> Result<(), S
             failures.push(describe(error));
         }
     }
-    let place = if summary.folder.is_empty() {
-        "the top level".to_string()
-    } else {
-        format!("the folder {}", summary.folder)
-    };
-    println!("{} site(s) imported into {place}", summary.sites);
+    println!(
+        "{} site(s) imported into {}",
+        summary.sites,
+        import_place(&summary.folder)
+    );
     if summary.skipped > 0 {
         eprintln!(
             "{} site(s) in the file use S3, which hoplix-cli no longer supports, and were not imported",
@@ -240,6 +250,14 @@ pub(crate) async fn import_sites(file: &Path, options: &Options) -> Result<(), S
         );
     }
     unsaved_passwords(summary.stored.len(), &failures)
+}
+
+fn import_place(folder: &str) -> String {
+    if folder.is_empty() {
+        "the top level".to_string()
+    } else {
+        format!("the folder {}", shown_name(folder))
+    }
 }
 
 fn unsaved_passwords(total: usize, failures: &[String]) -> Result<(), String> {
@@ -463,5 +481,31 @@ host = web.example.test
             unsaved_passwords(3, &["keyring locked".to_string(), "other".to_string()]),
             Err("2 of 3 password(s) could not be saved: keyring locked".to_string())
         );
+    }
+
+    #[test]
+    fn imported_names_are_listed_without_control_characters() {
+        let site = |folder: &str, name: &str, host: &str| Site {
+            name: name.to_string(),
+            folder: folder.to_string(),
+            protocol: hoplix_core::Protocol::Sftp,
+            host: host.to_string(),
+            port: 22,
+            ..Site::default()
+        };
+        let hostile = site("", "evil\u{1b}[2J", "files\u{7}.example.test");
+        let plain = site("Work", "Plain", "plain.example.test");
+        assert_eq!(
+            site_lines(&[&hostile, &plain]),
+            [
+                r"evil\u{1b}[2J  sftp://files\u{7}.example.test",
+                "Work/Plain     sftp://plain.example.test",
+            ]
+        );
+        assert_eq!(
+            import_place("Imported\u{9b}2K"),
+            r"the folder Imported\u{9b}2K"
+        );
+        assert_eq!(import_place(""), "the top level");
     }
 }
