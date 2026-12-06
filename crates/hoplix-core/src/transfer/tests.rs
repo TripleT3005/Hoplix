@@ -26,7 +26,11 @@ struct TestFileSystem {
     write_offsets: Mutex<Vec<u64>>,
     no_append: bool,
     announced: Mutex<Vec<(u64, Option<SystemTime>)>>,
+    stall: Option<&'static str>,
+    stalled: Notify,
 }
+
+struct StalledReader;
 
 struct TestReader {
     inner: Reader,
@@ -69,6 +73,16 @@ impl AsyncRead for TestReader {
     }
 }
 
+impl AsyncRead for StalledReader {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+        _buffer: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Poll::Pending
+    }
+}
+
 impl FileSystem for TestFileSystem {
     fn is_remote(&self) -> bool {
         self.remote
@@ -103,6 +117,13 @@ impl FileSystem for TestFileSystem {
     }
 
     fn open_read(&self, path: &str, offset: u64) -> BoxFuture<'_, Result<Reader>> {
+        if self.stall.is_some_and(|name| path.ends_with(name)) {
+            self.stalled.notify_one();
+            return Box::pin(async {
+                let reader: Reader = Box::new(StalledReader);
+                Ok(reader)
+            });
+        }
         let path = path.to_string();
         Box::pin(async move {
             let inner = LocalFileSystem.open_read(&path, offset).await?;
@@ -1617,25 +1638,34 @@ async fn paused_folder_jobs_report_their_checkpoint() {
     let source = directory.join("src");
     std::fs::create_dir_all(&source).expect("creating failed");
     for index in 0..4 {
-        std::fs::write(source.join(format!("{index}.bin")), content(60 * 1024))
-            .expect("writing failed");
+        std::fs::write(source.join(format!("{index}.bin")), content(1024)).expect("writing failed");
     }
     let target = directory.join("target");
     std::fs::create_dir_all(&target).expect("creating failed");
+    // The third file never delivers data, so the job is certainly still running when it pauses.
+    let reader = Arc::new(TestFileSystem {
+        stall: Some("2.bin"),
+        ..TestFileSystem::default()
+    });
     let queue = TransferQueue::default();
     let mut events = start(&queue);
-    let id = queue.add(request(slow(false, 2), &source, local(), &target));
-    wait_until(
-        &mut events,
-        |event| matches!(event, TransferEvent::Updated(snapshot) if snapshot.files_done >= 2),
-    )
-    .await;
+    let id = queue.add(request(
+        Arc::clone(&reader) as Arc<dyn FileSystem>,
+        &source,
+        local(),
+        &target,
+    ));
+    timeout(Duration::from_secs(20), reader.stalled.notified())
+        .await
+        .expect("the third file was never opened");
     queue.pause(id);
     wait_for_status(&mut events, id, |status| *status == JobStatus::Paused).await;
     let state = queue.job_states().remove(0);
-    assert!(state.resume.next_item >= 3, "{:?}", state.resume);
-    let checkpoint = state.resume.checkpoint.expect("no checkpoint");
-    assert!(checkpoint.starts_with(&text(&target.join("src"))));
+    assert_eq!(state.resume.next_item, 3, "{:?}", state.resume);
+    assert_eq!(
+        state.resume.checkpoint,
+        Some(text(&target.join("src").join("1.bin")))
+    );
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
