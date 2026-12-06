@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Once, atomic::Ordering};
 
-use hoplix_core::{BoxFuture, PromptRequest, Prompter};
+use hoplix_core::{BoxFuture, PromptRequest, Prompter, shown_name};
 
 // Constants
 
@@ -45,10 +45,11 @@ pub fn is_available() -> bool {
 }
 
 pub fn heading(request: &PromptRequest) -> Vec<String> {
+    let host = shown_name(&request.host);
     let mut lines = vec![if request.jump {
-        format!("The jump host {} asks:", request.host)
+        format!("The jump host {host} asks:")
     } else {
-        format!("{} asks:", request.host)
+        format!("{host} asks:")
     }];
     if request.repeated {
         lines.push(REPEATED.to_string());
@@ -328,6 +329,22 @@ mod tests {
         );
         assert_eq!(heading(&request).len(), 3);
         assert!(!heading(&request).iter().any(|line| line == REPEATED));
+    }
+
+    #[test]
+    fn headings_show_the_host_without_control_characters() {
+        let mut request = PromptRequest {
+            host: "demo\u{1b}]52;c;YQ==\u{7}@ex\u{202e}ample.test".to_string(),
+            jump: false,
+            name: String::new(),
+            instruction: String::new(),
+            fields: Vec::new(),
+            repeated: false,
+        };
+        let shown = r"demo\u{1b}]52;c;YQ==\u{7}@example.test";
+        assert_eq!(heading(&request), [format!("{shown} asks:")]);
+        request.jump = true;
+        assert_eq!(heading(&request), [format!("The jump host {shown} asks:")]);
     }
 
     #[test]

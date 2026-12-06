@@ -21,23 +21,23 @@ pub(crate) fn load_sites() -> Result<SiteList, String> {
 
 pub(crate) fn find_site<'a>(sites: &'a SiteList, target: &SiteTarget) -> Result<&'a Site, String> {
     sites.find(&target.reference).map_err(|matches| {
+        let reference = shown_name(&target.reference);
         let retired = sites.find_retired(&target.reference);
         if let Some(retired) = retired.filter(|_| matches.is_empty()) {
             format!(
                 "the site {} uses {}, which hoplix-cli no longer supports",
-                retired.display_path(),
+                shown_name(&retired.display_path()),
                 retired.protocol
             )
         } else if matches.is_empty() {
-            format!(
-                "no saved site is called {} (see hoplix-cli sites)",
-                target.reference
-            )
+            format!("no saved site is called {reference} (see hoplix-cli sites)")
         } else {
-            let names: Vec<String> = matches.iter().map(|site| site.display_path()).collect();
+            let names: Vec<String> = matches
+                .iter()
+                .map(|site| shown_name(&site.display_path()).into_owned())
+                .collect();
             format!(
-                "several sites are called {}: {}. Use group/name (with %2F) instead",
-                target.reference,
+                "several sites are called {reference}: {}. Use group/name (with %2F) instead",
                 names.join(", ")
             )
         }
@@ -57,7 +57,7 @@ pub(crate) async fn site_connection(
     if own_passphrase.is_some() && !site.uses_key_file() {
         return Err(format!(
             "the site {} does not sign in with a key file: --passphrase-env only works with --key or such a site",
-            site.display_path()
+            shown_name(&site.display_path())
         ));
     }
     let mut wanted = Vec::new();
@@ -94,7 +94,7 @@ pub(crate) async fn site_connection(
     if saved.is_none() && !site.uses_key_file() && !site.uses_agent() && !site.is_anonymous() {
         return Err(format!(
             "no password is saved for the site {}: pass --password-env <name>",
-            site.name
+            shown_name(&site.name)
         ));
     }
     Ok((site.to_params(saved), route))
@@ -165,7 +165,10 @@ pub(crate) async fn export_sites(file: &Path, options: &Options) -> Result<(), S
         Some(folder) => {
             let folder = hoplix_core::normalize_folder(folder);
             if !sites.all_folders().contains(&folder) {
-                return Err(format!("there is no site group called {folder}"));
+                return Err(format!(
+                    "there is no site group called {}",
+                    shown_name(&folder)
+                ));
             }
             ExportScope::Folder(folder)
         }
@@ -472,6 +475,89 @@ host = web.example.test
             find_site(&sites, &target).map(|site| site.id.as_str()),
             Err("no saved site is called Other/Media (see hoplix-cli sites)".to_string())
         );
+    }
+
+    #[test]
+    fn site_errors_show_imported_names_without_control_characters() {
+        let sites = SiteList::parse(
+            r"[site]
+id = work1
+name = Web
+folder = Work
+protocol = sftp
+host = web.example.test
+[site]
+id = evil1
+name = Web
+folder = Evil\u{1b}[2J\u{202e}
+protocol = sftp
+host = evil.example.test
+[site]
+id = s3a
+name = Old\u{1b}]0;title\u{7}
+protocol = s3
+[site]
+id = pass1
+name = Plain\u{1b}[2J
+protocol = sftp
+host = plain.example.test
+username = demo
+auth = password
+",
+        );
+        assert!(
+            sites
+                .get("evil1")
+                .expect("test site")
+                .folder
+                .contains('\u{1b}')
+        );
+        let found = |address: &str| {
+            let Ok(Target::Site(target)) = Target::parse(address) else {
+                panic!("{address} is no site target");
+            };
+            find_site(&sites, &target).map(|site| site.id.clone())
+        };
+        assert_eq!(
+            found("site://Web"),
+            Err(
+                r"several sites are called Web: Work/Web, Evil\u{1b}[2J/Web. Use group/name (with %2F) instead"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            found("site://Old%1B%5D0%3Btitle%07"),
+            Err(
+                r"the site Old\u{1b}]0;title\u{7} uses s3, which hoplix-cli no longer supports"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            found("site://Gone%1B%5B2J"),
+            Err(r"no saved site is called Gone\u{1b}[2J (see hoplix-cli sites)".to_string())
+        );
+
+        let site = sites.get("pass1").expect("test site");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let message = runtime
+            .block_on(site_connection(site, &Options::default()))
+            .map(|_| ())
+            .expect_err("no saved password");
+        assert_eq!(
+            message,
+            r"no password is saved for the site Plain\u{1b}[2J: pass --password-env <name>"
+        );
+        let passphrase = Options {
+            passphrase_env: Some(VARIABLE.to_string()),
+            ..Options::default()
+        };
+        let message = runtime
+            .block_on(site_connection(site, &passphrase))
+            .map(|_| ())
+            .expect_err("no key file");
+        assert!(message.starts_with(r"the site Plain\u{1b}[2J does not sign in"));
     }
 
     #[test]

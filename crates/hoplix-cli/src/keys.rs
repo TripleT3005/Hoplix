@@ -3,7 +3,7 @@ use std::path::Path;
 use hoplix_core::ErrorKind;
 use hoplix_core::{
     AuthorizedKey, KeyInstall, Site, generate_key, install_public_key, public_key_path,
-    read_public_key,
+    read_public_key, shown_name,
 };
 
 use crate::arguments::{COPY_ID_TARGET, Options};
@@ -26,7 +26,7 @@ pub(crate) fn create_key(file: &Path, options: &Options) -> Result<(), String> {
             if error.kind() == ErrorKind::AlreadyExists {
                 format!(
                     "{} already exists, pass --overwrite to replace it",
-                    error.detail()
+                    shown_name(error.detail())
                 )
             } else {
                 describe(error)
@@ -76,7 +76,7 @@ pub(crate) async fn copy_id(file: &Path, target: &Target, options: &Options) -> 
         ssh_site(find_site(&sites, reference)?)?;
     }
     let opened = open(target, options).await?;
-    let label = opened.file_system.label().unwrap_or_default();
+    let label = shown_name(&opened.file_system.label().unwrap_or_default()).into_owned();
     let result = install_public_key(opened.file_system.as_ref(), &entry).await;
     opened.file_system.close().await;
     match result.map_err(describe)? {
