@@ -34,6 +34,7 @@ use crate::prompts::{PromptBroker, PromptDialog, PromptMessage, PromptQueue};
 use crate::properties::{PropertiesDialog, PropertiesMessage};
 use crate::queue_store::{HistoryMessage, HistoryView, QueueStore};
 use crate::search::{SearchDialog, SearchMessage, SearchResults};
+use crate::secret_text::SecretText;
 use crate::session::{Session, TabOrigin, WindowState};
 use crate::settings::{Layout, Settings, ThemePreference};
 use crate::settings_navigation::{NavigationMessage, NavigationState};
@@ -162,8 +163,8 @@ pub enum Dialog {
     },
     MasterPassword {
         mode: MasterMode,
-        password: String,
-        confirm: String,
+        password: SecretText,
+        confirm: SecretText,
         error: Option<Error>,
         busy: bool,
     },
@@ -244,13 +245,14 @@ pub enum Message {
     SiteEditCancelled,
     SiteChooseLocalPath,
     SiteConnect(String),
-    SecretsLoaded(String, Result<Vec<(String, Option<String>)>, Error>),
+    SecretsLoaded(String, Result<Vec<(String, Option<SecretText>)>, Error>),
     SecretStored(String, Result<(), Error>),
     SecretDeleted(Result<(), Error>),
     ConnectSaveAsSite,
     SecretBackendSelected(SecretBackend),
     ChangeMasterPassword,
-    DialogConfirmInput(String),
+    MasterPasswordInput(SecretText),
+    MasterConfirmInput(SecretText),
     VaultUnlocked(Result<Vault, Error>),
     VaultCreated(Result<Moved<Vault>, Error>),
     VaultChanged(Result<Vault, Error>),
@@ -885,21 +887,26 @@ impl Hoplix {
             Message::ConnectSubmitted => return self.connect(None),
             Message::Connected(result) => return self.finish_connect(result),
             Message::HostKeyAnswered(answer) => return self.answer_host_key(answer),
-            Message::DialogInput(value) => match &mut self.dialog {
-                Some(
+            Message::DialogInput(value) => {
+                if let Some(
                     Dialog::NewFolder { name, .. }
                     | Dialog::Rename { name, .. }
                     | Dialog::NewSiteFolder { name, .. },
-                ) => *name = value,
-                Some(Dialog::MasterPassword {
+                ) = &mut self.dialog
+                {
+                    *name = value;
+                }
+            }
+            Message::MasterPasswordInput(value) => {
+                if let Some(Dialog::MasterPassword {
                     password, error, ..
-                }) => {
+                }) = &mut self.dialog
+                {
                     *password = value;
                     *error = None;
                 }
-                _ => {}
-            },
-            Message::DialogConfirmInput(value) => {
+            }
+            Message::MasterConfirmInput(value) => {
                 if let Some(Dialog::MasterPassword { confirm, error, .. }) = &mut self.dialog {
                     *confirm = value;
                     *error = None;

@@ -318,8 +318,8 @@ fn clicking_outside_keeps_dialogs_whose_cancelling_has_consequences() {
 
     let busy = Dialog::MasterPassword {
         mode: crate::app::MasterMode::Unlock,
-        password: String::new(),
-        confirm: String::new(),
+        password: crate::secret_text::SecretText::default(),
+        confirm: crate::secret_text::SecretText::default(),
         error: None,
         busy: true,
     };
