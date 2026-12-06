@@ -226,12 +226,19 @@ impl Hoplix {
                 )
             }));
         }
-        actions.extend(self.sites.sorted().into_iter().map(|site| {
-            (
-                Action::ConnectSite(site.id.clone()),
-                strings.format("command.connect_site", &[("name", &site.display_path())]),
-            )
-        }));
+        let connecting = self.connect_form.connecting;
+        actions.extend(
+            self.sites
+                .sorted()
+                .into_iter()
+                .filter(|_| !connecting)
+                .map(|site| {
+                    (
+                        Action::ConnectSite(site.id.clone()),
+                        strings.format("command.connect_site", &[("name", &site.display_path())]),
+                    )
+                }),
+        );
         actions.extend(self.sites.sorted().into_iter().map(|site| {
             (
                 Action::EditSite(site.id.clone()),
@@ -243,6 +250,7 @@ impl Hoplix {
                 .entries
                 .iter()
                 .enumerate()
+                .filter(|_| !connecting)
                 .map(|(index, entry)| {
                     (
                         Action::ConnectRecent(index),

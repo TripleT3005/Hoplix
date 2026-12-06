@@ -32,6 +32,9 @@ impl Hoplix {
     }
 
     pub(crate) fn use_recent(&mut self, index: usize, connect: bool) -> Task<Message> {
+        if self.connect_form.connecting {
+            return Task::none();
+        }
         let Some(entry) = self.recent.entries.get(index).cloned() else {
             return Task::none();
         };
