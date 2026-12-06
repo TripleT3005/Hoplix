@@ -555,6 +555,8 @@ fn option_server(
                             "226 done\r\n".to_string()
                         }
                         "DELE" => "250 deleted\r\n".to_string(),
+                        "RNFR" => "350 ready for the new name\r\n".to_string(),
+                        "RNTO" => "250 renamed\r\n".to_string(),
                         "SITE" if argument.contains("refused") => {
                             "550 Permission denied.\r\n".to_string()
                         }
@@ -786,6 +788,52 @@ async fn permissions_are_changed_with_site_chmod() {
     ] {
         assert!(commands.iter().any(|line| line == expected), "{commands:?}");
     }
+}
+
+const LOWER_CASE_LISTING: &[u8] =
+    b"-rw-r--r--    1 1000     1000            5 Mar 15 12:00 a.txt\r\n";
+const BOTH_CASES_LISTING: &[u8] =
+    b"-rw-r--r--    1 1000     1000            5 Mar 15 12:00 a.txt\r\n\
+    -rw-r--r--    1 1000     1000            5 Mar 15 12:00 A.txt\r\n";
+
+#[tokio::test]
+async fn renames_in_case_only_pass_servers_that_ignore_case() {
+    let server = option_server(LOWER_CASE_LISTING, true, LOOPBACK, LOOPBACK);
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    file_system
+        .rename("/data/a.txt", "/data/A.txt")
+        .await
+        .expect("renaming failed");
+    let error = file_system
+        .rename("/data/a.txt", "/data/b.txt")
+        .await
+        .expect_err("existing target replaced");
+    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    file_system.close().await;
+    let commands = server.commands();
+    assert!(
+        commands.iter().any(|line| line == "RNTO /data/A.txt"),
+        "{commands:?}"
+    );
+    assert!(
+        !commands.iter().any(|line| line == "RNTO /data/b.txt"),
+        "{commands:?}"
+    );
+
+    let server = option_server(BOTH_CASES_LISTING, true, LOOPBACK, LOOPBACK);
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    let error = file_system
+        .rename("/data/a.txt", "/data/A.txt")
+        .await
+        .expect_err("existing target replaced");
+    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    file_system.close().await;
+    assert!(
+        !server
+            .commands()
+            .iter()
+            .any(|line| line.starts_with("RNFR"))
+    );
 }
 
 #[tokio::test]
