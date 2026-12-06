@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use hoplix_core::{
-    PermissionChange, Search, SortKey, SortOrder, is_safe_name, mode_text, permission_text,
-    remove_recursive, set_permissions_with, shown_child, sort_entries,
+    Entry, PermissionChange, Search, SortKey, SortOrder, is_safe_name, mode_text, permission_text,
+    remove_recursive, set_permissions_with, shown_child, shown_name, sort_entries,
 };
 
 use crate::arguments::Options;
@@ -30,18 +30,22 @@ pub(crate) async fn list(target: &Target, options: &Options) -> Result<(), Strin
         }
         safe
     });
-    for entry in entries {
-        let kind = match (entry.is_directory(), entry.is_link) {
-            (true, false) => "d",
-            (true, true) => "D",
-            (false, false) => "-",
-            (false, true) => "l",
-        };
-        let size = entry.size.map(|size| size.to_string()).unwrap_or_default();
-        println!("{kind} {size:>14}  {}", entry.name);
+    for entry in &entries {
+        println!("{}", list_line(entry));
     }
     opened.file_system.close().await;
     Ok(())
+}
+
+pub(crate) fn list_line(entry: &Entry) -> String {
+    let kind = match (entry.is_directory(), entry.is_link) {
+        (true, false) => "d",
+        (true, true) => "D",
+        (false, false) => "-",
+        (false, true) => "l",
+    };
+    let size = entry.size.map(|size| size.to_string()).unwrap_or_default();
+    format!("{kind} {size:>14}  {}", shown_name(&entry.name))
 }
 
 pub(crate) async fn show_properties(target: &Target, options: &Options) -> Result<(), String> {
@@ -52,7 +56,7 @@ pub(crate) async fn show_properties(target: &Target, options: &Options) -> Resul
         .await
         .map_err(describe)?;
     let entry = &properties.entry;
-    println!("path: {}", opened.path);
+    println!("path: {}", shown_name(&opened.path));
     println!(
         "type: {}",
         if entry.is_directory() {
@@ -79,10 +83,10 @@ pub(crate) async fn show_properties(target: &Target, options: &Options) -> Resul
         );
     }
     if let Some(owner) = &properties.owner {
-        println!("owner: {owner}");
+        println!("owner: {}", shown_name(owner));
     }
     if let Some(group) = &properties.group {
-        println!("group: {group}");
+        println!("group: {}", shown_name(group));
     }
     if let Some(attributes) = properties.attributes {
         let flag = |value: bool| if value { "yes" } else { "no" };
@@ -133,7 +137,7 @@ pub(crate) async fn find(target: &Target, pattern: &str, options: &Options) -> R
         }
         for hit in batch.hits {
             let marker = if hit.entry.is_directory() { "/" } else { "" };
-            println!("{}{marker}", hit.path);
+            println!("{}{marker}", shown_name(&hit.path));
         }
     }
     opened.file_system.close().await;
