@@ -17,6 +17,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` no longer need the Visual C++ Redistributable, because the C runtime is now built in.
 - `hoplix-cli sync` with many thousand files spends less time keeping track of the finished files.
 - SSH: when Hoplix asks for a password because none is saved or entered, a mistyped password can now be entered again, up to three times like with OpenSSH. Before, on servers that only accept passwords, the first typo ended the sign-in. Saved passwords are still sent only once.
+- `hoplix-cli watch`: the summary when it stops also counts the files it skipped because the server has them under a name that differs only in upper and lower case. `hoplix-cli help` and the command line documentation now describe this skipping for `get`, `put`, `cp`, `sync` and `watch`.
 
 #### Removed
 
@@ -106,6 +107,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Unter Windows brauchen `hoplix.exe` und `hoplix-cli.exe` das Visual C++ Redistributable nicht mehr, weil die C-Laufzeit jetzt eingebaut ist.
 - `hoplix-cli sync` braucht bei vielen Tausend Dateien weniger Zeit, um die fertigen Dateien mitzuzählen.
 - SSH: Fragt Hoplix nach einem Passwort, weil keines gespeichert oder eingegeben ist, lässt sich ein vertipptes Passwort jetzt wie bei OpenSSH bis zu dreimal neu eingeben. Bisher beendete auf Servern, die nur Passwörter annehmen, der erste Tippfehler die Anmeldung. Gespeicherte Passwörter werden weiterhin nur einmal gesendet.
+- `hoplix-cli watch`: Die Zusammenfassung beim Beenden zählt auch die Dateien, die übersprungen wurden, weil der Server sie unter einem Namen hat, der sich nur in Groß- und Kleinschreibung unterscheidet. `hoplix-cli help` und die Dokumentation der Kommandozeile beschreiben dieses Überspringen jetzt für `get`, `put`, `cp`, `sync` und `watch`.
 
 #### Entfernt
 
