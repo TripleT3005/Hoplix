@@ -16,6 +16,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - The transfer history stays smooth with thousands of entries: like the file list, it only builds the rows in view.
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` no longer need the Visual C++ Redistributable, because the C runtime is now built in.
 - `hoplix-cli sync` with many thousand files spends less time keeping track of the finished files.
+- SSH: when Hoplix asks for a password because none is saved or entered, a mistyped password can now be entered again, up to three times like with OpenSSH. Before, on servers that only accept passwords, the first typo ended the sign-in. Saved passwords are still sent only once.
 
 #### Removed
 
@@ -91,6 +92,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Der Übertragungsverlauf bleibt auch mit Tausenden Einträgen flüssig: Wie die Dateiliste baut er nur die sichtbaren Zeilen auf.
 - Unter Windows brauchen `hoplix.exe` und `hoplix-cli.exe` das Visual C++ Redistributable nicht mehr, weil die C-Laufzeit jetzt eingebaut ist.
 - `hoplix-cli sync` braucht bei vielen Tausend Dateien weniger Zeit, um die fertigen Dateien mitzuzählen.
+- SSH: Fragt Hoplix nach einem Passwort, weil keines gespeichert oder eingegeben ist, lässt sich ein vertipptes Passwort jetzt wie bei OpenSSH bis zu dreimal neu eingeben. Bisher beendete auf Servern, die nur Passwörter annehmen, der erste Tippfehler die Anmeldung. Gespeicherte Passwörter werden weiterhin nur einmal gesendet.
 
 #### Entfernt
 
