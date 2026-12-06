@@ -13,7 +13,7 @@ mod watching;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use hoplix_core::{ErrorKind, FileSystem, PROMPT_UNAVAILABLE, SERVER_CLOSED};
+use hoplix_core::{ErrorKind, FileSystem, PROMPT_UNAVAILABLE, SERVER_CLOSED, shown_name};
 
 use crate::arguments::{Command, Invocation, USAGE};
 use crate::connection::open;
@@ -165,7 +165,7 @@ fn describe(error: hoplix_core::Error) -> String {
 }
 
 fn describe_kind(error: &hoplix_core::Error) -> String {
-    let detail = error.detail();
+    let detail = shown_name(error.detail());
     match error.kind() {
         ErrorKind::NotFound => format!("not found: {detail}"),
         ErrorKind::PermissionDenied => format!("permission denied: {detail}"),
