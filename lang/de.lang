@@ -503,6 +503,7 @@ transfer.conflict.sizes = Neue Datei: {source} · Vorhandene Datei: {target}
 transfer.conflict.case = Die vorhandene Datei heißt „{name}“: Die Namen unterscheiden sich nur in Groß- und Kleinschreibung.
 transfer.conflict.case_unknown = Die vorhandene Datei hat möglicherweise einen Namen, der sich nur in Groß- und Kleinschreibung unterscheidet.
 transfer.conflict.all = Für alle weiteren Konflikte so verfahren
+transfer.conflict.case_all = Für alle weiteren Konflikte wegen Groß- und Kleinschreibung in dieser Übertragung so verfahren
 transfer.conflict.cancel = Übertragung abbrechen
 transfer.conflict.skip = Überspringen
 transfer.conflict.rename = Beide behalten

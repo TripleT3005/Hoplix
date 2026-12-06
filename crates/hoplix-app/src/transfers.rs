@@ -463,9 +463,21 @@ impl Hoplix {
         };
         self.transfers.decide(conflict.job, decision, apply_to_all);
         if apply_to_all {
-            for waiting in self.conflicts.drain(..) {
-                self.transfers.decide(waiting.job, decision, false);
-            }
+            // An answer for all covers the waiting conflicts of its own kind only: one about
+            // upper and lower case those of the same run, any other one the other conflicts.
+            let transfers = &self.transfers;
+            let case = conflict.existing_name.is_some();
+            self.conflicts.retain(|waiting| {
+                let covered = if case {
+                    waiting.existing_name.is_some() && waiting.run == conflict.run
+                } else {
+                    waiting.existing_name.is_none()
+                };
+                if covered {
+                    transfers.decide(waiting.job, decision, false);
+                }
+                !covered
+            });
         }
         self.show_next_conflict();
         Task::none()
@@ -590,7 +602,7 @@ mod tests {
     use super::*;
     use crate::app::{LoadState, Pane};
     use crate::settings::{Layout, Settings};
-    use hoplix_core::{Conflict, Entry, EntryKind, LocalFileSystem};
+    use hoplix_core::{Conflict, Entry, EntryKind, ExistingName, LocalFileSystem};
 
     fn app(layout: Layout) -> Hoplix {
         let settings = Settings {
@@ -784,12 +796,10 @@ mod tests {
 
     // Conflicts
 
-    #[test]
-    fn conflicts_show_one_after_another() {
-        let mut app = app(Layout::Modern);
-        for id in [1, 2] {
+    fn wait_for_decisions(app: &mut Hoplix, conflicts: &[(JobId, Option<ExistingName>, JobId)]) {
+        for (id, existing_name, run) in conflicts {
             app.transfer_jobs.push(hoplix_core::JobSnapshot {
-                id,
+                id: *id,
                 name: "x".to_string(),
                 source_path: "x".to_string(),
                 target_path: "y".to_string(),
@@ -808,27 +818,65 @@ mod tests {
                 elapsed: std::time::Duration::ZERO,
             });
             let _ = app.update(Message::TransferEvent(TransferEvent::Conflict(Conflict {
-                job: id,
+                job: *id,
                 target_path: format!("/t/{id}"),
                 source_size: 2,
                 target_size: 1,
                 can_resume: true,
-                existing_name: None,
+                existing_name: existing_name.clone(),
+                run: *run,
             })));
         }
-        let Some(Dialog::Conflict { conflict, .. }) = &app.dialog else {
-            panic!("no conflict dialog");
-        };
-        assert_eq!(conflict.job, 1);
+    }
+
+    fn shown_conflict(app: &Hoplix) -> Option<JobId> {
+        match &app.dialog {
+            Some(Dialog::Conflict { conflict, .. }) => Some(conflict.job),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn conflicts_show_one_after_another() {
+        let mut app = app(Layout::Modern);
+        wait_for_decisions(&mut app, &[(1, None, 1), (2, None, 2)]);
+        assert_eq!(shown_conflict(&app), Some(1));
         let _ = app.update(Message::ConflictAnswered(ConflictDecision::Skip));
-        let Some(Dialog::Conflict { conflict, .. }) = &app.dialog else {
-            panic!("no second conflict dialog");
-        };
-        assert_eq!(conflict.job, 2);
+        assert_eq!(shown_conflict(&app), Some(2));
         let _ = app.update(Message::ConflictApplyToAll(true));
         let _ = app.update(Message::ConflictAnswered(ConflictDecision::Rename));
         assert!(app.dialog.is_none());
         assert_eq!(app.transfers.policy(), ConflictPolicy::Rename);
+    }
+
+    #[test]
+    fn answers_for_all_cover_only_conflicts_of_their_kind() {
+        let mut app = app(Layout::Modern);
+        let other = |name: &str| Some(ExistingName::DiffersInCase(name.to_string()));
+        wait_for_decisions(
+            &mut app,
+            &[
+                (1, None, 1),
+                (2, other("A.txt"), 7),
+                (3, other("B.txt"), 7),
+                (4, other("C.txt"), 8),
+                (5, None, 5),
+                (6, Some(ExistingName::Unknown), 7),
+            ],
+        );
+        assert_eq!(shown_conflict(&app), Some(1));
+        let _ = app.update(Message::ConflictApplyToAll(true));
+        let _ = app.update(Message::ConflictAnswered(ConflictDecision::Overwrite));
+        assert_eq!(app.transfers.policy(), ConflictPolicy::Overwrite);
+        // The plain conflict 5 is decided, the spelling conflicts still ask.
+        assert_eq!(shown_conflict(&app), Some(2));
+        let _ = app.update(Message::ConflictApplyToAll(true));
+        let _ = app.update(Message::ConflictAnswered(ConflictDecision::Skip));
+        // 3 and 6 belong to the same run as 2, 4 to another one.
+        assert_eq!(shown_conflict(&app), Some(4));
+        let _ = app.update(Message::ConflictAnswered(ConflictDecision::Skip));
+        assert!(app.dialog.is_none());
+        assert!(app.conflicts.is_empty());
     }
 
     #[test]

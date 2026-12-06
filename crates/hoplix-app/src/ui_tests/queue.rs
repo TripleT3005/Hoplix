@@ -428,6 +428,45 @@ fn folder_copies_ask_before_replacing_a_name_in_another_spelling() {
 }
 
 #[test]
+fn one_answer_covers_a_folder_in_another_spelling() {
+    let names = ["a.txt", "b.txt", "c.txt"];
+    let mut harness = classic("conflict-case-all", |root| {
+        write_files(
+            &root.data(),
+            &["Photos/a.txt", "Photos/b.txt", "Photos/c.txt"],
+        );
+        let existing = root.data().join("target").join("photos");
+        fs::create_dir_all(&existing).expect("creating failed");
+        for name in names {
+            fs::write(existing.join(name), "old").expect("writing failed");
+        }
+    });
+    let ignores_case = target(&harness).join("PHOTOS").exists();
+    harness.send(Message::TransferSetting(TransferSetting::Parallel(1)));
+    let folder = harness.find_all(&format!("Photos{}", std::path::MAIN_SEPARATOR))[0];
+    harness.click_at(folder.center());
+    harness.click("Copy to other side →");
+
+    harness.drive_transfers_until(|app| app.dialog.is_some() || finished(app));
+    assert_eq!(harness.app.dialog.is_some(), ignores_case);
+    if ignores_case {
+        assert!(!harness.has("Resume"));
+        assert!(!harness.has("Do this for all further conflicts"));
+        harness.click("Do this for all further upper and lower case conflicts in this transfer");
+        harness.click("Overwrite");
+        harness.drive_transfers_until(|app| app.dialog.is_some() || finished(app));
+        assert!(harness.app.dialog.is_none(), "asked again");
+        for name in names {
+            let content =
+                fs::read_to_string(target(&harness).join("photos").join(name)).expect("missing");
+            assert_eq!(content, format!("Photos/{name}"));
+        }
+    }
+    assert_eq!(statuses(&harness), [JobStatus::Completed]);
+    assert_eq!(harness.app.transfers.policy(), ConflictPolicy::Ask);
+}
+
+#[test]
 fn conflicts_can_skip_resume_or_cancel() {
     let mut harness = classic("conflict-choices", |root| {
         write_files(&root.data(), &["c.txt"]);

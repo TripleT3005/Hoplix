@@ -502,6 +502,7 @@ transfer.conflict.sizes = New file: {source} · Existing file: {target}
 transfer.conflict.case = The existing file is named “{name}”: the names differ only in upper and lower case.
 transfer.conflict.case_unknown = The existing file may have a name that differs only in upper and lower case.
 transfer.conflict.all = Do this for all further conflicts
+transfer.conflict.case_all = Do this for all further upper and lower case conflicts in this transfer
 transfer.conflict.cancel = Cancel transfer
 transfer.conflict.skip = Skip
 transfer.conflict.rename = Keep both

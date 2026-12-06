@@ -807,6 +807,59 @@ async fn targets_that_tell_case_apart_get_both_spellings() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn one_answer_for_all_covers_the_clashes_of_the_same_sync() {
+    let left = CaseFileSystem::new(
+        false,
+        &[
+            ("/l/Report.txt", "upper"),
+            ("/l/report.txt", "lower"),
+            ("/l/Notes.txt", "upper"),
+            ("/l/notes.txt", "lower"),
+        ],
+    );
+    let left = SyncEndpoint::new(Arc::new(left), "/l");
+    let target = Arc::new(CaseFileSystem::new(true, &[]).with_folder("/r"));
+    let right = SyncEndpoint::new(Arc::clone(&target) as Arc<dyn FileSystem>, "/r");
+    let plan = plan(
+        &left,
+        &right,
+        &options(SyncDirection::LeftToRight, SyncMode::Update, false),
+    )
+    .await
+    .expect("planning failed");
+    let queue = TransferQueue::new(1);
+    let mut events = queue.subscribe();
+    tokio::spawn(queue.clone().drive());
+    let jobs = execute_plan(&plan, &left, &right, &queue)
+        .await
+        .expect("queueing failed");
+    let mut conflicts = Vec::new();
+    let mut finished = Vec::new();
+    timeout(Duration::from_secs(20), async {
+        while finished.len() < jobs.len() {
+            match events.recv().await.expect("the queue stopped") {
+                TransferEvent::Conflict(conflict) => {
+                    queue.decide(conflict.job, ConflictDecision::Skip, true);
+                    conflicts.push(conflict);
+                }
+                TransferEvent::Updated(snapshot)
+                    if snapshot.status.is_finished() && !finished.contains(&snapshot.id) =>
+                {
+                    assert_eq!(snapshot.status, JobStatus::Completed, "{snapshot:?}");
+                    finished.push(snapshot.id);
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("timed out");
+    assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+    assert_eq!(target.contents().len(), 2, "{:?}", target.contents());
+    assert_eq!(queue.policy(), ConflictPolicy::Ask);
+}
+
 // Planning
 
 fn sample() -> Vec<ComparedEntry> {

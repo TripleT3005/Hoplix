@@ -364,7 +364,11 @@ fn conflict_body<'a>(
     )
     .push(
         checkbox(apply_to_all)
-            .label(strings.get("transfer.conflict.all"))
+            .label(strings.get(if conflict.existing_name.is_some() {
+                "transfer.conflict.case_all"
+            } else {
+                "transfer.conflict.all"
+            }))
             .on_toggle(Message::ConflictApplyToAll),
     )
     .spacing(10)
@@ -388,7 +392,9 @@ fn conflict_buttons<'a>(app: &'a Hoplix, conflict: &'a Conflict) -> Element<'a, 
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    if conflict.can_resume && conflict.target_size < conflict.source_size {
+    // Resuming would append to the other file.
+    let other_file = matches!(conflict.existing_name, Some(ExistingName::DiffersInCase(_)));
+    if conflict.can_resume && conflict.target_size < conflict.source_size && !other_file {
         buttons = buttons.push(choice("transfer.conflict.resume", ConflictDecision::Resume));
     }
     buttons

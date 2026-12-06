@@ -488,6 +488,7 @@ impl Hoplix {
                             keep_modified: true,
                             modified: None,
                             site_limits: site_limits.clone(),
+                            case_folders: path.matches('/').count(),
                             ..JobOptions::default()
                         },
                     );

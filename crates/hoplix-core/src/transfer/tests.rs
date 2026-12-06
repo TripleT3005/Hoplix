@@ -1936,6 +1936,182 @@ async fn known_names_are_not_checked() {
     assert_eq!(target.listings.load(Ordering::Relaxed), 0);
 }
 
+// Runs the jobs to the end and answers each question with what `answer` returns for it.
+async fn answer_until_done(
+    queue: &TransferQueue,
+    events: &mut mpsc::UnboundedReceiver<TransferEvent>,
+    jobs: &[JobId],
+    mut answer: impl FnMut(&Conflict) -> (ConflictDecision, bool),
+) -> Vec<Conflict> {
+    let mut conflicts = Vec::new();
+    let mut finished = Vec::new();
+    timeout(Duration::from_secs(20), async {
+        while finished.len() < jobs.len() {
+            match events.recv().await.expect("the queue stopped") {
+                TransferEvent::Conflict(conflict) => {
+                    let (decision, apply_to_all) = answer(&conflict);
+                    queue.decide(conflict.job, decision, apply_to_all);
+                    conflicts.push(conflict);
+                }
+                TransferEvent::Updated(snapshot)
+                    if jobs.contains(&snapshot.id)
+                        && snapshot.status.is_finished()
+                        && !finished.contains(&snapshot.id) =>
+                {
+                    assert_eq!(snapshot.status, JobStatus::Completed, "{snapshot:?}");
+                    finished.push(snapshot.id);
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("timed out");
+    conflicts
+}
+
+fn copy_into_t(
+    queue: &TransferQueue,
+    source: &[(&str, &str)],
+    source_path: &str,
+    target: &Arc<CaseFileSystem>,
+) -> JobId {
+    queue.add(TransferRequest {
+        source: Arc::new(CaseFileSystem::new(false, source)),
+        source_path: source_path.to_string(),
+        target: Arc::clone(target) as Arc<dyn FileSystem>,
+        target_directory: "/t".to_string(),
+        target_name: None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_answer_for_all_covers_a_folder_in_another_spelling() {
+    let existing = [
+        ("/t/photos/a.txt", "old"),
+        ("/t/photos/b.txt", "old"),
+        ("/t/photos/c.txt", "old"),
+    ];
+    let source = [
+        ("/s/Photos/a.txt", "new"),
+        ("/s/Photos/b.txt", "new"),
+        ("/s/Photos/c.txt", "new"),
+    ];
+    for policy in [ConflictPolicy::Ask, ConflictPolicy::Overwrite] {
+        let target = Arc::new(CaseFileSystem::new(true, &existing).with_folder("/t"));
+        let queue = TransferQueue::new(1);
+        queue.set_policy(policy);
+        let mut events = start(&queue);
+        let id = copy_into_t(&queue, &source, "/s/Photos", &target);
+        let conflicts = answer_until_done(&queue, &mut events, &[id], |_| {
+            (ConflictDecision::Overwrite, true)
+        })
+        .await;
+        assert_eq!(conflicts.len(), 1, "{policy:?}: {conflicts:?}");
+        assert!(matches!(
+            conflicts[0].existing_name,
+            Some(ExistingName::DiffersInCase(_))
+        ));
+        assert_eq!(conflicts[0].run, id);
+        assert_eq!(
+            target.contents(),
+            pairs(&[
+                ("/t/photos/a.txt", "new"),
+                ("/t/photos/b.txt", "new"),
+                ("/t/photos/c.txt", "new"),
+            ])
+        );
+        // The answer never becomes the queue policy.
+        assert_eq!(queue.policy(), policy);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_for_all_keep_to_their_kind_and_run() {
+    let target = Arc::new(
+        CaseFileSystem::new(
+            true,
+            &[
+                ("/t/photos/a.txt", "old"),
+                ("/t/photos/b.txt", "old"),
+                ("/t/n.txt", "old"),
+            ],
+        )
+        .with_folder("/t"),
+    );
+    let photos = |content| [("/s/Photos/a.txt", content), ("/s/Photos/b.txt", content)];
+    let queue = TransferQueue::new(1);
+    let mut events = start(&queue);
+    let ids = [
+        copy_into_t(&queue, &photos("first"), "/s/Photos", &target),
+        copy_into_t(&queue, &photos("second"), "/s/Photos", &target),
+        copy_into_t(&queue, &[("/s/n.txt", "new")], "/s/n.txt", &target),
+        copy_into_t(&queue, &photos("fourth"), "/s/Photos", &target),
+    ];
+    let conflicts = answer_until_done(&queue, &mut events, &ids, |conflict| {
+        match ids.iter().position(|&id| id == conflict.job) {
+            Some(0) => (ConflictDecision::Overwrite, true),
+            Some(1) => (ConflictDecision::Skip, true),
+            Some(2) => (ConflictDecision::Overwrite, true),
+            _ => (ConflictDecision::Skip, false),
+        }
+    })
+    .await;
+    let asked: Vec<JobId> = conflicts.iter().map(|conflict| conflict.job).collect();
+    // Each folder copy is a run of its own, and the answer for all to the plain conflict sets
+    // the queue policy, which still leaves the last copy asking for every file.
+    assert_eq!(asked, [ids[0], ids[1], ids[2], ids[3], ids[3]]);
+    assert_eq!(conflicts[2].existing_name, None);
+    assert_eq!(queue.policy(), ConflictPolicy::Overwrite);
+    assert_eq!(
+        target.contents(),
+        pairs(&[
+            ("/t/n.txt", "new"),
+            ("/t/photos/a.txt", "first"),
+            ("/t/photos/b.txt", "first"),
+        ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resuming_never_appends_to_a_file_in_another_spelling() {
+    let target = Arc::new(CaseFileSystem::new(true, &[("/t/README.md", "old")]).with_folder("/t"));
+    let queue = TransferQueue::new(1);
+    let mut events = start(&queue);
+    let id = copy_into_t(
+        &queue,
+        &[("/s/readme.md", "brand new")],
+        "/s/readme.md",
+        &target,
+    );
+    let conflicts = answer_until_done(&queue, &mut events, &[id], |_| {
+        (ConflictDecision::Resume, false)
+    })
+    .await;
+    assert_eq!(conflicts.len(), 1);
+    assert!(conflicts[0].can_resume);
+    assert_eq!(target.contents(), pairs(&[("/t/README.md", "brand new")]));
+
+    // An answer for all to resume replaces the further files under another spelling, too.
+    let target = Arc::new(
+        CaseFileSystem::new(true, &[("/t/docs/A.md", "old"), ("/t/docs/B.md", "old")])
+            .with_folder("/t"),
+    );
+    let queue = TransferQueue::new(1);
+    let mut events = start(&queue);
+    let source = [("/s/docs/a.md", "brand new"), ("/s/docs/b.md", "brand new")];
+    let id = copy_into_t(&queue, &source, "/s/docs", &target);
+    let conflicts = answer_until_done(&queue, &mut events, &[id], |_| {
+        (ConflictDecision::Resume, true)
+    })
+    .await;
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(
+        target.contents(),
+        pairs(&[("/t/docs/A.md", "brand new"), ("/t/docs/B.md", "brand new")])
+    );
+}
+
 #[test]
 fn spellings_swap_one_character_for_one() {
     assert_eq!(swap_case("Straße 1.TXT"), "sTRAßE 1.txt");

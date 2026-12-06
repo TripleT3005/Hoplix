@@ -184,7 +184,19 @@ fn prompts_wait_for_an_open_dialog() {
 #[test]
 fn conflicts_offer_resume_only_where_it_works() {
     let mut harness = Harness::new("prompt-resume");
-    for can_resume in [true, false] {
+    let cases = [
+        (true, None, true),
+        (false, None, false),
+        (true, Some(ExistingName::Same), true),
+        (true, Some(ExistingName::Unknown), true),
+        // Resuming would append to another file.
+        (
+            true,
+            Some(ExistingName::DiffersInCase("A.bin".to_string())),
+            false,
+        ),
+    ];
+    for (can_resume, existing_name, offered) in cases {
         harness.app.dialog = Some(Dialog::Conflict {
             conflict: Conflict {
                 job: 1,
@@ -192,12 +204,13 @@ fn conflicts_offer_resume_only_where_it_works() {
                 source_size: 10,
                 target_size: 4,
                 can_resume,
-                existing_name: None,
+                existing_name: existing_name.clone(),
+                run: 1,
             },
             apply_to_all: false,
         });
         assert!(harness.has("Overwrite"));
-        assert_eq!(harness.has("Resume"), can_resume);
+        assert_eq!(harness.has("Resume"), offered, "{existing_name:?}");
         harness.app.dialog = None;
     }
 }
@@ -205,7 +218,8 @@ fn conflicts_offer_resume_only_where_it_works() {
 #[test]
 fn conflicts_name_spellings_that_differ_only_in_case() {
     let mut harness = Harness::new("prompt-case");
-    let mut show = |existing_name| {
+    let mut show = |existing_name: Option<ExistingName>| {
+        let spelling_conflict = existing_name.is_some();
         harness.app.dialog = Some(Dialog::Conflict {
             conflict: Conflict {
                 job: 1,
@@ -214,6 +228,7 @@ fn conflicts_name_spellings_that_differ_only_in_case() {
                 target_size: 4,
                 can_resume: false,
                 existing_name,
+                run: 1,
             },
             apply_to_all: false,
         });
@@ -223,6 +238,11 @@ fn conflicts_name_spellings_that_differ_only_in_case() {
             harness.contains("may have a name that differs only in upper and lower case"),
         ];
         assert!(harness.has("Overwrite"));
+        // Spelling conflicts get an answer for all of their own.
+        let spelling =
+            harness.has("Do this for all further upper and lower case conflicts in this transfer");
+        assert_ne!(harness.has("Do this for all further conflicts"), spelling);
+        assert_eq!(spelling, spelling_conflict);
         hints
     };
     assert_eq!(

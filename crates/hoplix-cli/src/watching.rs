@@ -173,7 +173,7 @@ pub(crate) async fn watch(
                     }
                     match hoplix_core::upload_request(&local_endpoint, &remote, path) {
                         Ok(request) => {
-                            let id = queue.add_with(request, upload_options());
+                            let id = queue.add_with(request, upload_options(path));
                             jobs.insert(id, path.to_string());
                         }
                         Err(error) => {
@@ -245,12 +245,13 @@ pub(crate) async fn watch(
     })
 }
 
-// A changed file replaces its earlier upload. Where the server has the name only in another
-// spelling, the queue asks instead and the answer skips the file.
-pub(crate) fn upload_options() -> JobOptions {
+// A changed file replaces its earlier upload. Where the server has the name or one of its
+// folders only in another spelling, the queue asks instead and the answer skips the file.
+pub(crate) fn upload_options(path: &str) -> JobOptions {
     JobOptions {
         policy: Some(ConflictPolicy::Overwrite),
         keep_modified: true,
+        case_folders: path.matches('/').count(),
         ..JobOptions::default()
     }
 }
@@ -358,33 +359,37 @@ mod tests {
         contents: Vec<(String, String)>,
     }
 
-    // Uploads `notes.txt` into a folder that holds the existing name, as a watch does after a
+    // Uploads the path into a folder that holds the existing path, as a watch does after a
     // change, and answers questions like the watch.
-    async fn upload_over(existing: &str) -> Upload {
+    async fn upload_over(path: &str, existing: &str) -> Upload {
         let directory = std::env::temp_dir().join(format!(
-            "hoplix-cli-watch-{existing}-{}",
+            "hoplix-cli-watch-{}-{}",
+            existing.replace('/', "-"),
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&directory);
         let (source, target) = (directory.join("source"), directory.join("target"));
-        std::fs::create_dir_all(&source).expect("creating failed");
-        std::fs::create_dir_all(&target).expect("creating failed");
-        std::fs::write(source.join("notes.txt"), b"new").expect("writing failed");
-        std::fs::write(target.join(existing), b"old").expect("writing failed");
-        let ignores_case = target.join("NOTES.TXT").exists();
+        for (root, file, content) in [(&source, path, "new"), (&target, existing, "old")] {
+            let file = root.join(file);
+            std::fs::create_dir_all(file.parent().expect("no folder")).expect("creating failed");
+            std::fs::write(file, content).expect("writing failed");
+        }
+        // The watch creates the folders of a change before it uploads the file.
+        let folder = target.join(path);
+        std::fs::create_dir_all(folder.parent().expect("no folder")).expect("creating failed");
+        let ignores_case = target.join(existing.to_uppercase()).exists();
         let endpoint = |path: &Path| {
             SyncEndpoint::new(
                 Arc::new(LocalFileSystem),
                 path.to_string_lossy().into_owned(),
             )
         };
-        let request =
-            hoplix_core::upload_request(&endpoint(&source), &endpoint(&target), "notes.txt")
-                .expect("no request");
+        let request = hoplix_core::upload_request(&endpoint(&source), &endpoint(&target), path)
+            .expect("no request");
         let queue = TransferQueue::new(1);
         let mut events = queue.subscribe();
         let driver = tokio::spawn(queue.clone().drive());
-        let id = queue.add_with(request, upload_options());
+        let id = queue.add_with(request, upload_options(path));
         let mut warnings = Vec::new();
         let skipped = loop {
             match events.recv().await.expect("queue stopped") {
@@ -400,17 +405,20 @@ mod tests {
             }
         };
         driver.abort();
-        let mut contents: Vec<(String, String)> = std::fs::read_dir(&target)
-            .expect("listing failed")
-            .map(|entry| {
+        let mut contents = Vec::new();
+        let mut folders = vec![(target.clone(), String::new())];
+        while let Some((folder, prefix)) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).expect("listing failed") {
                 let entry = entry.expect("listing failed");
-                let content = std::fs::read(entry.path()).expect("reading failed");
-                (
-                    entry.file_name().to_string_lossy().into_owned(),
-                    String::from_utf8_lossy(&content).into_owned(),
-                )
-            })
-            .collect();
+                let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+                if entry.path().is_dir() {
+                    folders.push((entry.path(), format!("{name}/")));
+                } else {
+                    let content = std::fs::read(entry.path()).expect("reading failed");
+                    contents.push((name, String::from_utf8_lossy(&content).into_owned()));
+                }
+            }
+        }
         contents.sort();
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
         Upload {
@@ -423,7 +431,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn changed_files_replace_their_upload_but_never_another_spelling() {
-        let same = upload_over("notes.txt").await;
+        let same = upload_over("notes.txt", "notes.txt").await;
         assert!(same.warnings.is_empty(), "{:?}", same.warnings);
         assert_eq!(same.skipped, 0);
         assert_eq!(
@@ -431,7 +439,7 @@ mod tests {
             [("notes.txt".to_string(), "new".to_string())]
         );
 
-        let other = upload_over("Notes.txt").await;
+        let other = upload_over("notes.txt", "Notes.txt").await;
         if other.ignores_case {
             assert_eq!(other.warnings.len(), 1, "{:?}", other.warnings);
             let warning = other.warnings[0].as_deref().expect("no warning");
@@ -452,6 +460,31 @@ mod tests {
                 [
                     ("Notes.txt".to_string(), "old".to_string()),
                     ("notes.txt".to_string(), "new".to_string()),
+                ]
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn changed_files_never_replace_a_file_in_a_folder_of_another_spelling() {
+        let upload = upload_over("docs/notes.txt", "Docs/notes.txt").await;
+        if upload.ignores_case {
+            assert_eq!(upload.warnings.len(), 1, "{:?}", upload.warnings);
+            let warning = upload.warnings[0].as_deref().expect("no warning");
+            assert!(warning.contains("Docs"), "{warning}");
+            assert_eq!(upload.skipped, 1);
+            assert_eq!(
+                upload.contents,
+                [("Docs/notes.txt".to_string(), "old".to_string())]
+            );
+        } else {
+            assert!(upload.warnings.is_empty(), "{:?}", upload.warnings);
+            assert_eq!(upload.skipped, 0);
+            assert_eq!(
+                upload.contents,
+                [
+                    ("Docs/notes.txt".to_string(), "old".to_string()),
+                    ("docs/notes.txt".to_string(), "new".to_string()),
                 ]
             );
         }

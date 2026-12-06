@@ -82,6 +82,7 @@ pub struct JobOptions {
     pub exclusive: Option<String>,
     pub case_check: CaseCheck,
     pub case_folders: usize,
+    pub run: Option<JobId>,
 }
 
 // A target that ignores case finds an existing file under any spelling, so before a copy
@@ -123,6 +124,7 @@ pub struct Conflict {
     pub target_size: u64,
     pub can_resume: bool,
     pub existing_name: Option<ExistingName>,
+    pub run: JobId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,9 +244,12 @@ struct Job {
     restore: Option<ResumePoint>,
     started: Option<Instant>,
     pending: Option<oneshot::Sender<ConflictDecision>>,
+    pending_case: bool,
     active: bool,
     last_emit: Option<Instant>,
     listings: HashMap<String, Vec<String>>,
+    run: JobId,
+    case_answer: Option<ConflictDecision>,
 }
 
 struct State {
@@ -547,6 +552,15 @@ impl TransferQueue {
         self.insert(request, options, None)
     }
 
+    // Jobs added with the same run share the answers to conflicts about upper and lower case.
+    // Run ids come from the job ids, so a job without a run forms one on its own.
+    pub fn new_run(&self) -> JobId {
+        let mut state = self.state();
+        let run = state.next_id;
+        state.next_id += 1;
+        run
+    }
+
     pub fn add_paused(
         &self,
         request: TransferRequest,
@@ -601,6 +615,7 @@ impl TransferQueue {
                 )
             })
             .unwrap_or_default();
+        let run = options.run.unwrap_or(id);
         state.jobs.push(Job {
             snapshot,
             request,
@@ -615,9 +630,12 @@ impl TransferQueue {
             restore: restore.filter(|point| point.next_item > 0),
             started: None,
             pending: None,
+            pending_case: false,
             active: false,
             last_emit: None,
             listings: HashMap::new(),
+            run,
+            case_answer: None,
         });
         drop(state);
         self.inner.wake.notify_one();
@@ -766,17 +784,24 @@ impl TransferQueue {
         }
     }
 
+    // An answer for all to a conflict about upper and lower case holds for the further such
+    // conflicts of the same run only. It never becomes the queue policy, which would replace
+    // files under another name, and the queue policy never answers these conflicts.
     pub fn decide(&self, id: JobId, decision: ConflictDecision, apply_to_all: bool) {
         let mut state = self.state();
+        let index = state.jobs.iter().position(|job| job.snapshot.id == id);
         if apply_to_all {
-            state.policy = decision.into();
+            match index.filter(|&index| state.jobs[index].pending_case) {
+                Some(index) => {
+                    let run = state.jobs[index].run;
+                    for job in state.jobs.iter_mut().filter(|job| job.run == run) {
+                        job.case_answer = Some(decision);
+                    }
+                }
+                None => state.policy = decision.into(),
+            }
         }
-        if let Some(sender) = state
-            .jobs
-            .iter_mut()
-            .find(|job| job.snapshot.id == id)
-            .and_then(|job| job.pending.take())
-        {
+        if let Some(sender) = index.and_then(|index| state.jobs[index].pending.take()) {
             let _ = sender.send(decision);
         }
     }
@@ -1263,12 +1288,13 @@ impl TransferQueue {
             return Err(Error::new(ErrorKind::AlreadyExists, target));
         }
         let target_size = existing.size.unwrap_or(0);
-        let (policy, case_check, case_folders) = self
+        let (policy, case_check, case_folders, run) = self
             .with_job(id, |job| {
                 (
                     job.options.policy,
                     job.options.case_check,
                     job.options.case_folders,
+                    job.run,
                 )
             })
             .unwrap_or_default();
@@ -1289,14 +1315,22 @@ impl TransferQueue {
             .filter(|name| matches!(name, ExistingName::DiffersInCase(_))),
             CaseCheck::Probe | CaseCheck::Known => None,
         };
+        let differs_in_case = matches!(existing_name, Some(ExistingName::DiffersInCase(_)));
         // Replacing a file under another name is never what the policy meant, so it asks.
-        let policy = match existing_name {
-            Some(ExistingName::DiffersInCase(_)) if replaces => ConflictPolicy::Ask,
-            _ => policy,
+        let policy = if differs_in_case && replaces {
+            ConflictPolicy::Ask
+        } else {
+            policy
         };
-        let decision = match policy {
-            ConflictPolicy::Ask => {
+        let case_answer = existing_name
+            .is_some()
+            .then(|| self.with_job(id, |job| job.case_answer).flatten())
+            .flatten();
+        let decision = match (policy, case_answer) {
+            (ConflictPolicy::Ask, Some(answer)) => answer,
+            (ConflictPolicy::Ask, None) => {
                 let (sender, receiver) = oneshot::channel();
+                let pending_case = existing_name.is_some();
                 let conflict = Conflict {
                     job: id,
                     target_path: target.to_string(),
@@ -1304,9 +1338,11 @@ impl TransferQueue {
                     target_size,
                     can_resume: resumable,
                     existing_name,
+                    run,
                 };
                 self.change(id, |job| {
                     job.pending = Some(sender);
+                    job.pending_case = pending_case;
                     job.snapshot.status = JobStatus::WaitingForDecision;
                 });
                 emit(&self.state(), TransferEvent::Conflict(conflict));
@@ -1323,10 +1359,15 @@ impl TransferQueue {
                     None => return Ok(Resolution::Interrupted(Control::Cancel)),
                 }
             }
-            ConflictPolicy::Overwrite => ConflictDecision::Overwrite,
-            ConflictPolicy::Skip => ConflictDecision::Skip,
-            ConflictPolicy::Resume => ConflictDecision::Resume,
-            ConflictPolicy::Rename => ConflictDecision::Rename,
+            (ConflictPolicy::Overwrite, _) => ConflictDecision::Overwrite,
+            (ConflictPolicy::Skip, _) => ConflictDecision::Skip,
+            (ConflictPolicy::Resume, _) => ConflictDecision::Resume,
+            (ConflictPolicy::Rename, _) => ConflictDecision::Rename,
+        };
+        // The existing file is another file, so resuming would append to it.
+        let decision = match decision {
+            ConflictDecision::Resume if differs_in_case => ConflictDecision::Overwrite,
+            decision => decision,
         };
         Ok(match decision {
             ConflictDecision::Overwrite => Resolution::Copy {
