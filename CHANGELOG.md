@@ -75,6 +75,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - If deleting several entries failed partway, those already deleted stayed in the file list, and comparing or synchronising the folder did nothing until it was refreshed. The list is now refreshed and the error is shown in the status bar. The same applies when creating or renaming fails.
 - Properties: if the dialog was closed while permissions were still being changed, the late result could close or show its error in the properties dialog of another file opened afterwards.
 - `hoplix-cli watch` checks the local folder before connecting. With a typo in the local path, it no longer asks for a password, code or server key first and only then reports that it is not a folder.
+- FTP and FTPS: when the server is full or the quota is used up (replies 452 and 552), Hoplix now says that there is not enough space instead of showing a general error, and no longer retries the upload in vain.
 
 #### Security
 
@@ -158,6 +159,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Schlug das Löschen mehrerer Einträge mittendrin fehl, blieben die schon gelöschten in der Dateiliste stehen, und Vergleichen oder Synchronisieren des Ordners tat nichts, bis er aktualisiert wurde. Die Liste wird jetzt aktualisiert und der Fehler in der Statusleiste angezeigt. Das gilt auch, wenn Anlegen oder Umbenennen fehlschlägt.
 - Eigenschaften: Wurde der Dialog geschlossen, während die Rechte noch geändert wurden, konnte das späte Ergebnis den danach geöffneten Eigenschaften-Dialog einer anderen Datei schließen oder dort seinen Fehler zeigen.
 - `hoplix-cli watch` prüft den lokalen Ordner vor dem Verbinden. Bei einem Tippfehler im lokalen Pfad fragt es nicht mehr erst nach Passwort, Code oder Serverschlüssel und meldet erst danach, dass es kein Ordner ist.
+- FTP und FTPS: Ist der Server voll oder das Kontingent aufgebraucht (Antworten 452 und 552), meldet Hoplix jetzt, dass nicht genug Platz frei ist, statt eines allgemeinen Fehlers, und wiederholt den Upload nicht mehr vergeblich.
 
 #### Sicherheit
 
