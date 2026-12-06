@@ -10,6 +10,10 @@ use crate::{Error, ErrorKind, Result};
 // Constants
 
 const MAX_DEPTH: usize = 128;
+// Each element costs about 150 bytes in the tree, so this keeps a hostile
+// 64 MiB WebDAV listing below 300 MB, while honest servers send about 8
+// elements per entry, which still allows about 250 000 entries.
+const MAX_ELEMENTS: usize = 2_000_000;
 
 // Types
 
@@ -46,11 +50,24 @@ impl Element {
 // Parsing
 
 pub(crate) fn parse(text: &str) -> Result<Element> {
+    parse_limited(text, MAX_ELEMENTS)
+}
+
+fn parse_limited(text: &str, max_elements: usize) -> Result<Element> {
     let mut reader = NsReader::from_str(text.trim_start_matches('\u{feff}'));
     let mut stack: Vec<Element> = Vec::new();
     let mut root = None;
+    let mut elements = 0;
     loop {
         let (namespace, event) = reader.read_resolved_event().map_err(malformed)?;
+        if matches!(event, Event::Start(_) | Event::Empty(_)) {
+            elements += 1;
+            if elements > max_elements {
+                return Err(invalid(&format!(
+                    "more than {max_elements} elements, the document is too large"
+                )));
+            }
+        }
         match event {
             Event::Start(start) => {
                 if stack.len() >= MAX_DEPTH {
@@ -197,5 +214,18 @@ mod tests {
         ] {
             assert!(parse(text).is_err(), "{text:?}");
         }
+    }
+
+    #[test]
+    fn documents_with_too_many_elements_are_refused() {
+        let document = |count: usize| format!("<a>{}</a>", "<b/>".repeat(count - 1));
+        let root = parse_limited(&document(5), 5).expect("parsing failed");
+        assert_eq!(root.children.len(), 4);
+        let error = parse_limited(&document(6), 5).expect_err("parsed");
+        assert_eq!(
+            error.detail(),
+            "invalid XML: more than 5 elements, the document is too large"
+        );
+        assert!(parse_limited("<a><b></b><b></b></a>", 2).is_err());
     }
 }
