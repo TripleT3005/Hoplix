@@ -67,6 +67,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - A full disk or an exceeded quota now shows “there is not enough space” instead of a general error, and the transfer is no longer retried in vain.
 - If the transfer history or the list of unfinished transfers contained bytes that are not valid UTF-8, Hoplix replaced them and saved the changed paths back, so resuming could miss the file. Like the other lists, such a file is now left untouched, and Hoplix says so.
 - Batch renaming: planning names that shift into each other, such as numbering 1,000 files one higher, took several seconds and froze the window while typing; it now takes about a millisecond.
+- While a connection was still being established, a recent connection chosen from the command palette, *Save and connect* on the sites page or *Connect* on a waiting transfer replaced its details, so it could open with the wrong server's details or a second connection started. These are now ignored until the running connection is finished; the palette offers them again then.
 - FTP and FTPS on servers that ignore case, such as IIS or FileZilla Server: renaming a file or folder only in upper and lower case (`a.txt` to `A.txt`) no longer fails with “already exists”.
 
 #### Security
@@ -143,6 +144,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Bei voller Festplatte oder überschrittenem Kontingent heißt es jetzt „es ist nicht genug Platz frei“ statt eines allgemeinen Fehlers, und die Übertragung wird nicht mehr vergeblich wiederholt.
 - Enthielten der Übertragungsverlauf oder die Liste unfertiger Übertragungen Bytes, die kein gültiges UTF-8 sind, ersetzte Hoplix sie und speicherte die veränderten Pfade zurück, sodass das Fortsetzen die Datei verfehlen konnte. Wie bei den anderen Listen bleibt eine solche Datei jetzt unangetastet, und Hoplix sagt das.
 - Stapel-Umbenennen: Das Planen von Namen, die ineinander verschoben werden, etwa 1.000 Dateien um eins höher nummerieren, dauerte mehrere Sekunden und blockierte beim Tippen das Fenster; jetzt dauert es etwa eine Millisekunde.
+- Während eine Verbindung noch aufgebaut wurde, ersetzten eine zuletzt verwendete Verbindung aus der Befehlspalette, *Speichern und verbinden* auf der Seite der Sites oder *Verbinden* bei einer wartenden Übertragung ihre Angaben, sodass sie mit den Angaben des falschen Servers geöffnet werden konnte oder eine zweite Verbindung startete. Sie werden jetzt ignoriert, bis die laufende Verbindung fertig ist; die Palette bietet sie dann wieder an.
 - FTP und FTPS auf Servern, die Groß- und Kleinschreibung nicht unterscheiden, etwa IIS oder FileZilla Server: Eine Datei oder einen Ordner nur in Groß- und Kleinschreibung umzubenennen (`a.txt` zu `A.txt`) scheitert nicht mehr mit „existiert bereits“.
 
 #### Sicherheit
