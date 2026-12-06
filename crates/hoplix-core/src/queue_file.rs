@@ -1,4 +1,3 @@
-use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -234,7 +233,7 @@ impl SavedQueue {
 
     pub fn load(directory: &Path) -> io::Result<Self> {
         Ok(read_if_present(&directory.join(QUEUE_FILE))?
-            .map_or_else(|| Self::default(), |text| Self::parse(&text)))
+            .map_or_else(Self::default, |text| Self::parse(&text)))
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {
@@ -248,6 +247,8 @@ impl SavedQueue {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::test_support::temporary_directory;
     use crate::test_support::test_password;
