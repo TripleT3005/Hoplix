@@ -494,6 +494,7 @@ history.export.text = Als Text exportieren
 history.export.no_path = Gib den Pfad der Datei ein, in die exportiert werden soll.
 history.export.done = {count} Einträge nach {path} exportiert
 history.export.failed = Exportieren fehlgeschlagen: {detail}
+history.export.missing_folder = Der Ordner existiert nicht: {path}
 history.empty = Noch keine abgeschlossenen Übertragungen.
 history.off = Der Übertragungsverlauf ist in den Einstellungen ausgeschaltet.
 transfer.conflict.title = Datei existiert bereits

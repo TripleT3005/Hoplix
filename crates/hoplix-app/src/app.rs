@@ -911,14 +911,17 @@ impl Hoplix {
                     self.return_from_key_folder(None);
                 }
             }
-            Message::OperationFinished(id, result) => match result {
-                Ok(()) => return self.refresh(id),
-                Err(error) => {
-                    if let Some(tab) = self.tab_mut(id) {
-                        tab.state = LoadState::Failed(error);
-                    }
+            Message::OperationFinished(id, result) => {
+                // A failed operation may still have changed the folder, for example when the
+                // second of several deleted entries fails, so the listing is refreshed and the
+                // error moves to the notice.
+                if let Err(error) = result
+                    && self.tab_mut(id).is_some()
+                {
+                    self.notice = Some(ui::error_text(&self.strings, &error));
                 }
-            },
+                return self.refresh(id);
+            }
             Message::KeyPressed {
                 key,
                 modifiers,

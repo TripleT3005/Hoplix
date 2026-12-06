@@ -473,7 +473,7 @@ pub fn default_path() -> String {
         .into_owned()
 }
 
-fn missing_folder(path: &Path) -> Option<ExchangeError> {
+pub(crate) fn missing_folder(path: &Path) -> Option<ExchangeError> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())?;
