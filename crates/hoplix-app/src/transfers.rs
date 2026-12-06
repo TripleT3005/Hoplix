@@ -465,11 +465,17 @@ impl Hoplix {
         if apply_to_all {
             // An answer for all covers the waiting conflicts of its own kind only: one about
             // upper and lower case those of the same run, any other one the other conflicts.
+            // Resuming continues a file of the same name, so a file under another name still
+            // asks, as the core does for an answer it remembers.
             let transfers = &self.transfers;
             let case = conflict.existing_name.is_some();
             self.conflicts.retain(|waiting| {
                 let covered = if case {
-                    waiting.existing_name.is_some() && waiting.run == conflict.run
+                    let differs_in_case =
+                        matches!(waiting.existing_name, Some(ExistingName::DiffersInCase(_)));
+                    waiting.existing_name.is_some()
+                        && waiting.run == conflict.run
+                        && !(decision == ConflictDecision::Resume && differs_in_case)
                 } else {
                     waiting.existing_name.is_none()
                 };
@@ -885,6 +891,98 @@ mod tests {
         let _ = app.update(Message::ConflictAnswered(ConflictDecision::Skip));
         assert!(app.dialog.is_none());
         assert!(app.conflicts.is_empty());
+    }
+
+    #[test]
+    fn resuming_for_all_still_asks_before_replacing_a_name_in_another_spelling() {
+        let root =
+            std::env::temp_dir().join(format!("hoplix-app-resume-case-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (source, target) = (root.join("source"), root.join("target"));
+        for (directory, files) in [
+            (&source, [("a.txt", "new a"), ("b.txt", "new b")]),
+            (&target, [("A.txt", "other"), ("b.txt", "new")]),
+        ] {
+            std::fs::create_dir_all(directory).expect("creating a folder failed");
+            for (name, content) in files {
+                std::fs::write(directory.join(name), content).expect("writing failed");
+            }
+        }
+        let ignores_case = target.join("a.txt").exists();
+        let text = |path: &std::path::Path| path.to_string_lossy().into_owned();
+
+        let mut app = app(Layout::Modern);
+        let mut events = app.transfers.subscribe();
+        let run = app.transfers.new_run();
+        for name in ["b.txt", "a.txt"] {
+            let request = TransferRequest {
+                source: Arc::new(LocalFileSystem),
+                source_path: text(&source.join(name)),
+                target: Arc::new(LocalFileSystem),
+                target_directory: text(&target),
+                target_name: None,
+            };
+            let options = JobOptions {
+                case_check: hoplix_core::CaseCheck::Clash,
+                run: Some(run),
+                ..JobOptions::default()
+            };
+            app.transfers.add_with(request, options);
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("creating the test runtime failed");
+        runtime.spawn(app.transfers.clone().drive());
+        let mut next_event = || {
+            runtime
+                .block_on(async {
+                    tokio::time::timeout(std::time::Duration::from_secs(10), events.recv()).await
+                })
+                .expect("the transfers did not go on in time")
+                .expect("the transfer queue stopped")
+        };
+
+        // Both conflicts wait at the same time, the one about the same name is shown first.
+        let mut conflicts = Vec::new();
+        while conflicts.len() < if ignores_case { 2 } else { 1 } {
+            match next_event() {
+                TransferEvent::Conflict(conflict) => conflicts.push(conflict),
+                event => {
+                    let _ = app.update(Message::TransferEvent(event));
+                }
+            }
+        }
+        conflicts.sort_by_key(|conflict| conflict.existing_name != Some(ExistingName::Same));
+        app.transfer_jobs = app.transfers.snapshots();
+        for conflict in conflicts.clone() {
+            let _ = app.update(Message::TransferEvent(TransferEvent::Conflict(conflict)));
+        }
+        assert_eq!(conflicts[0].existing_name, Some(ExistingName::Same));
+        let _ = app.update(Message::ConflictApplyToAll(true));
+        let _ = app.update(Message::ConflictAnswered(ConflictDecision::Resume));
+        if ignores_case {
+            assert_eq!(shown_conflict(&app), Some(conflicts[1].job));
+            let _ = app.update(Message::ConflictAnswered(ConflictDecision::Skip));
+        }
+        assert!(app.dialog.is_none());
+        while !app
+            .transfers
+            .snapshots()
+            .iter()
+            .all(|job| job.status.is_finished())
+        {
+            let event = next_event();
+            let _ = app.update(Message::TransferEvent(event));
+        }
+
+        let read = |name: &str| std::fs::read_to_string(target.join(name)).expect("missing");
+        assert_eq!(read("A.txt"), "other");
+        assert_eq!(read("b.txt"), "new b");
+        if !ignores_case {
+            assert_eq!(read("a.txt"), "new a");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
