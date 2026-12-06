@@ -67,6 +67,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Importing an encrypted site list that asks for an extreme number of key derivation rounds is now refused with a message instead of blocking Hoplix for hours.
 - Windows: files from a server that you open or edit are now marked as downloaded from the internet, like browsers do. Windows warns before running programs and scripts among them, and Office opens such documents in Protected View.
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` load the system DLLs they link against only from the Windows system folder, so a DLL with the same name placed next to the program (e.g. in the downloads folder) is no longer loaded.
+- Updates: if `settings.conf` cannot be read, Hoplix no longer asks GitHub for new versions on its own, because the automatic check may be switched off in that file. “Check now” still works. After “Check now” in the first seconds after start, switching off the automatic check now also stops the check that was still waiting.
 
 ### Deutsch
 
@@ -129,6 +130,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Der Import einer verschlüsselten Serverliste, die eine extrem hohe Zahl an Runden für die Schlüsselableitung verlangt, wird jetzt mit einem Hinweis abgelehnt, statt Hoplix stundenlang zu blockieren.
 - Windows: Dateien von einem Server, die du öffnest oder bearbeitest, werden jetzt wie bei Browsern als aus dem Internet heruntergeladen gekennzeichnet. Windows warnt, bevor darunter Programme und Skripte ausgeführt werden, und Office öffnet solche Dokumente in der geschützten Ansicht.
 - Unter Windows laden `hoplix.exe` und `hoplix-cli.exe` die System-DLLs, gegen die sie gelinkt sind, nur noch aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm (z. B. im Download-Ordner) wird nicht mehr geladen.
+- Updates: Ist `settings.conf` nicht lesbar, fragt Hoplix nicht mehr von sich aus bei GitHub nach neuen Versionen, denn in der Datei kann die automatische Prüfung abgeschaltet sein. „Jetzt prüfen“ geht weiterhin. Nach „Jetzt prüfen“ in den ersten Sekunden nach dem Start stoppt das Abschalten der automatischen Prüfung jetzt auch die noch wartende Prüfung.
 
 ## [0.7.5] - 2026-12-04
 

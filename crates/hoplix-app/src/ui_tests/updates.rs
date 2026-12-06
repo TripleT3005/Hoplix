@@ -112,6 +112,23 @@ fn nothing_is_requested_when_the_automatic_check_is_off() {
 }
 
 #[test]
+fn nothing_is_requested_when_the_settings_cannot_be_read() {
+    let harness = Harness::launch(
+        "update-unreadable",
+        Layout::Modern,
+        |root| {
+            let file = root.config().join(crate::settings::FILE_NAME);
+            fs::remove_file(&file).expect("removing failed");
+            fs::create_dir(&file).expect("creating failed");
+        },
+        Updates::offering(&[NEWER]),
+    );
+    assert!(harness.app.is_unreadable(crate::settings::FILE_NAME));
+    assert_eq!(harness.updates.requests(), 0);
+    assert_eq!(harness.app.dialog, None);
+}
+
+#[test]
 fn an_automatic_check_answered_after_switching_it_off_is_ignored() {
     let mut harness = launch(
         "update-switched-off",
