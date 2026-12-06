@@ -61,6 +61,11 @@ impl Hoplix {
             }
             UpdateMessage::CheckNow => {
                 if self.update_state != CheckState::Checking {
+                    // The waiting automatic check would only repeat this request, and its
+                    // handle would be lost once this result arrives.
+                    if let Some(handle) = self.update_task.take() {
+                        handle.abort();
+                    }
                     self.update_state = CheckState::Checking;
                     return self.fetch_releases(Duration::ZERO);
                 }
@@ -73,7 +78,12 @@ impl Hoplix {
 
     pub(crate) fn start_update_check(&mut self) -> Task<Message> {
         let now = update::unix_seconds(SystemTime::now());
-        if !self.settings.update_check || !update::is_due(self.settings.update_last_check, now) {
+        // Unreadable settings fall back to defaults, which would switch the check on even if
+        // the user had switched it off.
+        if self.is_unreadable(crate::settings::FILE_NAME)
+            || !self.settings.update_check
+            || !update::is_due(self.settings.update_last_check, now)
+        {
             return Task::none();
         }
         let (task, handle) = self.fetch_releases(self.services.update_delay).abortable();
@@ -159,5 +169,22 @@ impl Hoplix {
                 .clone()
                 .unwrap_or_else(|| update::RELEASES_PAGE.to_string()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+
+    #[test]
+    fn checking_now_stops_the_waiting_automatic_check() {
+        let mut app = Hoplix::with_settings(Settings::default(), None);
+        let (_, handle) = Task::<Message>::none().abortable();
+        app.update_task = Some(handle.clone());
+        let _ = app.update_updates(UpdateMessage::CheckNow);
+        assert!(handle.is_aborted());
+        assert!(app.update_task.is_none());
+        assert_eq!(app.update_state, CheckState::Checking);
     }
 }

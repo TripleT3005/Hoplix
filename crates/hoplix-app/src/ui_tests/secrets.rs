@@ -165,7 +165,7 @@ fn the_master_password_can_be_changed() {
     let renewed = test_password();
     harness.type_text(&renewed);
     confirm_input(&mut harness, &renewed);
-    harness.click("Change");
+    harness.click_topmost("Change");
     assert!(harness.app.dialog.is_none());
     assert!(harness.has("The master password has been changed."));
     assert!(Vault::unlock(&harness.root.config(), master()).is_err());

@@ -112,6 +112,23 @@ fn nothing_is_requested_when_the_automatic_check_is_off() {
 }
 
 #[test]
+fn nothing_is_requested_when_the_settings_cannot_be_read() {
+    let harness = Harness::launch(
+        "update-unreadable",
+        Layout::Modern,
+        |root| {
+            let file = root.config().join(crate::settings::FILE_NAME);
+            fs::remove_file(&file).expect("removing failed");
+            fs::create_dir(&file).expect("creating failed");
+        },
+        Updates::offering(&[NEWER]),
+    );
+    assert!(harness.app.is_unreadable(crate::settings::FILE_NAME));
+    assert_eq!(harness.updates.requests(), 0);
+    assert_eq!(harness.app.dialog, None);
+}
+
+#[test]
 fn an_automatic_check_answered_after_switching_it_off_is_ignored() {
     let mut harness = launch(
         "update-switched-off",
@@ -169,7 +186,7 @@ fn a_new_version_is_offered_once_and_stays_in_the_status_bar() {
     open_settings(&mut harness);
     harness.click("Check now");
     assert!(harness.has("Hoplix 100.0.0-beta.1 is available"));
-    harness.click("Open release page");
+    harness.click_topmost("Open release page");
     assert_eq!(harness.app.dialog, None);
     assert_eq!(
         opened_urls(&harness),
