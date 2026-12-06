@@ -67,6 +67,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - A full disk or an exceeded quota now shows “there is not enough space” instead of a general error, and the transfer is no longer retried in vain.
 - If the transfer history or the list of unfinished transfers contained bytes that are not valid UTF-8, Hoplix replaced them and saved the changed paths back, so resuming could miss the file. Like the other lists, such a file is now left untouched, and Hoplix says so.
 - Batch renaming: planning names that shift into each other, such as numbering 1,000 files one higher, took several seconds and froze the window while typing; it now takes about a millisecond.
+- WebDAV: if the connection broke off during an upload while the file was still being read, the error only said “broken pipe” instead of naming the connection error, and an internal error message was written to the console.
 
 #### Security
 
@@ -142,6 +143,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Bei voller Festplatte oder überschrittenem Kontingent heißt es jetzt „es ist nicht genug Platz frei“ statt eines allgemeinen Fehlers, und die Übertragung wird nicht mehr vergeblich wiederholt.
 - Enthielten der Übertragungsverlauf oder die Liste unfertiger Übertragungen Bytes, die kein gültiges UTF-8 sind, ersetzte Hoplix sie und speicherte die veränderten Pfade zurück, sodass das Fortsetzen die Datei verfehlen konnte. Wie bei den anderen Listen bleibt eine solche Datei jetzt unangetastet, und Hoplix sagt das.
 - Stapel-Umbenennen: Das Planen von Namen, die ineinander verschoben werden, etwa 1.000 Dateien um eins höher nummerieren, dauerte mehrere Sekunden und blockierte beim Tippen das Fenster; jetzt dauert es etwa eine Millisekunde.
+- WebDAV: Brach die Verbindung während eines Uploads ab, während die Datei noch gelesen wurde, hieß der Fehler nur „broken pipe“ statt den Verbindungsfehler zu nennen, und eine interne Fehlermeldung landete in der Konsole.
 
 #### Sicherheit
 
