@@ -94,11 +94,14 @@ pub fn view(app: &Hoplix) -> Element<'_, Message> {
         base = base.push(panel);
     }
     let base = base.push(status_bar(app));
-    match (&app.dialog, &app.palette) {
-        (Some(current), _) => stack![base, dialog::view(app, current)].into(),
-        (None, Some(palette)) => stack![base, palette::view(app, palette)].into(),
-        (None, None) => base.into(),
-    }
+    // The root stays a stack with the same children, so opening a dialog keeps the widget
+    // state of the main window (scroll offsets, focus) instead of rebuilding it.
+    let overlay = match (&app.dialog, &app.palette) {
+        (Some(current), _) => dialog::view(app, current),
+        (None, Some(palette)) => palette::view(app, palette),
+        (None, None) => Space::new().into(),
+    };
+    stack![base, overlay].into()
 }
 
 fn top_bar(app: &Hoplix) -> Element<'_, Message> {

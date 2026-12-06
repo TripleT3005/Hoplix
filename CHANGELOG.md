@@ -63,6 +63,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Properties: “Apply” no longer stays busy when the tab of the file is gone.
 - `hoplix-cli watch` kept every finished upload in memory, so a watch running for days used more and more memory and got slower with each upload.
 - `hoplix-cli`: an IPv6 address without square brackets (for example `sftp://demo@fe80::1/`) was silently split at its last colon and led to a confusing connection error on a wrong port. It is now rejected with a hint to write it as `[fe80::1]:port`.
+- Opening a dialog or the command palette no longer resets the main window: the scroll position of file lists, search results, history and settings and the cursor in input fields stay as they were.
 
 #### Security
 
@@ -131,6 +132,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Eigenschaften: „Übernehmen“ bleibt nicht mehr hängen, wenn der Tab der Datei geschlossen wurde.
 - `hoplix-cli watch` behielt jeden fertigen Upload im Speicher, sodass ein tagelang laufendes `watch` immer mehr Speicher brauchte und mit jedem Upload langsamer wurde.
 - `hoplix-cli`: Eine IPv6-Adresse ohne eckige Klammern (zum Beispiel `sftp://demo@fe80::1/`) wurde still am letzten Doppelpunkt zerlegt und führte zu einem unverständlichen Verbindungsfehler auf einem falschen Port. Sie wird jetzt mit dem Hinweis abgelehnt, sie als `[fe80::1]:port` zu schreiben.
+- Ein Dialog oder die Befehlspalette setzt das Hauptfenster nicht mehr zurück: Die Scrollposition von Dateilisten, Suchergebnissen, Verlauf und Einstellungen sowie der Cursor in Eingabefeldern bleiben erhalten.
 
 #### Sicherheit
 
