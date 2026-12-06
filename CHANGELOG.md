@@ -76,6 +76,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - On Windows, `hoplix.exe` and `hoplix-cli.exe` load the system DLLs they link against only from the Windows system folder, so a DLL with the same name placed next to the program (e.g. in the downloads folder) is no longer loaded.
 - FTPS with implicit TLS through a proxy no longer passes the connection through a temporary port on `127.0.0.1`, which another program on the same computer could have taken over.
 - Updates: if `settings.conf` cannot be read, Hoplix no longer asks GitHub for new versions on its own, because the automatic check may be switched off in that file. “Check now” still works. After “Check now” in the first seconds after start, switching off the automatic check now also stops the check that was still waiting.
+- Windows: libraries that Hoplix and `hoplix-cli` load while running, such as the Direct3D and Vulkan libraries for drawing the window, now also come only from the Windows system folder, so a DLL with the same name next to the program or in the current folder is not loaded.
 
 ### Deutsch
 
@@ -147,6 +148,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Unter Windows laden `hoplix.exe` und `hoplix-cli.exe` die System-DLLs, gegen die sie gelinkt sind, nur noch aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm (z. B. im Download-Ordner) wird nicht mehr geladen.
 - FTPS mit implizitem TLS über einen Proxy leitet die Verbindung nicht mehr über einen vorübergehenden Port auf `127.0.0.1`, den ein anderes Programm auf demselben Computer hätte übernehmen können.
 - Updates: Ist `settings.conf` nicht lesbar, fragt Hoplix nicht mehr von sich aus bei GitHub nach neuen Versionen, denn in der Datei kann die automatische Prüfung abgeschaltet sein. „Jetzt prüfen“ geht weiterhin. Nach „Jetzt prüfen“ in den ersten Sekunden nach dem Start stoppt das Abschalten der automatischen Prüfung jetzt auch die noch wartende Prüfung.
+- Windows: Bibliotheken, die Hoplix und `hoplix-cli` erst während der Ausführung laden, etwa die Direct3D- und Vulkan-Bibliotheken zum Zeichnen des Fensters, kommen jetzt ebenfalls nur aus dem Windows-Systemordner; eine gleichnamige DLL neben dem Programm oder im aktuellen Ordner wird nicht geladen.
 
 ## [0.7.5] - 2026-12-04
 
