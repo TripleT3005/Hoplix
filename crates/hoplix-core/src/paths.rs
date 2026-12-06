@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 // Constants
 
 const CONFIG_OVERRIDE: &str = "HOPLIX_CONFIG_DIR";
-pub const PORTABLE_MARKER: &str = "hoplix.portable";
-pub const PORTABLE_CONFIG_DIR: &str = "config";
+const PORTABLE_MARKER: &str = "hoplix.portable";
+const PORTABLE_CONFIG_DIR: &str = "config";
 const KNOWN_HOSTS_FILE: &str = "known_hosts";
 const TRUSTED_CERTIFICATES_FILE: &str = "trusted_certificates";
 
@@ -39,7 +39,7 @@ pub fn config_dir() -> Option<PathBuf> {
     )
 }
 
-pub fn resolve_config_dir(
+fn resolve_config_dir(
     override_dir: Option<PathBuf>,
     portable_dir: Option<PathBuf>,
     system_dir: Option<PathBuf>,
@@ -61,7 +61,7 @@ pub fn portable_dir() -> Option<PathBuf> {
         .filter(|directory| has_portable_marker(directory))
 }
 
-pub fn has_portable_marker(directory: &Path) -> bool {
+fn has_portable_marker(directory: &Path) -> bool {
     directory.join(PORTABLE_MARKER).is_file()
 }
 

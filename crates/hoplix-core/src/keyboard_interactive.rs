@@ -118,7 +118,7 @@ pub(crate) fn is_bidi_control(character: char) -> bool {
     )
 }
 
-pub fn clean_text(text: &str) -> String {
+pub(crate) fn clean_text(text: &str) -> String {
     text.chars()
         .filter(|&character| {
             !is_bidi_control(character)

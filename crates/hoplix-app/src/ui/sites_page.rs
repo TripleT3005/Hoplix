@@ -1,4 +1,6 @@
-use hoplix_core::{FileNameEncoding, FtpMode, Site};
+use hoplix_core::{
+    DEFAULT_CONNECT_TIMEOUT, DEFAULT_SSH_KEEPALIVE, FileNameEncoding, FtpMode, Site,
+};
 use iced::widget::{
     Column, Space, Text, button, checkbox, column, combo_box, container, mouse_area, pick_list,
     responsive, row, scrollable, text, text_editor, text_input, tooltip,
@@ -28,8 +30,6 @@ const NOTES_HEIGHT: f32 = 90.0;
 const ROW_PADDING: [u16; 2] = [4, 8];
 const NUMBER_WIDTH: f32 = 120.0;
 const TOOLTIP_WIDTH: f32 = 320.0;
-const DEFAULT_TIMEOUT: u32 = 20;
-const DEFAULT_SFTP_KEEPALIVE: u32 = 30;
 pub const EDITOR_SCROLL_ID: &str = "site-editor";
 
 // Page
@@ -407,7 +407,7 @@ fn connection_options<'a>(strings: &'a Strings, form: &'a SiteForm) -> Vec<Eleme
     let keepalive_placeholder = if form.connection.protocol.uses_ssh() {
         strings.format(
             "sites.advanced.default_seconds",
-            &[("count", &DEFAULT_SFTP_KEEPALIVE.to_string())],
+            &[("count", &DEFAULT_SSH_KEEPALIVE.as_secs().to_string())],
         )
     } else {
         strings.get("sites.advanced.keepalive.off").to_string()
@@ -418,7 +418,7 @@ fn connection_options<'a>(strings: &'a Strings, form: &'a SiteForm) -> Vec<Eleme
             number_input(
                 &strings.format(
                     "sites.advanced.default_seconds",
-                    &[("count", &DEFAULT_TIMEOUT.to_string())],
+                    &[("count", &DEFAULT_CONNECT_TIMEOUT.as_secs().to_string())],
                 ),
                 &options.connect_timeout,
                 OptionField::ConnectTimeout,

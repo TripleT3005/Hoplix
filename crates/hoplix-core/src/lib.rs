@@ -67,21 +67,18 @@ pub use file_system::{
 pub use ftp::{FtpFileSystem, ensure_passive_mode};
 pub use history::{
     DEFAULT_HISTORY_LIMIT, ExportLabels, HISTORY_FILE, History, HistoryEntry, HistoryResult,
-    MAX_HISTORY_LIMIT, csv_field, to_csv, to_plain_text,
+    MAX_HISTORY_LIMIT, to_csv, to_plain_text,
 };
 pub use keyboard_interactive::{
     PROMPT_CANCELLED, PROMPT_UNAVAILABLE, PromptField, PromptRequest, Prompter, SharedPrompter,
-    clean_text, is_cancelled, is_password_prompt,
+    is_cancelled, is_password_prompt,
 };
 pub use local::LocalFileSystem;
 pub use options::{
-    ConnectionOptions, FileNameEncoding, FtpMode, MAX_TIMEOUT_SECONDS, seconds_from_text,
-    seconds_text,
+    ConnectionOptions, DEFAULT_CONNECT_TIMEOUT, DEFAULT_SSH_KEEPALIVE, FileNameEncoding, FtpMode,
+    MAX_TIMEOUT_SECONDS, seconds_from_text, seconds_text,
 };
-pub use paths::{
-    PORTABLE_CONFIG_DIR, PORTABLE_MARKER, TrustStore, config_dir, has_portable_marker, is_portable,
-    portable_dir, resolve_config_dir,
-};
+pub use paths::{TrustStore, config_dir, is_portable, portable_dir};
 pub use properties::{
     FolderSize, PERMISSION_BITS, PermissionChange, Properties, WindowsAttributes, folder_size,
     mode_text, parse_mode, parse_permission_text, permission_text, set_permissions_with,
@@ -89,7 +86,7 @@ pub use properties::{
 pub use proxy::{Proxy, ProxyCredentials, ProxyKind};
 pub use queue_file::{Location, QUEUE_FILE, SavedJob, SavedQueue};
 pub use rate::RateLimiter;
-pub use recent::{MAX_RECENT, RECENT_FILE, RecentConnection, RecentList};
+pub use recent::{RECENT_FILE, RecentConnection, RecentList};
 pub use rename::{
     CaseChange, CaseScope, Counter, DEFAULT_RENAME_PATTERN, FolderNames, PlannedRename, RenamePlan,
     RenameRules, RenameSource, RenameStep, RowStatus, Timestamp, apply_step, change_case,
@@ -100,7 +97,7 @@ pub use route::{
     JumpHost, Relay, Route, connect_via, connect_via_approving, connect_via_prompting,
     connect_via_with,
 };
-pub use search::{NameFilter, Search, SearchBatch, SearchHit, Visited, Walk};
+pub use search::{NameFilter, Search, SearchBatch, SearchHit};
 pub use secrets::{
     DEFAULT_ITERATIONS, Keyring, Moved, SecretBackend, SecretSlot, VAULT_FILE, Vault,
     change_master_password, create_vault_from_keyring, jump_secret_name, move_to_keyring,
@@ -119,8 +116,8 @@ pub use ssh::{SERVER_CLOSED, auto_reconnect, fingerprint, set_auto_reconnect};
 pub use ssh_agent::{AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED};
 pub use ssh_keys::{
     AUTHORIZED_KEYS, AuthorizedKey, GeneratedKey, KeyInstall, SSH_FOLDER, addition, contains_key,
-    existing_key_files, generate_key, install_public_key, key_file_name, parse_public_key,
-    private_key_path, public_key_fingerprint, public_key_path, read_public_key,
+    existing_key_files, generate_key, install_public_key, key_file_name, private_key_path,
+    public_key_path, read_public_key,
 };
 pub use storage::{remove_if_present, write_atomically};
 pub use sync::{

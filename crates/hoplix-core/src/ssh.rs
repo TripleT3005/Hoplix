@@ -19,14 +19,13 @@ use crate::keyboard_interactive::{
     self, AuthChannel, Methods, NextSignIn, Outcome, PromptField, PromptRequest, Prompter,
     SharedPrompter, SignIn, Step,
 };
+use crate::options::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_SSH_KEEPALIVE};
 use crate::route::Route;
 use crate::{BoxFuture, ConnectionOptions, Error, ErrorKind, Result, proxy, ssh_agent};
 
 // Constants
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(600);
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 const PROMPT_PAUSE: Duration = Duration::from_secs(24 * 60 * 60);
 const MIN_REMAINING: Duration = Duration::from_secs(5);
 const MAX_FAREWELL: usize = 300;
@@ -372,7 +371,7 @@ async fn establish(
     approver: Option<HostKeyApprover>,
 ) -> Result<(SshLink, Vec<HostKeyTrust>)> {
     let deadline = Arc::new(Mutex::new(
-        Instant::now() + options.timeout_or(CONNECT_TIMEOUT),
+        Instant::now() + options.timeout_or(DEFAULT_CONNECT_TIMEOUT),
     ));
     let prompter = prompter.map(|inner| {
         Arc::new(PausingPrompter {
@@ -460,7 +459,7 @@ async fn open_connection(
 ) -> Result<(SshLink, Vec<HostKeyTrust>)> {
     let config = Arc::new(client::Config {
         inactivity_timeout: Some(INACTIVITY_TIMEOUT),
-        keepalive_interval: Some(options.keepalive().unwrap_or(KEEPALIVE_INTERVAL)),
+        keepalive_interval: Some(options.keepalive().unwrap_or(DEFAULT_SSH_KEEPALIVE)),
         ..client::Config::default()
     });
     let mut accepted_keys = Vec::new();
