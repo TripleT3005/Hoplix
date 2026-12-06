@@ -1,10 +1,9 @@
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use hoplix_core::{
     ANONYMOUS_USER, Authentication, ConnectionOptions, ConnectionParams, Error, ErrorKind,
-    FileSystem, HostKeyApprover, HostKeyTrust, JumpHost, LocalFileSystem, ProxyCredentials, Relay,
-    Route, SharedPrompter, TrustStore,
+    FileSystem, HostKeyApprover, HostKeyTrust, JumpHost, LocalFileSystem, Protocol,
+    ProxyCredentials, Relay, Route, SharedPrompter, TrustStore,
 };
 
 use crate::arguments::Options;
@@ -248,37 +247,50 @@ pub(crate) fn authentication(
     remote: &RemoteTarget,
     options: &Options,
 ) -> Result<Authentication, String> {
+    if let Some(chosen) = chosen_authentication(options, remote.protocol, &remote.host) {
+        return chosen;
+    }
+    if remote.username == ANONYMOUS_USER && !remote.protocol.supports_key_files() {
+        return Ok(Authentication::anonymous());
+    }
+    if remote.protocol.uses_ssh() && crate::prompt::is_available() {
+        return Ok(Authentication::Password(String::new()));
+    }
+    Err(
+        "sign in needs --key <file>, --agent or --password-env <name> (or a terminal that answers the server's prompts)"
+            .to_string(),
+    )
+}
+
+pub(crate) fn chosen_authentication(
+    options: &Options,
+    protocol: Protocol,
+    label: &str,
+) -> Option<Result<Authentication, String>> {
     if options.agent {
-        if !remote.protocol.supports_key_files() {
-            return Err("--agent only works with SFTP".to_string());
+        if !protocol.supports_key_files() {
+            return Some(Err("--agent only works with SFTP".to_string()));
         }
-        return Ok(Authentication::Agent);
+        return Some(Ok(Authentication::Agent));
     }
     if let Some(key) = &options.key {
-        let passphrase = options
-            .passphrase_env
-            .as_deref()
-            .map(|name| secret(name, "key passphrase"))
-            .transpose()?;
-        return Ok(Authentication::KeyFile {
-            path: PathBuf::from(key),
-            passphrase,
-        });
+        return Some(
+            key_passphrase(options).map(|passphrase| Authentication::KeyFile {
+                path: key.clone(),
+                passphrase,
+            }),
+        );
     }
-    match options.password_env.as_deref() {
-        Some(name) => Ok(Authentication::Password(secret(
-            name,
-            &format!("password of {}", remote.host),
-        )?)),
-        None if remote.username == ANONYMOUS_USER && !remote.protocol.supports_key_files() => {
-            Ok(Authentication::anonymous())
-        }
-        None if remote.protocol.uses_ssh() && crate::prompt::is_available() => {
-            Ok(Authentication::Password(String::new()))
-        }
-        None => Err(
-            "sign in needs --key <file>, --agent or --password-env <name> (or a terminal that answers the server's prompts)"
-                .to_string(),
-        ),
-    }
+    options
+        .password_env
+        .as_deref()
+        .map(|name| secret(name, &format!("password of {label}")).map(Authentication::Password))
+}
+
+pub(crate) fn key_passphrase(options: &Options) -> Result<Option<String>, String> {
+    options
+        .passphrase_env
+        .as_deref()
+        .map(|name| secret(name, "key passphrase"))
+        .transpose()
 }
