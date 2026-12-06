@@ -68,6 +68,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - If the transfer history or the list of unfinished transfers contained bytes that are not valid UTF-8, Hoplix replaced them and saved the changed paths back, so resuming could miss the file. Like the other lists, such a file is now left untouched, and Hoplix says so.
 - Batch renaming: planning names that shift into each other, such as numbering 1,000 files one higher, took several seconds and froze the window while typing; it now takes about a millisecond.
 - While a connection was still being established, a recent connection chosen from the command palette, *Save and connect* on the sites page or *Connect* on a waiting transfer replaced its details, so it could open with the wrong server's details or a second connection started. These are now ignored until the running connection is finished; the palette offers them again then.
+- Batch renaming: changing only upper and lower case (`a.txt` to `A.txt`) in a server folder failed with “already exists” on servers that ignore case, such as OpenSSH on Windows.
 - WebDAV: if the connection broke off during an upload while the file was still being read, the error only said “broken pipe” instead of naming the connection error, and an internal error message was written to the console.
 
 #### Security
@@ -145,6 +146,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Enthielten der Übertragungsverlauf oder die Liste unfertiger Übertragungen Bytes, die kein gültiges UTF-8 sind, ersetzte Hoplix sie und speicherte die veränderten Pfade zurück, sodass das Fortsetzen die Datei verfehlen konnte. Wie bei den anderen Listen bleibt eine solche Datei jetzt unangetastet, und Hoplix sagt das.
 - Stapel-Umbenennen: Das Planen von Namen, die ineinander verschoben werden, etwa 1.000 Dateien um eins höher nummerieren, dauerte mehrere Sekunden und blockierte beim Tippen das Fenster; jetzt dauert es etwa eine Millisekunde.
 - Während eine Verbindung noch aufgebaut wurde, ersetzten eine zuletzt verwendete Verbindung aus der Befehlspalette, *Speichern und verbinden* auf der Seite der Sites oder *Verbinden* bei einer wartenden Übertragung ihre Angaben, sodass sie mit den Angaben des falschen Servers geöffnet werden konnte oder eine zweite Verbindung startete. Sie werden jetzt ignoriert, bis die laufende Verbindung fertig ist; die Palette bietet sie dann wieder an.
+- Stapel-Umbenennen: Nur die Groß- und Kleinschreibung zu ändern (`a.txt` zu `A.txt`), scheiterte in einem Serverordner mit „existiert bereits“, wenn der Server sie nicht unterscheidet, etwa OpenSSH unter Windows.
 - WebDAV: Brach die Verbindung während eines Uploads ab, während die Datei noch gelesen wurde, hieß der Fehler nur „broken pipe“ statt den Verbindungsfehler zu nennen, und eine interne Fehlermeldung landete in der Konsole.
 
 #### Sicherheit
