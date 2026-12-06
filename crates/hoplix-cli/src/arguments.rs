@@ -1435,6 +1435,8 @@ mod tests {
             &["ls", "x", "--proxy", "socks5://user:pw@proxy.test"],
             &["ls", "x", "--proxy", "http://proxy.test/path"],
             &["ls", "x", "--proxy", "http://:8080"],
+            &["ls", "x", "--proxy", "socks5://::1:1080"],
+            &["ls", "x", "--jump", "hop@fe80::1", "--jump-agent"],
             &["ls", "x", "--proxy-user", "tester"],
             &[
                 "ls",
