@@ -33,7 +33,6 @@ services:
       - 127.0.0.1:2221-2224:2221-2224
       - 127.0.0.1:2280:2280
       - 127.0.0.1:2443:2443
-      - 127.0.0.1:2900:2900
       - 127.0.0.1:2990:2990
       - 127.0.0.1:40000-40019:40000-40019
 
@@ -122,25 +121,6 @@ services:
       start_period: 300s
       start_interval: 2s
 
-  s3:
-    profiles: [s3]
-    build: ../s3
-    image: hoplix-test-s3:latest
-    container_name: hoplix-test-s3
-    labels:
-      <<: *labels
-      purpose: S3 server with SigV4 checks (Garage)
-    volumes:
-      - s3-meta:/var/lib/garage/meta
-      - s3-data:/var/lib/garage/data
-      - type: bind
-        source: ${HOPLIX_TEST_HOME:-${USERPROFILE:-${HOME}}}/.hoplix-test-s3
-        target: /state
-        bind:
-          create_host_path: true
-    ports:
-      - 127.0.0.1:2910:3900
-
   desktop:
     profiles: [desktop]
     build: ../desktop
@@ -196,10 +176,6 @@ volumes:
   nextcloud-apache-data:
     labels: *labels
   nextcloud-nginx-data:
-    labels: *labels
-  s3-meta:
-    labels: *labels
-  s3-data:
     labels: *labels
 
 # Network

@@ -9,6 +9,7 @@ const SITE_SCHEME: &str = "site";
 const MISSING_USER: &str = "missing user name in the address";
 const INVALID_ADDRESS: &str = "invalid address, write IPv6 addresses as [::1]:port";
 const SCP_REMOVED: &str = "scp:// is no longer supported, use sftp:// instead";
+const S3_REMOVED: &str = "s3:// is no longer supported";
 pub(crate) const PASSWORD_IN_ADDRESS: &str = "do not put a password into the address, use --password-env <name> (write : in a user name as %3A)";
 
 // Types
@@ -54,6 +55,9 @@ impl Target {
         if scheme.eq_ignore_ascii_case("scp") {
             return Err(SCP_REMOVED.to_string());
         }
+        if scheme.eq_ignore_ascii_case("s3") {
+            return Err(S3_REMOVED.to_string());
+        }
         let protocol = Protocol::ALL
             .into_iter()
             .find(|protocol| protocol.scheme().eq_ignore_ascii_case(scheme))
@@ -62,9 +66,6 @@ impl Target {
             Some(index) => (&rest[..index], &rest[index..]),
             None => (rest, ""),
         };
-        if protocol.is_s3() {
-            return Self::parse_s3(authority, path);
-        }
         let (username, address) = match authority.rsplit_once('@') {
             Some((username, _)) if username.contains(':') => {
                 return Err(PASSWORD_IN_ADDRESS.to_string());
@@ -87,34 +88,6 @@ impl Target {
             port,
             username,
             path,
-        }))
-    }
-}
-
-impl Target {
-    fn parse_s3(bucket: &str, path: &str) -> Result<Self, String> {
-        if bucket.contains('@') {
-            return Err(
-                "do not put credentials into s3:// addresses, use --access-key and --secret-env"
-                    .to_string(),
-            );
-        }
-        let bucket = decode(bucket)?;
-        if !hoplix_core::is_valid_bucket(&bucket) {
-            return Err("invalid bucket name in the address".to_string());
-        }
-        let path = decode(path)?;
-        let path = if path.is_empty() {
-            "/".to_string()
-        } else {
-            path
-        };
-        Ok(Self::Remote(RemoteTarget {
-            protocol: Protocol::S3,
-            host: bucket,
-            port: Protocol::S3.default_port(),
-            username: String::new(),
-            path: RemotePath::Absolute(path),
         }))
     }
 }
@@ -297,20 +270,9 @@ mod tests {
     }
 
     #[test]
-    fn s3_urls_name_the_bucket_and_key() {
-        let target = remote("s3://demo-bucket/backups/a%20b.txt");
-        assert_eq!(target.protocol, Protocol::S3);
-        assert_eq!(target.host, "demo-bucket");
-        assert_eq!(
-            target.path,
-            RemotePath::Absolute("/backups/a b.txt".to_string())
-        );
-        assert_eq!(
-            remote("S3://demo-bucket").path,
-            RemotePath::Absolute("/".to_string())
-        );
-        for text in ["s3://key@demo-bucket/", "s3:///path", "s3://a b/"] {
-            assert!(Target::parse(text).is_err(), "{text}");
+    fn s3_urls_are_refused() {
+        for text in ["s3://demo-bucket/backups", "S3://key:MARKER@demo-bucket/"] {
+            assert_eq!(Target::parse(text), Err(S3_REMOVED.to_string()));
         }
     }
 

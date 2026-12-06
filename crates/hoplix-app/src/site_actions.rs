@@ -323,9 +323,12 @@ impl Hoplix {
         let sites = &self.sites;
         if all_sites_known
             && let Err(error) = vault.retain(|name| {
-                site_id_of(name)
-                    .and_then(|id| sites.get(id))
-                    .is_some_and(|site| site.saved_secret_names().iter().any(|saved| saved == name))
+                site_id_of(name).is_some_and(|id| {
+                    sites.is_retired(id)
+                        || sites.get(id).is_some_and(|site| {
+                            site.saved_secret_names().iter().any(|saved| saved == name)
+                        })
+                })
             })
         {
             self.report_secret_error(&error);

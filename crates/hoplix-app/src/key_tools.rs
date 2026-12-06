@@ -622,7 +622,7 @@ impl Hoplix {
             .unwrap_or_default();
         let options = ConnectionOptions {
             base_path: String::new(),
-            ..form.connection_options(site_options)
+            ..site_options
         };
         let Some(trust_store) = self.config_dir.as_deref().map(TrustStore::in_directory) else {
             self.fail_copy(Error::new(ErrorKind::Other, "known_hosts"));

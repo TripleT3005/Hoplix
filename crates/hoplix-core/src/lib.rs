@@ -24,7 +24,6 @@ mod rate;
 mod recent;
 mod rename;
 mod route;
-mod s3;
 mod search;
 mod secrets;
 mod sftp;
@@ -101,7 +100,6 @@ pub use route::{
     JumpHost, Relay, Route, connect_via, connect_via_approving, connect_via_prompting,
     connect_via_with,
 };
-pub use s3::{S3_DEFAULT_REGION, S3FileSystem, S3Options, is_valid_bucket};
 pub use search::{NameFilter, Search, SearchBatch, SearchHit, Visited, Walk};
 pub use secrets::{
     DEFAULT_ITERATIONS, Keyring, Moved, SecretBackend, SecretSlot, VAULT_FILE, Vault,

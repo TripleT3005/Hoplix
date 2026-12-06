@@ -373,3 +373,38 @@ fn a_master_password_works_while_the_keyring_is_unavailable() {
         Some(password())
     );
 }
+
+// Retired protocols
+
+#[test]
+fn s3_sites_stay_hidden_with_their_saved_passwords() {
+    const S3_SITE: &str = "[site]\nid = s3a\nname = Media\nprotocol = s3\nhost = s3.example.test\nusername = demo-access\ns3_bucket = demo-media\nsave_secrets = true\n";
+    let s3_secret = test_password();
+    let mut harness = Harness::start("vault-retired", Layout::Modern, |root| {
+        prepare(root, true);
+        let path = root.config().join(hoplix_core::SITES_FILE);
+        let mut text = fs::read_to_string(&path).expect("sites missing");
+        text.push_str(S3_SITE);
+        fs::write(&path, text).expect("writing failed");
+        let mut vault = Vault::unlock(&root.config(), master()).expect("vault missing");
+        vault
+            .set(&secret_name("s3a"), &s3_secret)
+            .expect("storing failed");
+    });
+    assert!(harness.contains("Saved sites that use S3 (1) are hidden"));
+    harness.click("Sites");
+    assert!(harness.has("Web") && !harness.has("Media"));
+    harness.double_click("Web");
+    harness.type_text(master());
+    harness.key(Named::Enter);
+    assert_eq!(harness.app.page, Page::Browser);
+
+    let vault = Vault::unlock(&harness.root.config(), master()).expect("vault missing");
+    assert_eq!(
+        vault.get(&secret_name("s3a")).expect("readable"),
+        Some(s3_secret)
+    );
+    let saved = fs::read_to_string(harness.root.config().join(hoplix_core::SITES_FILE))
+        .expect("sites missing");
+    assert!(saved.contains("protocol = s3") && saved.contains("s3_bucket = demo-media"));
+}

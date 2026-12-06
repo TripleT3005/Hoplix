@@ -1,9 +1,6 @@
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll, ready};
-use std::time::Duration;
 
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Empty, Full};
@@ -13,7 +10,6 @@ use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc;
-use tokio::time::Instant;
 
 // Constants
 
@@ -25,20 +21,6 @@ pub(crate) type RequestBody = BoxBody<Bytes, io::Error>;
 
 pub(crate) struct Connection {
     sender: SendRequest<RequestBody>,
-    activity: Activity,
-}
-
-#[derive(Clone)]
-pub(crate) struct Activity(Arc<Clock>);
-
-struct Clock {
-    origin: Instant,
-    elapsed_millis: AtomicU64,
-}
-
-struct Tracked<S> {
-    stream: S,
-    activity: Activity,
 }
 
 #[derive(Debug)]
@@ -200,82 +182,6 @@ impl AsyncRead for BodyReader {
     }
 }
 
-// Activity
-
-impl Activity {
-    fn new() -> Self {
-        Self(Arc::new(Clock {
-            origin: Instant::now(),
-            elapsed_millis: AtomicU64::new(0),
-        }))
-    }
-
-    fn touch(&self) {
-        let elapsed = u64::try_from(self.0.origin.elapsed().as_millis()).unwrap_or(u64::MAX);
-        self.0.elapsed_millis.fetch_max(elapsed, Ordering::Relaxed);
-    }
-
-    pub(crate) fn last(&self) -> Instant {
-        self.0.origin + Duration::from_millis(self.0.elapsed_millis.load(Ordering::Relaxed))
-    }
-}
-
-impl<S: AsyncRead + Unpin> AsyncRead for Tracked<S> {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        output: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        let before = output.filled().len();
-        let result = Pin::new(&mut this.stream).poll_read(context, output);
-        if output.filled().len() > before {
-            this.activity.touch();
-        }
-        result
-    }
-}
-
-impl<S: AsyncWrite + Unpin> AsyncWrite for Tracked<S> {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        data: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-        let result = Pin::new(&mut this.stream).poll_write(context, data);
-        if matches!(result, Poll::Ready(Ok(written)) if written > 0) {
-            this.activity.touch();
-        }
-        result
-    }
-
-    fn poll_write_vectored(
-        self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        data: &[io::IoSlice<'_>],
-    ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-        let result = Pin::new(&mut this.stream).poll_write_vectored(context, data);
-        if matches!(result, Poll::Ready(Ok(written)) if written > 0) {
-            this.activity.touch();
-        }
-        result
-    }
-
-    fn is_write_vectored(&self) -> bool {
-        self.stream.is_write_vectored()
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().stream).poll_flush(context)
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().stream).poll_shutdown(context)
-    }
-}
-
 // Connections
 
 impl Connection {
@@ -283,30 +189,21 @@ impl Connection {
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
-        let activity = Activity::new();
-        let tracked = Tracked {
-            stream,
-            activity: activity.clone(),
-        };
         let (sender, connection) = http1::Builder::new()
             .title_case_headers(true)
             .max_buf_size(MAX_BUFFER)
-            .handshake(TokioIo::new(tracked))
+            .handshake(TokioIo::new(stream))
             .await
             .map_err(to_io)?;
         // The connection task ends with the connection; its errors reach the caller through send.
         tokio::spawn(async move {
             let _ = connection.await;
         });
-        Ok(Self { sender, activity })
+        Ok(Self { sender })
     }
 
     pub(crate) fn is_closed(&self) -> bool {
         self.sender.is_closed()
-    }
-
-    pub(crate) fn activity(&self) -> Activity {
-        self.activity.clone()
     }
 
     pub(crate) async fn send(

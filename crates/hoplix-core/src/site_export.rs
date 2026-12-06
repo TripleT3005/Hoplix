@@ -68,6 +68,7 @@ pub struct ImportSummary {
     pub sites: usize,
     pub secrets: usize,
     pub stored: Vec<(String, String)>,
+    pub skipped: usize,
 }
 
 // Selection
@@ -75,7 +76,10 @@ pub struct ImportSummary {
 impl SiteExport {
     pub fn select(list: &SiteList, scope: &ExportScope) -> SiteList {
         match scope {
-            ExportScope::All => list.clone(),
+            ExportScope::All => SiteList {
+                retired: Vec::new(),
+                ..list.clone()
+            },
             ExportScope::Site(id) => SiteList {
                 folders: Vec::new(),
                 sites: list
@@ -86,6 +90,7 @@ impl SiteExport {
                     })
                     .into_iter()
                     .collect(),
+                retired: Vec::new(),
             },
             ExportScope::Folder(folder) => {
                 let folder = normalize_folder(folder);
@@ -122,6 +127,7 @@ impl SiteExport {
                             ..site.clone()
                         })
                         .collect(),
+                    retired: Vec::new(),
                 }
             }
         }
@@ -232,6 +238,7 @@ impl SiteExport {
         }
         let mut stored = Vec::new();
         let mut count = 0;
+        let skipped = self.list.retired.len();
         for mut site in self.list.sites {
             let secrets: Vec<(SecretSlot, String)> = self
                 .secrets
@@ -263,6 +270,7 @@ impl SiteExport {
             sites: count,
             secrets: stored.len(),
             stored,
+            skipped,
         }
     }
 }
@@ -637,6 +645,23 @@ mod tests {
                 .iter()
                 .any(|candidate| candidate.folder == "Home")
         );
+    }
+
+    #[test]
+    fn s3_sites_are_neither_exported_nor_imported() {
+        let (mut list, _, _) = sample();
+        list.retired = SiteList::parse("[site]\nid = s3a\nname = Media\nprotocol = s3\n").retired;
+        for scope in [ExportScope::All, ExportScope::Folder("Home".to_string())] {
+            assert!(SiteExport::select(&list, &scope).retired.is_empty());
+        }
+
+        let mut export = SiteExport::default();
+        export.list.retired = list.retired.clone();
+        export.list.upsert(site("Web", ""));
+        let mut target = SiteList::default();
+        let summary = export.import_into(&mut target, "");
+        assert_eq!((summary.sites, summary.skipped), (1, 1));
+        assert!(target.retired.is_empty());
     }
 
     #[test]

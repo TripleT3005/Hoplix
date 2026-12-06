@@ -251,7 +251,7 @@ mod tests {
             assert_eq!(auth.effective(protocol), SiteAuth::Anonymous);
             assert_eq!(SiteAuth::Agent.effective(protocol), SiteAuth::Password);
         }
-        for protocol in [Protocol::Sftp, Protocol::WebDav, Protocol::S3] {
+        for protocol in [Protocol::Sftp, Protocol::WebDav, Protocol::WebDavs] {
             assert_eq!(auth.effective(protocol), SiteAuth::Password);
         }
         assert_eq!(SiteAuth::Agent.effective(Protocol::Sftp), SiteAuth::Agent);

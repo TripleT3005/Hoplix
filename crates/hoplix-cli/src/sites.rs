@@ -21,7 +21,16 @@ pub(crate) fn load_sites() -> Result<SiteList, String> {
 
 pub(crate) fn find_site<'a>(sites: &'a SiteList, target: &SiteTarget) -> Result<&'a Site, String> {
     sites.find(&target.reference).map_err(|matches| {
-        if matches.is_empty() {
+        let reference = target.reference.trim();
+        let retired = sites.retired.iter().find(|retired| {
+            retired.id == reference || retired.name.eq_ignore_ascii_case(reference)
+        });
+        if let Some(retired) = retired.filter(|_| matches.is_empty()) {
+            format!(
+                "the site {} uses {}, which hoplix-cli no longer supports",
+                retired.name, retired.protocol
+            )
+        } else if matches.is_empty() {
             format!(
                 "no saved site is called {} (see hoplix-cli sites)",
                 target.reference
@@ -42,7 +51,7 @@ pub(crate) async fn site_connection(
     options: &Options,
 ) -> Result<(ConnectionParams, Route), String> {
     let own_route = options.jump.is_some() || options.proxy.is_some();
-    let password_env = options.sign_in_variable(site.protocol.is_s3());
+    let password_env = options.password_env.as_deref();
     let own_sign_in = options.agent || options.key.is_some() || password_env.is_some();
     let mut wanted = Vec::new();
     if !own_sign_in {
@@ -83,13 +92,6 @@ pub(crate) async fn site_connection(
         };
         return Ok((params, route));
     }
-    if let Some(access_key) = options
-        .access_key
-        .as_ref()
-        .filter(|_| site.protocol.is_s3())
-    {
-        params.username.clone_from(access_key);
-    }
     if let Some(name) = password_env {
         params.authentication = Authentication::Password(secret(
             name,
@@ -104,14 +106,7 @@ pub(crate) async fn site_connection(
             site.name
         ));
     }
-    let mut params = site.to_params(saved);
-    if let Some(access_key) = options
-        .access_key
-        .as_ref()
-        .filter(|_| site.protocol.is_s3())
-    {
-        params.username.clone_from(access_key);
-    }
+    let params = site.to_params(saved);
     Ok((params, route))
 }
 
@@ -153,6 +148,12 @@ pub(crate) fn print_sites() -> Result<(), String> {
         .unwrap_or(0);
     for site in sorted {
         println!("{:<width$}  {}", site.display_path(), site.address());
+    }
+    if !sites.retired.is_empty() {
+        eprintln!(
+            "{} saved site(s) use S3, which hoplix-cli no longer supports, and are not listed",
+            sites.retired.len()
+        );
     }
     Ok(())
 }
@@ -242,6 +243,12 @@ pub(crate) async fn import_sites(file: &Path, options: &Options) -> Result<(), S
         format!("the folder {}", summary.folder)
     };
     println!("{} site(s) imported into {place}", summary.sites);
+    if summary.skipped > 0 {
+        eprintln!(
+            "{} site(s) in the file use S3, which hoplix-cli no longer supports, and were not imported",
+            summary.skipped
+        );
+    }
     unsaved_passwords(summary.stored.len(), &failures)
 }
 

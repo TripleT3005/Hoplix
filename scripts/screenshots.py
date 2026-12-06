@@ -72,10 +72,10 @@ MANAGER_FOLDERS = {
 MANAGER_SITES = [
     {"en": "Bakery website", "de": "Bäckerei-Website", "folder": "customers", "protocol": "ftpes", "host": "ftp.bakery.example.test", "port": 21, "user": "bakery"},
     {"en": "Demo shop", "de": "Demo-Shop", "folder": "project", "protocol": "sftp", "host": "files.example.test", "port": 22, "user": "demo", "auth": "key"},
-    {"en": "Media storage", "de": "Medienspeicher", "folder": "project", "protocol": "s3", "host": "s3.example.test", "port": 443, "user": "DEMOACCESSKEY", "bucket": "demo-media"},
+    {"en": "Media storage", "de": "Medienspeicher", "folder": "project", "protocol": "davs", "host": "media.example.test", "port": 443, "user": "demo"},
     {"en": "Shared documents", "de": "Gemeinsame Dokumente", "folder": "project", "protocol": "davs", "host": "dav.example.test", "port": 443, "user": "demo"},
     {"en": "Home NAS", "de": "NAS zu Hause", "folder": "private", "protocol": "sftp", "host": "nas.example.test", "port": 22, "user": "demo", "auth": "agent"},
-    {"en": "Photo backup", "de": "Fotosicherung", "folder": "private", "protocol": "s3", "host": "storage.example.test", "port": 443, "user": "DEMOACCESSKEY", "bucket": "photos"},
+    {"en": "Photo backup", "de": "Fotosicherung", "folder": "private", "protocol": "ftpes", "host": "storage.example.test", "port": 21, "user": "demo"},
     {"en": "Build server", "de": "Build-Server", "folder": "work", "protocol": "sftp", "host": "build.example.test", "port": 22, "user": "deploy", "auth": "key"},
     {"en": "Intranet files", "de": "Intranet-Dateien", "folder": "work", "protocol": "davs", "host": "intranet.example.test", "port": 443, "user": "demo"},
     {"en": "Legacy archive", "de": "Altes Archiv", "folder": "work", "protocol": "ftps", "host": "archive.example.test", "port": 990, "user": "demo"},
@@ -369,8 +369,6 @@ def site_text(sites, folders):
             f"username = {site['user']}\nauth = {site.get('auth', 'password')}\nkey_path = {site.get('key', '')}\n"
             f"remote_path = {site.get('remote', '')}\nlocal_path = {site.get('local', '')}\nnotes =\nsave_secrets = false\n"
         )
-        if site["protocol"] == "s3":
-            text += f"s3_bucket = {site['bucket']}\ns3_region = eu-central-1\ns3_path_style = false\ns3_http = false\n"
     return text
 
 

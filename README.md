@@ -6,7 +6,7 @@
 
 ## English
 
-Hoplix is a file transfer client for Windows and Linux, written in Rust with [iced](https://iced.rs). It connects to SFTP, FTP, FTPS and WebDAV servers and to Amazon S3 or S3-compatible storage, transfers files and whole folders, compares and synchronises folders and opens files in external programs. A command-line tool, `hoplix-cli`, uses the same core.
+Hoplix is a file transfer client for Windows and Linux, written in Rust with [iced](https://iced.rs). It connects to SFTP, FTP, FTPS and WebDAV servers, transfers files and whole folders, compares and synchronises folders and opens files in external programs. A command-line tool, `hoplix-cli`, uses the same core.
 
 > **Work in progress:** Hoplix is at an early stage of development. Features, settings files and the user interface may still change.
 
@@ -18,7 +18,7 @@ Hoplix is a file transfer client for Windows and Linux, written in Rust with [ic
 </p>
 
 ### Features
-- SFTP, FTP, FTPS (explicit and implicit TLS), WebDAV and S3 (Amazon S3 and compatible), with SSH agent, one-time codes and other SSH sign-in questions, jump host or SSH relay and SOCKS5 or HTTP proxy
+- SFTP, FTP, FTPS (explicit and implicit TLS) and WebDAV, with SSH agent, one-time codes and other SSH sign-in questions, jump host or SSH relay and SOCKS5 or HTTP proxy
 - Site manager with folders, export and import; passwords in the system keyring or a file encrypted with a master password
 - Transfer queue with resume, parallel and speed limits, a history and optional checksum checks
 - Compare and synchronise folders, locally and on servers
@@ -76,7 +76,7 @@ Settings such as the language, the layout or the editor are stored per user and 
 ### Usage
 
 - Every local folder and every server opens in its own tab (modern layout), or local folder and server sit side by side in two panes (classic layout). Drag files onto another tab or pane, or use **Copy to…**, to upload, download or copy from one server to another.
-- **Connect** opens a connection over SFTP, FTP, FTPS, WebDAV or S3 in a new tab; **Sites** keeps your servers in groups with their sign-in, jump host, proxy and advanced settings.
+- **Connect** opens a connection over SFTP, FTP, FTPS or WebDAV in a new tab; **Sites** keeps your servers in groups with their sign-in, jump host, proxy and advanced settings.
 - The **Transfers** panel at the bottom shows the queue with progress, pause, resume and retry, the history and the checksum results.
 - **Compare** (Ctrl+D) marks the differences between two folders, **Synchronise…** (Ctrl+Shift+D) copies between them, and **Keep server folder up to date…** uploads local changes by itself.
 - **Edit** (F4) opens a file in your editor and, for files from a server, offers to upload the saved changes; **Preview** (F3) shows text files next to the list.
@@ -133,8 +133,8 @@ All commands, targets and options are described in [docs/cli.md](https://github.
 
 ### How it works
 
-- `crates/hoplix-core` defines a common file system interface with a local, an SFTP, an FTP/FTPS, a WebDAV and an S3 backend, all in pure Rust; `crates/hoplix-app` contains the iced user interface, `crates/hoplix-cli` the command-line tool.
-- HTTP for WebDAV, S3 and the update check uses `hyper` (HTTP/1.1 only), XML from servers is read with `quick-xml` and the release list with `serde_json`. The SOCKS5 and HTTP CONNECT proxies and the AWS signature are small in-house implementations, without an AWS SDK; TLS uses `rustls` with the system certificate store.
+- `crates/hoplix-core` defines a common file system interface with a local, an SFTP, an FTP/FTPS and a WebDAV backend, all in pure Rust; `crates/hoplix-app` contains the iced user interface, `crates/hoplix-cli` the command-line tool.
+- HTTP for WebDAV and the update check uses `hyper` (HTTP/1.1 only), XML from servers is read with `quick-xml` and the release list with `serde_json`. The SOCKS5 and HTTP CONNECT proxies are small in-house implementations; TLS uses `rustls` with the system certificate store.
 - The transfer queue streams every file from the source to the target in 128 KiB blocks, so copies between two servers never touch the local disk; it handles parallel and speed limits, retries, resuming and checksums.
 - Comparing and synchronising match both folders by name and compare size and modification time; a sync builds a plan first. Keeping a server folder up to date reads the local folder at each check, without file system notifications. Every target path is checked so that nothing is written outside the chosen folder.
 - Sites are stored without passwords; saved passwords go to the system keyring or to `secrets.vault`, encrypted with AES-256-GCM and a key derived from the master password with PBKDF2-HMAC-SHA256.
@@ -150,7 +150,6 @@ Hoplix has no telemetry: it connects only to the servers you enter and, for the 
 - **Sign-in questions:** your answers go only to the server or jump host that asked and are not stored; the saved password is sent only to an exact `Password:` prompt, at most once per sign-in attempt.
 - **WebDAV:** one HTTP request per action to the server you entered; over HTTPS encrypted, over HTTP **unencrypted**, including the password with Basic sign-in. No cookies.
 - **FTP and FTPS:** FTP sends user name, password, listings and files **unencrypted**; FTPS encrypts all of it with TLS. Checksums are asked from the server and only the checksum comes back.
-- **S3:** HTTPS requests to your endpoint or `s3.<region>.amazonaws.com`, signed with AWS Signature Version 4; the access key ID is sent, the secret access key never.
 - **Proxy:** Hoplix connects only to the proxy, which sees your IP address, the target server and the amount of data; the proxy sign-in is readable, encrypted protocols stay encrypted.
 - **Jump host:** gets your sign-in for it and sees the target's host name and port, but cannot read your files or your sign-in at the target.
 - **SSH relay:** ends the encryption itself, gets both passwords and can read the files you transfer; use one only if you trust its operator.
@@ -187,7 +186,7 @@ Release packages, the installer and the Linux packages include `THIRD-PARTY-LICE
 
 ## Deutsch
 
-Hoplix ist ein Client zur Dateiübertragung für Windows und Linux, geschrieben in Rust mit [iced](https://iced.rs). Er verbindet sich mit SFTP-, FTP-, FTPS- und WebDAV-Servern sowie mit Amazon S3 oder S3-kompatiblem Speicher, überträgt Dateien und ganze Ordner, vergleicht und synchronisiert Ordner und öffnet Dateien in externen Programmen. Das Kommandozeilenwerkzeug `hoplix-cli` nutzt denselben Kern.
+Hoplix ist ein Client zur Dateiübertragung für Windows und Linux, geschrieben in Rust mit [iced](https://iced.rs). Er verbindet sich mit SFTP-, FTP-, FTPS- und WebDAV-Servern, überträgt Dateien und ganze Ordner, vergleicht und synchronisiert Ordner und öffnet Dateien in externen Programmen. Das Kommandozeilenwerkzeug `hoplix-cli` nutzt denselben Kern.
 
 > **Work in progress:** Hoplix steht noch am Anfang der Entwicklung. Funktionen, Einstellungsdateien und Oberfläche können sich noch ändern.
 
@@ -199,7 +198,7 @@ Hoplix ist ein Client zur Dateiübertragung für Windows und Linux, geschrieben 
 </p>
 
 ### Funktionen
-- SFTP, FTP, FTPS (explizites und implizites TLS), WebDAV und S3 (Amazon S3 und kompatible), mit SSH-Agent, Einmalcodes und anderen SSH-Anmeldefragen, Jump-Host oder SSH-Relay und SOCKS5- oder HTTP-Proxy
+- SFTP, FTP, FTPS (explizites und implizites TLS) und WebDAV, mit SSH-Agent, Einmalcodes und anderen SSH-Anmeldefragen, Jump-Host oder SSH-Relay und SOCKS5- oder HTTP-Proxy
 - Serververwaltung mit Ordnern, Export und Import; Passwörter im Schlüsselbund des Systems oder in einer mit einem Master-Passwort verschlüsselten Datei
 - Übertragungswarteschlange mit Fortsetzen, Parallel- und Tempolimits, Verlauf und optionaler Prüfsummenprüfung
 - Ordner vergleichen und synchronisieren, lokal und auf Servern
@@ -258,7 +257,7 @@ Einstellungen wie Sprache, Ansicht oder Editor gelten pro Benutzer und werden ni
 ### Bedienung
 
 - Jeder lokale Ordner und jeder Server öffnet sich in einem eigenen Tab (moderne Ansicht), oder lokaler Ordner und Server stehen in zwei Bereichen nebeneinander (klassische Ansicht). Zieh Dateien auf einen anderen Tab oder Bereich oder nutze **Kopieren nach …**, um hochzuladen, herunterzuladen oder von einem Server zum anderen zu kopieren.
-- **Verbinden** öffnet eine Verbindung über SFTP, FTP, FTPS, WebDAV oder S3 in einem neuen Tab; **Server** verwaltet deine Server in Gruppen mit Anmeldung, Jump-Host, Proxy und erweiterten Einstellungen.
+- **Verbinden** öffnet eine Verbindung über SFTP, FTP, FTPS oder WebDAV in einem neuen Tab; **Server** verwaltet deine Server in Gruppen mit Anmeldung, Jump-Host, Proxy und erweiterten Einstellungen.
 - Der Bereich **Übertragungen** unten zeigt die Warteschlange mit Fortschritt, Pausieren, Fortsetzen und Wiederholen, den Verlauf und die Ergebnisse der Prüfsummen.
 - **Vergleichen** (Strg+D) markiert die Unterschiede zwischen zwei Ordnern, **Synchronisieren…** (Strg+Umschalt+D) kopiert zwischen ihnen, und **Server-Ordner aktuell halten …** lädt lokale Änderungen von selbst hoch.
 - **Bearbeiten** (F4) öffnet eine Datei in deinem Editor und bietet bei Dateien vom Server an, die gespeicherten Änderungen hochzuladen; **Vorschau** (F3) zeigt Textdateien neben der Liste.
@@ -315,8 +314,8 @@ Alle Befehle, Ziele und Optionen beschreibt [docs/cli.de.md](https://github.com/
 
 ### Funktionsweise
 
-- `crates/hoplix-core` legt eine gemeinsame Schnittstelle für Dateisysteme fest und enthält das lokale Dateisystem, SFTP, FTP/FTPS, WebDAV und S3, alles in reinem Rust; `crates/hoplix-app` enthält die Oberfläche mit iced, `crates/hoplix-cli` das Kommandozeilenwerkzeug.
-- HTTP für WebDAV, S3 und die Update-Prüfung nutzt `hyper` (nur HTTP/1.1), XML von Servern liest `quick-xml` und die Release-Liste `serde_json`. Die Proxys SOCKS5 und HTTP CONNECT und die AWS-Signatur sind kleine eigene Implementierungen, ohne AWS-SDK; TLS nutzt `rustls` mit dem Zertifikatsspeicher des Systems.
+- `crates/hoplix-core` legt eine gemeinsame Schnittstelle für Dateisysteme fest und enthält das lokale Dateisystem, SFTP, FTP/FTPS und WebDAV, alles in reinem Rust; `crates/hoplix-app` enthält die Oberfläche mit iced, `crates/hoplix-cli` das Kommandozeilenwerkzeug.
+- HTTP für WebDAV und die Update-Prüfung nutzt `hyper` (nur HTTP/1.1), XML von Servern liest `quick-xml` und die Release-Liste `serde_json`. Die Proxys SOCKS5 und HTTP CONNECT sind kleine eigene Implementierungen; TLS nutzt `rustls` mit dem Zertifikatsspeicher des Systems.
 - Die Übertragungswarteschlange reicht jede Datei in Blöcken von 128 KiB von der Quelle zum Ziel durch, Kopien zwischen zwei Servern berühren daher nie die lokale Festplatte; sie kümmert sich um Parallel- und Tempolimits, Wiederholungen, Fortsetzen und Prüfsummen.
 - Vergleichen und Synchronisieren ordnen die Einträge beider Ordner über den Namen zu und vergleichen Größe und Änderungszeit; eine Synchronisierung erstellt zuerst einen Plan. Server-Ordner aktuell halten liest den lokalen Ordner bei jeder Prüfung, ohne Dateisystem-Benachrichtigungen. Jeder Zielpfad wird geprüft, damit nie etwas außerhalb des gewählten Ordners geschrieben wird.
 - Server werden ohne Passwörter gespeichert; gespeicherte Passwörter landen im Schlüsselbund des Systems oder in `secrets.vault`, verschlüsselt mit AES-256-GCM und einem mit PBKDF2-HMAC-SHA256 aus dem Master-Passwort abgeleiteten Schlüssel.
@@ -332,7 +331,6 @@ Hoplix hat keine Telemetrie: Es verbindet sich nur mit den Servern, die du eingi
 - **Anmeldefragen:** Deine Antworten gehen nur an den fragenden Server oder Jump-Host und werden nicht gespeichert; das gespeicherte Passwort geht nur auf eine Frage, die genau `Password:` lautet, höchstens einmal pro Anmeldeversuch.
 - **WebDAV:** pro Aktion eine HTTP-Anfrage an den eingegebenen Server; über HTTPS verschlüsselt, über HTTP **unverschlüsselt**, bei Basic-Anmeldung samt Passwort. Keine Cookies.
 - **FTP und FTPS:** FTP sendet Benutzername, Passwort, Ordnerlisten und Dateien **unverschlüsselt**; FTPS verschlüsselt alles mit TLS. Prüfsummen werden beim Server erfragt, zurück kommt nur die Prüfsumme.
-- **S3:** HTTPS-Anfragen an deinen Endpunkt oder `s3.<Region>.amazonaws.com`, signiert mit AWS Signature Version 4; die Zugriffsschlüssel-ID wird gesendet, der geheime Zugriffsschlüssel nie.
 - **Proxy:** Hoplix verbindet sich nur mit dem Proxy, der deine IP-Adresse, den Zielserver und die Datenmenge sieht; die Proxy-Anmeldung ist lesbar, verschlüsselte Protokolle bleiben verschlüsselt.
 - **Jump-Host:** bekommt deine Anmeldung für ihn und sieht Hostnamen und Port des Ziels, kann aber weder deine Dateien noch deine Anmeldung am Ziel lesen.
 - **SSH-Relay:** beendet die Verschlüsselung selbst, bekommt beide Passwörter und kann die übertragenen Dateien lesen; nutze eines nur, wenn du seinem Betreiber vertraust.

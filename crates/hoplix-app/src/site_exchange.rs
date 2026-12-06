@@ -400,14 +400,22 @@ impl Hoplix {
         } else {
             summary.folder.clone()
         };
-        self.notice = Some(self.strings.format(
+        let mut notice = self.strings.format(
             "sites.import.done",
             &[
                 ("count", &summary.sites.to_string()),
                 ("passwords", &summary.secrets.to_string()),
                 ("folder", &place),
             ],
-        ));
+        );
+        if summary.skipped > 0 {
+            notice.push(' ');
+            notice.push_str(&self.strings.format(
+                "sites.import.skipped",
+                &[("count", &summary.skipped.to_string())],
+            ));
+        }
+        self.notice = Some(notice);
         self.store_secrets(summary.stored)
     }
 

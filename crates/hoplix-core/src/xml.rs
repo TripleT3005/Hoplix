@@ -28,18 +28,6 @@ impl Element {
         self.namespace == namespace && self.name == name
     }
 
-    pub(crate) fn child(&self, name: &str) -> Option<&Self> {
-        self.children.iter().find(|child| child.name == name)
-    }
-
-    pub(crate) fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Self> {
-        self.children.iter().filter(move |child| child.name == name)
-    }
-
-    pub(crate) fn text_of(&self, name: &str) -> Option<&str> {
-        self.child(name).map(|child| child.text.as_str())
-    }
-
     pub(crate) fn child_in(&self, namespace: &str, name: &str) -> Option<&Self> {
         self.children.iter().find(|child| child.is(namespace, name))
     }
@@ -136,13 +124,6 @@ fn attach(stack: &mut [Element], root: &mut Option<Element>, element: Element) -
     Ok(())
 }
 
-// Writing
-
-pub(crate) fn escape(text: &str) -> String {
-    // A raw carriage return would become a line feed when the server parses the document.
-    quick_xml::escape::escape(text).replace('\r', "&#13;")
-}
-
 // Errors
 
 fn malformed(error: impl std::fmt::Display) -> Error {
@@ -166,14 +147,15 @@ mod tests {
         )
         .expect("parsing failed");
         assert!(root.is("urn:x", "Root"));
-        assert_eq!(root.text_of("Name"), Some(" spaced & <b> AB "));
-        assert_eq!(root.text_of("Empty"), Some(""));
+        let text_of = |name| root.child_in("", name).map(|child| child.text.as_str());
+        assert_eq!(text_of("Name"), Some(" spaced & <b> AB "));
+        assert_eq!(text_of("Empty"), Some(""));
         let items: Vec<&str> = root
-            .children_named("Item")
+            .children_in("", "Item")
             .map(|item| item.text.as_str())
             .collect();
         assert_eq!(items, ["1", "<raw>"]);
-        assert_eq!(root.child("Missing"), None);
+        assert_eq!(text_of("Missing"), None);
     }
 
     #[test]
@@ -184,7 +166,7 @@ mod tests {
         assert!(root.is("DAV:", "a"));
         assert!(root.child_in("urn:d", "b").is_some());
         assert_eq!(root.children_in("DAV:", "c").count(), 1);
-        assert_eq!(root.child("d").map(|d| d.namespace.as_str()), Some(""));
+        assert!(root.child_in("", "d").is_some());
     }
 
     #[test]
@@ -215,15 +197,5 @@ mod tests {
         ] {
             assert!(parse(text).is_err(), "{text:?}");
         }
-    }
-
-    #[test]
-    fn text_is_escaped_for_requests() {
-        assert_eq!(escape("a<b>&\"c'\r"), "a&lt;b&gt;&amp;&quot;c&apos;&#13;");
-        let document = format!("<Key>{}</Key>", escape("x & <y>\r"));
-        assert_eq!(
-            parse(&document).map(|root| root.text).ok(),
-            Some("x & <y>\r".to_string())
-        );
     }
 }
