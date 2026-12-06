@@ -76,6 +76,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Properties: if the dialog was closed while permissions were still being changed, the late result could close or show its error in the properties dialog of another file opened afterwards.
 - `hoplix-cli watch` checks the local folder before connecting. With a typo in the local path, it no longer asks for a password, code or server key first and only then reports that it is not a folder.
 - FTP and FTPS: when the server is full or the quota is used up (replies 452 and 552), Hoplix now says that there is not enough space instead of showing a general error, and no longer retries the upload in vain.
+- Synchronising with “Mirror” and deleting extra files: a link to a folder in the target is now removed as a link, without touching the folder it points to. On Linux and macOS the synchronisation stopped with an error, and over SFTP the link stayed and showed up again in every comparison.
 
 #### Security
 
@@ -160,6 +161,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Eigenschaften: Wurde der Dialog geschlossen, während die Rechte noch geändert wurden, konnte das späte Ergebnis den danach geöffneten Eigenschaften-Dialog einer anderen Datei schließen oder dort seinen Fehler zeigen.
 - `hoplix-cli watch` prüft den lokalen Ordner vor dem Verbinden. Bei einem Tippfehler im lokalen Pfad fragt es nicht mehr erst nach Passwort, Code oder Serverschlüssel und meldet erst danach, dass es kein Ordner ist.
 - FTP und FTPS: Ist der Server voll oder das Kontingent aufgebraucht (Antworten 452 und 552), meldet Hoplix jetzt, dass nicht genug Platz frei ist, statt eines allgemeinen Fehlers, und wiederholt den Upload nicht mehr vergeblich.
+- Synchronisieren mit „Spiegeln“ und Löschen überzähliger Dateien: Eine Verknüpfung auf einen Ordner im Ziel wird jetzt als Verknüpfung entfernt, ohne den Ordner anzutasten, auf den sie zeigt. Unter Linux und macOS brach die Synchronisation mit einem Fehler ab, über SFTP blieb die Verknüpfung stehen und tauchte bei jedem Vergleich wieder auf.
 
 #### Sicherheit
 

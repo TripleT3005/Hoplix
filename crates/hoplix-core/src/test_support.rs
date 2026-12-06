@@ -1,6 +1,6 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // Passwords
@@ -29,4 +29,26 @@ pub fn temporary_directory(area: &str, name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).expect("creating the test directory failed");
     directory
+}
+
+// Links
+
+#[cfg(unix)]
+pub fn link_folder(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).expect("linking failed");
+}
+
+// Junctions need no special rights, unlike symbolic links.
+#[cfg(windows)]
+pub fn link_folder(target: &Path, link: &Path) {
+    let status = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("starting mklink failed");
+    assert!(status.success(), "mklink failed");
 }

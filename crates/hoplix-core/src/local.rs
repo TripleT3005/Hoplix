@@ -351,7 +351,7 @@ fn entry_from(name: String, is_link: bool, metadata: Option<fs::Metadata>) -> En
 mod tests {
     use super::*;
     use crate::remove_recursive;
-    use crate::test_support::temporary_directory;
+    use crate::test_support::{link_folder, temporary_directory};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn text(path: &Path) -> String {
@@ -517,26 +517,6 @@ mod tests {
         assert!(!folder.exists());
         assert!(target.join("kept.txt").exists());
         fs::remove_dir_all(directory).expect("cleaning up failed");
-    }
-
-    #[cfg(unix)]
-    fn link_folder(target: &Path, link: &Path) {
-        std::os::unix::fs::symlink(target, link).expect("linking failed");
-    }
-
-    // Junctions need no special rights, unlike symbolic links.
-    #[cfg(windows)]
-    fn link_folder(target: &Path, link: &Path) {
-        let status = std::process::Command::new("cmd")
-            .arg("/C")
-            .arg("mklink")
-            .arg("/J")
-            .arg(link)
-            .arg(target)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .expect("starting mklink failed");
-        assert!(status.success(), "mklink failed");
     }
 
     #[tokio::test]
