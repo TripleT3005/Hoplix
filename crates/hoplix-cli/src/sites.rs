@@ -21,14 +21,12 @@ pub(crate) fn load_sites() -> Result<SiteList, String> {
 
 pub(crate) fn find_site<'a>(sites: &'a SiteList, target: &SiteTarget) -> Result<&'a Site, String> {
     sites.find(&target.reference).map_err(|matches| {
-        let reference = target.reference.trim();
-        let retired = sites.retired.iter().find(|retired| {
-            retired.id == reference || retired.name.eq_ignore_ascii_case(reference)
-        });
+        let retired = sites.find_retired(&target.reference);
         if let Some(retired) = retired.filter(|_| matches.is_empty()) {
             format!(
                 "the site {} uses {}, which hoplix-cli no longer supports",
-                retired.name, retired.protocol
+                retired.display_path(),
+                retired.protocol
             )
         } else if matches.is_empty() {
             format!(
@@ -316,6 +314,42 @@ pub(crate) fn secret(name: &str, purpose: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::target::Target;
+
+    #[test]
+    fn retired_sites_are_named_by_name_or_group() {
+        let sites = SiteList::parse(
+            "[site]
+id = s3a
+name = Media
+folder = Work
+protocol = s3
+[site]
+id = keep1
+name = Web
+protocol = sftp
+host = web.example.test
+",
+        );
+        let retired = "the site Work/Media uses s3, which hoplix-cli no longer supports";
+        for address in ["site://Media", "site://Work%2FMedia", "site://s3a/~/docs"] {
+            let Ok(Target::Site(target)) = Target::parse(address) else {
+                panic!("{address} is no site target");
+            };
+            assert_eq!(
+                find_site(&sites, &target).map(|site| site.id.as_str()),
+                Err(retired.to_string()),
+                "{address}"
+            );
+        }
+        let Ok(Target::Site(target)) = Target::parse("site://Other%2FMedia") else {
+            panic!("no site target");
+        };
+        assert_eq!(
+            find_site(&sites, &target).map(|site| site.id.as_str()),
+            Err("no saved site is called Other/Media (see hoplix-cli sites)".to_string())
+        );
+    }
 
     #[test]
     fn reports_unsaved_passwords_after_the_import() {

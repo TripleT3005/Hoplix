@@ -66,6 +66,7 @@ pub struct SiteList {
 pub struct RetiredSite {
     pub id: String,
     pub name: String,
+    pub folder: String,
     pub protocol: String,
     pairs: Vec<(String, String)>,
 }
@@ -89,11 +90,7 @@ impl Site {
     }
 
     pub fn display_path(&self) -> String {
-        if self.folder.is_empty() {
-            self.name.clone()
-        } else {
-            format!("{}/{}", self.folder, self.name)
-        }
+        display_path(&self.folder, &self.name)
     }
 
     pub fn address(&self) -> String {
@@ -305,9 +302,14 @@ impl RetiredSite {
         Some(Self {
             id: section.get("id").filter(|id| is_valid_id(id))?.to_string(),
             name: section.get("name").unwrap_or_default().to_string(),
+            folder: normalize_folder(section.get("folder").unwrap_or_default()),
             protocol: protocol.to_string(),
             pairs: section.pairs.clone(),
         })
+    }
+
+    pub fn display_path(&self) -> String {
+        display_path(&self.folder, &self.name)
     }
 
     fn to_text(&self) -> String {
@@ -525,6 +527,15 @@ impl SiteList {
         }
     }
 
+    pub fn find_retired(&self, reference: &str) -> Option<&RetiredSite> {
+        let reference = reference.trim();
+        self.retired.iter().find(|retired| {
+            retired.id == reference
+                || retired.name.eq_ignore_ascii_case(reference)
+                || retired.display_path().eq_ignore_ascii_case(reference)
+        })
+    }
+
     pub fn sorted(&self) -> Vec<&Site> {
         let mut sites: Vec<&Site> = self.sites.iter().collect();
         sites.sort_by(|a, b| {
@@ -536,6 +547,14 @@ impl SiteList {
 }
 
 // Helpers
+
+fn display_path(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_string()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
 
 pub fn normalize_folder(folder: &str) -> String {
     folder
@@ -675,6 +694,7 @@ jump_username = demo
         let text = "[site]
 id = s3a
 name = Media
+folder = Work
 protocol = s3
 host = s3.example.test
 username = demo-access
@@ -700,6 +720,12 @@ host = web.example.test
         );
         assert!(list.is_retired("s3a") && !list.is_retired("keep1"));
         assert!(list.find("Media").is_err());
+        for reference in ["s3a", "media", " Media ", "Work/Media", "work/MEDIA"] {
+            assert_eq!(list.find_retired(reference), Some(retired), "{reference}");
+        }
+        for reference in ["Work", "Other/Media", "keep1", "Web"] {
+            assert_eq!(list.find_retired(reference), None, "{reference}");
+        }
 
         list.remove("keep1");
         let saved = list.to_text();
