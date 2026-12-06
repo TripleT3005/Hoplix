@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hoplix_core::{
-    ChecksumMode, ConflictPolicy, ErrorKind, JobId, JobOptions, JobSnapshot, JobStatus,
-    RetryPolicy, SpeedLimits, TransferEvent, TransferQueue, TransferRequest, Verification,
-    can_resume, create_directory_all,
+    ChecksumMode, Conflict, ConflictDecision, ConflictPolicy, ErrorKind, ExistingName, JobId,
+    JobOptions, JobSnapshot, JobStatus, RetryPolicy, SpeedLimits, TransferEvent, TransferQueue,
+    TransferRequest, Verification, can_resume, create_directory_all,
 };
 
 use crate::arguments::Options;
@@ -149,14 +149,16 @@ pub(crate) async fn transfer(
 // Jobs
 
 pub(crate) async fn wait_for(
+    queue: &TransferQueue,
     events: &mut tokio::sync::mpsc::UnboundedReceiver<TransferEvent>,
     jobs: &[JobId],
-    retries: u32,
 ) -> Result<(), String> {
     let interactive = std::io::stderr().is_terminal();
+    let retries = queue.retry_policy().attempts;
     let all: HashSet<JobId> = jobs.iter().copied().collect();
     let mut pending = all.clone();
     let mut failures = Vec::new();
+    let mut skipped = 0;
     while !pending.is_empty() {
         let Some(event) = events.recv().await else {
             return Err("the transfer stopped unexpectedly".to_string());
@@ -171,6 +173,13 @@ pub(crate) async fn wait_for(
                 report_verification(&path, verification, interactive);
                 continue;
             }
+            TransferEvent::Conflict(conflict) if all.contains(&conflict.job) => {
+                if interactive {
+                    eprint!("\r\x1b[2K");
+                }
+                answer_conflict(queue, &conflict);
+                continue;
+            }
             _ => continue,
         };
         if !pending.contains(&job.id) {
@@ -179,6 +188,7 @@ pub(crate) async fn wait_for(
         match &job.status {
             JobStatus::Completed => {
                 pending.remove(&job.id);
+                skipped += job.skipped;
             }
             JobStatus::Failed(error) => {
                 pending.remove(&job.id);
@@ -204,7 +214,10 @@ pub(crate) async fn wait_for(
     if interactive {
         eprint!("\r\x1b[2K");
     }
-    println!("{} file(s) copied", jobs.len() - failures.len());
+    println!(
+        "{}",
+        copied_line(jobs.len() - failures.len() - skipped, skipped)
+    );
     if failures.is_empty() {
         Ok(())
     } else {
@@ -214,6 +227,43 @@ pub(crate) async fn wait_for(
             failures.join("\n")
         ))
     }
+}
+
+fn copied_line(copied: usize, skipped: usize) -> String {
+    if skipped == 0 {
+        format!("{copied} file(s) copied")
+    } else {
+        format!(
+            "{copied} file(s) copied, {skipped} skipped because the target has the name in another spelling"
+        )
+    }
+}
+
+// Conflicts
+
+// Only copies of names that differ only in case ask. Without a dialog they are skipped, unless
+// the existing file has exactly the same name, which the synchronisation overwrites anyway.
+pub(crate) fn conflict_answer(conflict: &Conflict) -> (ConflictDecision, Option<String>) {
+    let path = &conflict.target_path;
+    let warning = match &conflict.existing_name {
+        Some(ExistingName::Same) => return (ConflictDecision::Overwrite, None),
+        Some(ExistingName::DiffersInCase(existing)) => format!(
+            "hoplix-cli: skipped {path}: the target already has {existing}, which differs only in upper and lower case"
+        ),
+        Some(ExistingName::Unknown) => format!(
+            "hoplix-cli: skipped {path}: it already exists, possibly under a name that differs only in upper and lower case"
+        ),
+        None => format!("hoplix-cli: skipped {path}: it already exists"),
+    };
+    (ConflictDecision::Skip, Some(warning))
+}
+
+pub(crate) fn answer_conflict(queue: &TransferQueue, conflict: &Conflict) {
+    let (decision, warning) = conflict_answer(conflict);
+    if let Some(warning) = warning {
+        eprintln!("{warning}");
+    }
+    queue.decide(conflict.job, decision, false);
 }
 
 pub(crate) fn queue_for(parallelism: usize, options: &Options) -> TransferQueue {

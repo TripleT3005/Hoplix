@@ -130,9 +130,9 @@ pub use sync::{
 };
 pub use transfer::{
     Conflict, ConflictDecision, ConflictPolicy, DEFAULT_PARALLELISM, DEFAULT_RETRIES,
-    DEFAULT_RETRY_DELAY, JobId, JobOptions, JobSnapshot, JobState, JobStatus, Parallelism,
-    ResumePoint, RetryPolicy, SiteLimit, SpeedLimits, TransferDirection, TransferEvent,
-    TransferQueue, TransferRequest,
+    DEFAULT_RETRY_DELAY, ExistingName, JobId, JobOptions, JobSnapshot, JobState, JobStatus,
+    Parallelism, ResumePoint, RetryPolicy, SiteLimit, SpeedLimits, TransferDirection,
+    TransferEvent, TransferQueue, TransferRequest,
 };
 pub use watch::{
     DEFAULT_SETTLE, DEFAULT_WATCH_EXCLUDE, DEFAULT_WATCH_INTERVAL, MAX_WATCH_INTERVAL,

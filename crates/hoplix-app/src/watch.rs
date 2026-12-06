@@ -488,6 +488,7 @@ impl Hoplix {
                             keep_modified: true,
                             modified: None,
                             site_limits: site_limits.clone(),
+                            ..JobOptions::default()
                         },
                     );
                     self.track_watch_job(job, path.to_string());

@@ -96,6 +96,7 @@ pub enum SyncAction {
         path: String,
         size: u64,
         modified: Option<SystemTime>,
+        case_clash: bool,
     },
     Delete {
         side: Side,
@@ -535,6 +536,7 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
     let mut conflicts = Vec::new();
     let mut rejected = Vec::new();
     let mut unreadable = Vec::new();
+    let clashes = case_clashes(entries);
     for entry in entries {
         if entry.is_directory() && !options.compare.recursive {
             continue;
@@ -571,6 +573,7 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
                     .and_then(|source| source.size)
                     .unwrap_or(0),
                 modified: entry.source(from).and_then(|source| source.modified),
+                case_clash: clashes.contains(&entry.path.to_lowercase()),
             }),
             // A link to a folder is removed as a link, never with the folder it points to.
             Decision::Delete(side) => deletions.push((
@@ -603,6 +606,20 @@ pub fn build_plan(entries: &[ComparedEntry], options: &SyncOptions) -> SyncPlan 
         rejected,
         unreadable,
     }
+}
+
+// On a side that ignores case, paths that differ only in case are one file, so copying both
+// in parallel would write into the same file.
+fn case_clashes(entries: &[ComparedEntry]) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    let mut clashes = HashSet::new();
+    for entry in entries {
+        let folded = entry.path.to_lowercase();
+        if !seen.insert(folded.clone()) {
+            clashes.insert(folded);
+        }
+    }
+    clashes
 }
 
 fn is_relevant(entry: &ComparedEntry, options: &SyncOptions) -> bool {
@@ -797,22 +814,35 @@ pub async fn execute_plan_with(
                 from,
                 path,
                 modified,
+                case_clash,
                 ..
             } => {
                 let request = copy_request(endpoint(*from), endpoint(from.other()), path)?;
                 jobs.push(queue.add_with(
                     request,
                     JobOptions {
-                        policy: Some(ConflictPolicy::Overwrite),
+                        policy: Some(if *case_clash {
+                            ConflictPolicy::Ask
+                        } else {
+                            ConflictPolicy::Overwrite
+                        }),
                         keep_modified: true,
                         modified: *modified,
                         site_limits: site_limits.to_vec(),
+                        exclusive: case_clash.then(|| clash_key(left, right, path)),
+                        case_clash: *case_clash,
                     },
                 ));
             }
         }
     }
     Ok(jobs)
+}
+
+// Copies of names that differ only in case run one after another, so on a target that ignores
+// case the later copy finds the earlier one and asks instead of writing into it at the same time.
+fn clash_key(left: &SyncEndpoint, right: &SyncEndpoint, path: &str) -> String {
+    format!("{}\n{}\n{}", left.path, right.path, path.to_lowercase())
 }
 
 pub(crate) async fn delete_entry(

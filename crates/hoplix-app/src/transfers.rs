@@ -812,6 +812,7 @@ mod tests {
                 source_size: 2,
                 target_size: 1,
                 can_resume: true,
+                existing_name: None,
             })));
         }
         let Some(Dialog::Conflict { conflict, .. }) = &app.dialog else {
