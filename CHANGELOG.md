@@ -26,6 +26,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Replacing many existing files needs fewer requests: the check for another spelling asks a server that tells upper and lower case apart once per folder instead of once per file, and stays fast in folders with many thousand files. Batch renaming only in upper and lower case on a server that ignores case lists the folder once instead of once per file.
 - Copying many files into an open folder puts less load on the connection: the folder is listed again at most once more while a listing is still running, instead of once for every finished file, and a running comparison with that folder no longer starts over after every file.
 - Batch renaming: the preview keeps up with typing when the search text starts with `*`, such as `* (1)`. With many thousand files the window no longer stalls on every key press.
+- SFTP: uploading folders needs one request less for each new folder, which is noticeably faster for many folders over a slow connection.
 
 #### Removed
 
@@ -131,6 +132,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Das Ersetzen vieler vorhandener Dateien braucht weniger Anfragen: Die Prüfung auf eine andere Schreibweise fragt einen Server, der Groß- und Kleinschreibung unterscheidet, einmal pro Ordner statt einmal pro Datei und bleibt auch in Ordnern mit vielen Tausend Dateien schnell. Mehrere umbenennen nur in Groß- und Kleinschreibung listet auf einem Server, der sie nicht unterscheidet, den Ordner einmal statt einmal pro Datei.
 - Das Kopieren vieler Dateien in einen geöffneten Ordner belastet die Verbindung weniger: Läuft noch eine Auflistung, wird der Ordner danach höchstens einmal neu aufgelistet statt nach jeder fertigen Datei, und ein laufender Vergleich mit diesem Ordner beginnt nicht mehr nach jeder Datei von vorn.
 - Stapel-Umbenennen: Die Vorschau folgt der Eingabe auch dann flüssig, wenn der Suchtext mit `*` beginnt, etwa `* (1)`. Bei vielen tausend Dateien stockt das Fenster nicht mehr bei jedem Tastendruck.
+- SFTP: Beim Hochladen von Ordnern braucht jeder neue Ordner eine Anfrage weniger; bei vielen Ordnern über eine langsame Verbindung ist das spürbar schneller.
 
 #### Entfernt
 

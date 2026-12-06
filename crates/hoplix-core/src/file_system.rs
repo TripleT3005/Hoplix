@@ -47,6 +47,20 @@ pub trait FileSystem: Debug + Send + Sync {
 
     fn create_directory(&self, path: &str) -> BoxFuture<'_, Result<()>>;
 
+    /// Creates the folder unless it exists; `true` means it was created.
+    fn ensure_directory(&self, path: &str) -> BoxFuture<'_, Result<bool>> {
+        let path = path.to_string();
+        Box::pin(async move {
+            match self.create_directory(&path).await {
+                Ok(()) => Ok(true),
+                Err(error) => match self.metadata(&path).await {
+                    Ok(entry) if entry.is_directory() => Ok(false),
+                    _ => Err(error),
+                },
+            }
+        })
+    }
+
     fn remove_file(&self, path: &str) -> BoxFuture<'_, Result<()>>;
 
     fn remove_directory(&self, path: &str) -> BoxFuture<'_, Result<()>>;
@@ -171,16 +185,6 @@ pub async fn remove_recursive(file_system: &dyn FileSystem, path: &str) -> Resul
     Ok(())
 }
 
-pub(crate) async fn ensure_directory(file_system: &dyn FileSystem, path: &str) -> Result<bool> {
-    match file_system.create_directory(path).await {
-        Ok(()) => Ok(true),
-        Err(error) => match file_system.metadata(path).await {
-            Ok(entry) if entry.is_directory() => Ok(false),
-            _ => Err(error),
-        },
-    }
-}
-
 pub async fn create_directory_all(file_system: &dyn FileSystem, path: &str) -> Result<()> {
     let mut missing = Vec::new();
     let mut current = path.to_string();
@@ -202,7 +206,7 @@ pub async fn create_directory_all(file_system: &dyn FileSystem, path: &str) -> R
         }
     }
     for directory in missing.iter().rev() {
-        ensure_directory(file_system, directory).await?;
+        file_system.ensure_directory(directory).await?;
     }
     Ok(())
 }
