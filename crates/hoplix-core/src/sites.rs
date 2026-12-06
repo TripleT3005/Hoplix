@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -382,7 +381,7 @@ impl SiteList {
 
     pub fn load(directory: &Path) -> io::Result<Self> {
         Ok(read_if_present(&directory.join(SITES_FILE))?
-            .map_or_else(|| Self::default(), |text| Self::parse(&text)))
+            .map_or_else(Self::default, |text| Self::parse(&text)))
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {
