@@ -25,6 +25,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - FTP: when a server refuses a file for lack of space, the error message now also shows the server's reply, so you can tell a full disk from an exceeded quota.
 - Replacing many existing files needs fewer requests: the check for another spelling asks a server that tells upper and lower case apart once per folder instead of once per file, and stays fast in folders with many thousand files. Batch renaming only in upper and lower case on a server that ignores case lists the folder once instead of once per file.
 - Copying many files into an open folder puts less load on the connection: the folder is listed again at most once more while a listing is still running, instead of once for every finished file, and a running comparison with that folder no longer starts over after every file.
+- Batch renaming: the preview keeps up with typing when the search text starts with `*`, such as `* (1)`. With many thousand files the window no longer stalls on every key press.
 
 #### Removed
 
@@ -129,6 +130,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - FTP: Lehnt ein Server eine Datei wegen fehlenden Platzes ab, zeigt die Fehlermeldung jetzt auch die Antwort des Servers, sodass man eine volle Festplatte von einer überschrittenen Quota unterscheiden kann.
 - Das Ersetzen vieler vorhandener Dateien braucht weniger Anfragen: Die Prüfung auf eine andere Schreibweise fragt einen Server, der Groß- und Kleinschreibung unterscheidet, einmal pro Ordner statt einmal pro Datei und bleibt auch in Ordnern mit vielen Tausend Dateien schnell. Mehrere umbenennen nur in Groß- und Kleinschreibung listet auf einem Server, der sie nicht unterscheidet, den Ordner einmal statt einmal pro Datei.
 - Das Kopieren vieler Dateien in einen geöffneten Ordner belastet die Verbindung weniger: Läuft noch eine Auflistung, wird der Ordner danach höchstens einmal neu aufgelistet statt nach jeder fertigen Datei, und ein laufender Vergleich mit diesem Ordner beginnt nicht mehr nach jeder Datei von vorn.
+- Stapel-Umbenennen: Die Vorschau folgt der Eingabe auch dann flüssig, wenn der Suchtext mit `*` beginnt, etwa `* (1)`. Bei vielen tausend Dateien stockt das Fenster nicht mehr bei jedem Tastendruck.
 
 #### Entfernt
 
