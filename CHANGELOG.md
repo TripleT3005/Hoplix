@@ -97,6 +97,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli`: `--passphrase-env` was ignored for a saved site that signs in with a key file, so the saved passphrase was used and, without one, the command failed outside a terminal. It now replaces the saved passphrase. Without `--key`, `--passphrase-env` is refused unless the command is `keygen` or uses such a site, instead of being silently ignored. `--agent` with an FTP or WebDAV site now stops with the same message as for an address.
 - Adding quotes around the key file of a loaded site, as when pasting a path copied with “Copy as path”, no longer detaches the connection form from the site and no longer switches off saving the password.
 - FTP: when a server stopped answering, for example after a change of network, the connection could hang for many minutes and hold up every further action on it. Hoplix now gives up on the unanswered check after the connection timeout and connects again.
+- A path in quotes pasted into the path field above the file list, such as one from “Copy as path” in Windows Explorer, now opens the folder instead of showing an error.
 
 #### Security
 
@@ -204,6 +205,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - `hoplix-cli`: `--passphrase-env` wurde bei einem gespeicherten Server mit Schlüsseldatei ignoriert, sodass die gespeicherte Passphrase genutzt wurde und der Befehl ohne sie außerhalb eines Terminals scheiterte. Jetzt ersetzt die Option die gespeicherte Passphrase. Ohne `--key` lehnt das Werkzeug `--passphrase-env` ab, außer bei `keygen` oder einem solchen Server, statt die Option still zu übergehen. `--agent` mit einem FTP- oder WebDAV-Server bricht jetzt mit derselben Meldung ab wie bei einer Adresse.
 - Anführungszeichen um die Schlüsseldatei einer geladenen Site, etwa beim Einfügen eines mit „Als Pfad kopieren“ kopierten Pfads, lösen das Verbindungsformular nicht mehr von der Site und schalten das Speichern des Passworts nicht mehr ab.
 - FTP: Antwortete ein Server nicht mehr, etwa nach einem Netzwechsel, konnte die Verbindung viele Minuten hängen und jede weitere Aktion darauf aufhalten. Hoplix bricht die unbeantwortete Prüfung jetzt nach dem Verbindungs-Timeout ab und verbindet sich neu.
+- Ein in die Pfadzeile über der Dateiliste eingefügter Pfad in Anführungszeichen, etwa aus „Als Pfad kopieren“ im Windows-Explorer, öffnet jetzt den Ordner, statt einen Fehler zu melden.
 
 #### Sicherheit
 
