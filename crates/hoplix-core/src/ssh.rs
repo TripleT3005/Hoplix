@@ -320,16 +320,6 @@ impl SshTarget {
     }
 }
 
-impl SshSession for SshLink {
-    fn link(&self) -> &SshLink {
-        self
-    }
-
-    async fn reestablish(target: &SshTarget) -> Result<Self> {
-        target.reconnect().await
-    }
-}
-
 impl SshLink {
     pub fn is_closed(&self) -> bool {
         self.handle.is_closed()

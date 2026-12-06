@@ -3,23 +3,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hoplix_core::{
-    BoxFuture, CompareOptions, ConnectionParams, Entry, Error, ErrorKind, FileSystem, HostAddress,
-    JobSnapshot, LocalFileSystem, Reader, SyncDirection, SyncEndpoint, SyncMode, SyncOptions,
-    Writer, public_key_path,
+    BoxFuture, CompareOptions, Conflict, ConflictDecision, ConnectionParams, Entry, EntryKind,
+    Error, ErrorKind, ExistingName, FileSystem, HostAddress, JobSnapshot, LocalFileSystem,
+    Protocol, Reader, Site, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, Writer,
+    public_key_path,
 };
 
 use super::*;
 use crate::arguments::Options;
 use crate::connection::{authentication, host_key_approver, next_trust, refused_anonymous};
-use crate::keys::{authorized_entry, create_key};
+use crate::keys::{authorized_entry, create_key, ssh_site};
 use crate::renaming::rename_entries;
 use crate::sites::secret;
 use crate::sync::{
     MissingFolder, compare_folders, compare_options, folder, missing_folder_line, plan_lines,
-    synchronise, unreadable_summary,
+    refused, synchronise, unreadable_summary,
 };
 use crate::target::Target;
-use crate::transfers::{completed_line, transfer};
+use crate::transfers::{completed_line, conflict_answer, transfer};
 
 // Secrets
 
@@ -613,6 +614,12 @@ fn comparing_fails_after_the_output_when_a_folder_cannot_be_read() {
     };
     let incomplete = block_on(compare_folders(&denied, &target, true, &Options::default()));
     assert_eq!(incomplete, Err(unreadable_summary(1)));
+    let planning = Options {
+        dry_run: true,
+        ..Options::default()
+    };
+    let planned = block_on(synchronise(&denied, &target, true, &planning));
+    assert_eq!(planned, Ok(()));
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
@@ -648,4 +655,191 @@ fn keygen_writes_both_files_and_keeps_existing_ones() {
     assert!(entry.fingerprint.starts_with("SHA256:"));
     assert!(authorized_entry(&directory.join("missing.pub")).is_err());
     let _ = std::fs::remove_dir_all(&directory);
+}
+
+// Names that differ only in case
+
+#[derive(Debug)]
+struct Spellings;
+
+const SPELLINGS: [(&str, &[u8]); 2] = [("Report.txt", b"upper"), ("report.txt", b"lower")];
+
+fn spelling(name: &str, size: Option<u64>) -> Entry {
+    Entry {
+        name: name.to_string(),
+        kind: if size.is_some() {
+            EntryKind::File
+        } else {
+            EntryKind::Directory
+        },
+        size,
+        modified: None,
+        is_link: false,
+        permissions: None,
+        owner: None,
+    }
+}
+
+impl FileSystem for Spellings {
+    fn home(&self) -> BoxFuture<'_, hoplix_core::Result<String>> {
+        Box::pin(async { Ok("/".to_string()) })
+    }
+
+    fn list(&self, _path: &str) -> BoxFuture<'_, hoplix_core::Result<Vec<Entry>>> {
+        let entries = SPELLINGS
+            .iter()
+            .map(|(name, content)| spelling(name, Some(content.len() as u64)))
+            .collect();
+        Box::pin(async move { Ok(entries) })
+    }
+
+    fn metadata(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<Entry>> {
+        let name = self.file_name(path).to_string();
+        let size = SPELLINGS
+            .iter()
+            .find(|(spelt, _)| *spelt == name)
+            .map(|(_, content)| content.len() as u64);
+        Box::pin(async move { Ok(spelling(&name, size)) })
+    }
+
+    fn create_directory(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+        refused(path)
+    }
+
+    fn remove_file(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+        refused(path)
+    }
+
+    fn remove_directory(&self, path: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+        refused(path)
+    }
+
+    fn rename(&self, from: &str, _to: &str) -> BoxFuture<'_, hoplix_core::Result<()>> {
+        refused(from)
+    }
+
+    fn open_read(&self, path: &str, _offset: u64) -> BoxFuture<'_, hoplix_core::Result<Reader>> {
+        let name = self.file_name(path).to_string();
+        let content = SPELLINGS
+            .iter()
+            .find(|(spelt, _)| *spelt == name)
+            .map(|(_, content)| content.to_vec())
+            .unwrap_or_default();
+        Box::pin(async move {
+            let reader: Reader = Box::new(std::io::Cursor::new(content));
+            Ok(reader)
+        })
+    }
+
+    fn open_write(&self, path: &str, _offset: u64) -> BoxFuture<'_, hoplix_core::Result<Writer>> {
+        refused(path)
+    }
+
+    fn join(&self, base: &str, name: &str) -> String {
+        format!("{}/{name}", base.trim_end_matches('/'))
+    }
+
+    fn parent(&self, path: &str) -> Option<String> {
+        path.rsplit_once('/').map(|(parent, _)| parent.to_string())
+    }
+}
+
+fn case_conflict(existing_name: Option<ExistingName>) -> Conflict {
+    Conflict {
+        job: 1,
+        target_path: "/backup/Report.txt".to_string(),
+        source_size: 5,
+        target_size: 5,
+        can_resume: false,
+        existing_name,
+    }
+}
+
+#[test]
+fn other_spellings_are_skipped_with_both_names() {
+    let (decision, warning) = conflict_answer(&case_conflict(Some(ExistingName::DiffersInCase(
+        "report.txt".to_string(),
+    ))));
+    assert_eq!(decision, ConflictDecision::Skip);
+    let warning = warning.expect("no warning");
+    assert!(warning.contains("/backup/Report.txt"), "{warning}");
+    assert!(warning.contains("report.txt, which differs only in upper and lower case"));
+
+    let (decision, warning) = conflict_answer(&case_conflict(Some(ExistingName::Unknown)));
+    assert_eq!(decision, ConflictDecision::Skip);
+    assert!(
+        warning
+            .expect("no warning")
+            .contains("upper and lower case")
+    );
+    assert_eq!(
+        conflict_answer(&case_conflict(None)).0,
+        ConflictDecision::Skip
+    );
+    assert_eq!(
+        conflict_answer(&case_conflict(Some(ExistingName::Same))),
+        (ConflictDecision::Overwrite, None)
+    );
+}
+
+#[test]
+fn synchronising_both_spellings_never_overwrites_one_with_the_other() {
+    let directory =
+        std::env::temp_dir().join(format!("hoplix-cli-spellings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("creating failed");
+    let source = Opened {
+        file_system: Arc::new(Spellings),
+        path: "/src".to_string(),
+        max_transfers: None,
+    };
+    assert_eq!(
+        block_on(synchronise(
+            &source,
+            &local_target(&directory),
+            false,
+            &Options::default()
+        )),
+        Ok(())
+    );
+    let mut copied: Vec<(String, Vec<u8>)> = std::fs::read_dir(&directory)
+        .expect("listing failed")
+        .map(|entry| {
+            let entry = entry.expect("listing failed");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            (name, std::fs::read(entry.path()).expect("reading failed"))
+        })
+        .collect();
+    copied.sort();
+    let ignores_case = std::fs::metadata(directory.join("REPORT.TXT")).is_ok();
+    if ignores_case {
+        assert_eq!(copied.len(), 1, "{copied:?}");
+        let (name, content) = &copied[0];
+        let source = SPELLINGS.iter().find(|(spelt, _)| spelt == name);
+        assert_eq!(
+            source.map(|(_, content)| content.to_vec()).as_ref(),
+            Some(content)
+        );
+    } else {
+        let expected: Vec<(String, Vec<u8>)> = SPELLINGS
+            .iter()
+            .map(|(name, content)| (name.to_string(), content.to_vec()))
+            .collect();
+        assert_eq!(copied, expected);
+    }
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
+fn keys_are_only_copied_to_sites_that_use_sftp() {
+    let mut site = Site::new("Web");
+    assert_eq!(ssh_site(&site), Ok(()));
+    let ftp_address = crate::arguments::parse(
+        ["copy-id", "--key", "demo_key.pub", "ftp://demo@files"].map(String::from),
+    )
+    .map(|_| ());
+    for protocol in [Protocol::Ftp, Protocol::FtpsExplicit, Protocol::WebDavs] {
+        site.protocol = protocol;
+        assert_eq!(ssh_site(&site), ftp_address, "{protocol:?}");
+    }
 }

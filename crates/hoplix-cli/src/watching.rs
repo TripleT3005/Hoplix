@@ -11,7 +11,7 @@ use hoplix_core::{
 
 use crate::arguments::Options;
 use crate::sync::{plan_summary, warn_skipped, warn_unreadable};
-use crate::transfers::{queue_for, report_verification};
+use crate::transfers::{answer_conflict, queue_for, report_verification};
 use crate::{Opened, describe};
 
 // Watching
@@ -91,16 +91,22 @@ async fn initial_uploads(
     Ok(ids.into_iter().zip(copies).collect())
 }
 
+pub(crate) fn check_local_folder(local: &str) -> Result<(), String> {
+    if Path::new(local).is_dir() {
+        Ok(())
+    } else {
+        Err(format!("{local} is not a folder"))
+    }
+}
+
 pub(crate) async fn watch(
     local: &str,
     target: &Opened,
     recursive: bool,
     options: &Options,
 ) -> Result<(), String> {
+    check_local_folder(local)?;
     let root = PathBuf::from(local);
-    if !root.is_dir() {
-        return Err(format!("{local} is not a folder"));
-    }
     let local_endpoint = SyncEndpoint::new(Arc::new(LocalFileSystem), local.to_string());
     let remote = SyncEndpoint::new(Arc::clone(&target.file_system), target.path.clone());
     hoplix_core::prepare_target(&remote)
@@ -191,6 +197,10 @@ pub(crate) async fn watch(
                 match event {
                     TransferEvent::Updated(job) if jobs.contains_key(&job.id) => {
                         match &job.status {
+                            JobStatus::Completed if job.skipped > 0 => {
+                                let path = finish_upload(&queue, &mut jobs, job.id);
+                                println!("skipped   {path}");
+                            }
                             JobStatus::Completed => {
                                 let path = finish_upload(&queue, &mut jobs, job.id);
                                 uploaded += 1;
@@ -221,6 +231,9 @@ pub(crate) async fn watch(
                         verification,
                     } if jobs.contains_key(&job) => {
                         report_verification(&path, verification, false);
+                    }
+                    TransferEvent::Conflict(conflict) if jobs.contains_key(&conflict.job) => {
+                        answer_conflict(&queue, &conflict);
                     }
                     _ => {}
                 }
@@ -266,6 +279,18 @@ fn watch_summary(uploaded: usize, failed: usize, aborted: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_existing_folders_can_be_watched() {
+        let folder = std::env::temp_dir();
+        assert_eq!(check_local_folder(&folder.to_string_lossy()), Ok(()));
+        let missing = folder.join(format!("hoplix-cli-missing-{}", std::process::id()));
+        let missing = missing.to_string_lossy().into_owned();
+        assert_eq!(
+            check_local_folder(&missing),
+            Err(format!("{missing} is not a folder"))
+        );
+    }
 
     #[test]
     fn lists_unfinished_uploads_sorted() {

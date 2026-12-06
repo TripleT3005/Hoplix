@@ -13,7 +13,7 @@ use iced::{Subscription, Task};
 use crate::app::{Hoplix, Message, Page, Tab, TabId};
 use crate::i18n::Strings;
 use crate::session::{Offline, TabOrigin};
-use crate::site_exchange::{clean_path, documents_folder};
+use crate::site_exchange::{ExchangeError, clean_path, documents_folder, missing_folder};
 use crate::transfers::{Direction, TransferTarget};
 use crate::{local_time, ui};
 
@@ -519,6 +519,13 @@ impl Hoplix {
         let path = PathBuf::from(clean_path(&self.history.export_path));
         if path.as_os_str().is_empty() {
             self.history.notice = Some(self.strings.get("history.export.no_path").to_string());
+            return;
+        }
+        if let Some(ExchangeError::MissingFolder(folder)) = missing_folder(&path) {
+            self.history.notice = Some(
+                self.strings
+                    .format("history.export.missing_folder", &[("path", &folder)]),
+            );
             return;
         }
         let text = self.history_export(csv);
