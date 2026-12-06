@@ -379,12 +379,36 @@ pub fn compare_entries(
             }
         })
         .collect();
+    mark_case_clashes(&mut result);
     result.sort_by(|a, b| {
         b.is_directory()
             .cmp(&a.is_directory())
             .then_with(|| compare_names(&a.name, &b.name))
     });
     result
+}
+
+// Names that differ only in case are one file on a side that ignores case, where copying them
+// would let parallel transfers write into the same file. They are only paired up when every
+// spelling exists on both sides, which shows that both sides tell them apart.
+fn mark_case_clashes(entries: &mut [ComparedEntry]) {
+    let mut spellings: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        spellings
+            .entry(entry.name.to_lowercase())
+            .or_default()
+            .push(index);
+    }
+    for indexes in spellings.into_values().filter(|indexes| indexes.len() > 1) {
+        let paired = indexes
+            .iter()
+            .all(|&index| entries[index].left.is_some() && entries[index].right.is_some());
+        if !paired {
+            for index in indexes {
+                entries[index].status = CompareStatus::InvalidName;
+            }
+        }
+    }
 }
 
 fn by_name(entries: &[Entry]) -> HashMap<&str, &Entry> {

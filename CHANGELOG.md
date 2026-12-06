@@ -68,6 +68,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - If the transfer history or the list of unfinished transfers contained bytes that are not valid UTF-8, Hoplix replaced them and saved the changed paths back, so resuming could miss the file. Like the other lists, such a file is now left untouched, and Hoplix says so.
 - Batch renaming: planning names that shift into each other, such as numbering 1,000 files one higher, took several seconds and froze the window while typing; it now takes about a millisecond.
 - Synchronising with “Mirror” and deleting extra files: a link to a folder in the target is now removed as a link, without touching the folder it points to. On Linux and macOS the synchronisation stopped with an error, and over SFTP the link stayed and showed up again in every comparison.
+- Comparing and synchronising: names that differ only in upper and lower case, such as `Report.txt` on one side and `report.txt` on the other, or both on a Linux server, are now marked “name not allowed” and skipped by the synchronisation. Where one side ignores case, such as Windows, both were copied at the same time into the same file, so its content could be lost. Such names are still synchronised when both spellings exist on both sides.
 
 #### Security
 
@@ -144,6 +145,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Enthielten der Übertragungsverlauf oder die Liste unfertiger Übertragungen Bytes, die kein gültiges UTF-8 sind, ersetzte Hoplix sie und speicherte die veränderten Pfade zurück, sodass das Fortsetzen die Datei verfehlen konnte. Wie bei den anderen Listen bleibt eine solche Datei jetzt unangetastet, und Hoplix sagt das.
 - Stapel-Umbenennen: Das Planen von Namen, die ineinander verschoben werden, etwa 1.000 Dateien um eins höher nummerieren, dauerte mehrere Sekunden und blockierte beim Tippen das Fenster; jetzt dauert es etwa eine Millisekunde.
 - Synchronisieren mit „Spiegeln“ und Löschen überzähliger Dateien: Eine Verknüpfung auf einen Ordner im Ziel wird jetzt als Verknüpfung entfernt, ohne den Ordner anzutasten, auf den sie zeigt. Unter Linux und macOS brach die Synchronisation mit einem Fehler ab, über SFTP blieb die Verknüpfung stehen und tauchte bei jedem Vergleich wieder auf.
+- Vergleichen und Synchronisieren: Namen, die sich nur in Groß- und Kleinschreibung unterscheiden, etwa `Report.txt` auf der einen und `report.txt` auf der anderen Seite oder beide auf einem Linux-Server, sind jetzt als „Name nicht erlaubt“ markiert und werden beim Synchronisieren übersprungen. Unterscheidet eine Seite die Schreibweise nicht, etwa Windows, wurden beide gleichzeitig in dieselbe Datei kopiert, sodass ihr Inhalt verloren gehen konnte. Gibt es beide Schreibweisen auf beiden Seiten, werden sie weiterhin synchronisiert.
 
 #### Sicherheit
 

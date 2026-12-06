@@ -628,6 +628,64 @@ async fn unreadable_subfolders_are_reported_and_left_alone() {
     assert_eq!(error.kind(), ErrorKind::PermissionDenied);
 }
 
+#[tokio::test]
+async fn names_that_differ_only_in_case_are_never_copied_onto_each_other() {
+    let left = MemoryFileSystem::default()
+        .with(
+            "/l",
+            vec![
+                file("Report.txt", 3, 50),
+                file("Pair.txt", 1, 0),
+                file("pair.txt", 2, 0),
+                folder("Docs"),
+                file("Twins.txt", 1, 0),
+                file("twins.txt", 2, 0),
+            ],
+        )
+        .with("/l/Docs", vec![file("left.txt", 1, 0)]);
+    let right = MemoryFileSystem::default()
+        .with(
+            "/r",
+            vec![
+                file("report.txt", 3, 0),
+                file("Pair.txt", 1, 0),
+                file("pair.txt", 2, 0),
+                folder("docs"),
+            ],
+        )
+        .with("/r/docs", vec![file("right.txt", 1, 0)]);
+    let left = SyncEndpoint::new(Arc::new(left), "/l");
+    let right = SyncEndpoint::new(Arc::new(right), "/r");
+    let both = options(SyncDirection::Both, SyncMode::Update, false);
+
+    let tree = compare(&left, &right, &both.compare)
+        .await
+        .expect("comparing failed");
+    assert_eq!(
+        statuses(&tree),
+        [
+            ("Docs", CompareStatus::InvalidName),
+            ("docs", CompareStatus::InvalidName),
+            ("Pair.txt", CompareStatus::Equal),
+            ("pair.txt", CompareStatus::Equal),
+            ("Report.txt", CompareStatus::InvalidName),
+            ("report.txt", CompareStatus::InvalidName),
+            ("Twins.txt", CompareStatus::InvalidName),
+            ("twins.txt", CompareStatus::InvalidName),
+        ]
+    );
+    assert_eq!(statuses(&refine(&tree, &both.compare)), statuses(&tree));
+
+    let plan = build_plan(&tree, &both);
+    assert!(plan.is_empty(), "{:?}", plan.actions);
+    assert_eq!(plan.summary().rejected, 6);
+    let mirror = build_plan(
+        &tree,
+        &options(SyncDirection::LeftToRight, SyncMode::Mirror, true),
+    );
+    assert!(mirror.is_empty(), "{:?}", mirror.actions);
+}
+
 // Planning
 
 fn sample() -> Vec<ComparedEntry> {
