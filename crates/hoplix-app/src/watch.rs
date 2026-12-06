@@ -370,14 +370,14 @@ impl Hoplix {
                 if has_jobs {
                     self.transfer_panel_open = true;
                 }
-                let finished: Vec<(JobId, JobStatus)> = self
+                let finished: Vec<(JobId, JobStatus, bool)> = self
                     .transfer_jobs
                     .iter()
                     .filter(|job| job.status.is_finished())
-                    .map(|job| (job.id, job.status.clone()))
+                    .map(|job| (job.id, job.status.clone(), job.skipped > 0))
                     .collect();
-                for (job, status) in finished {
-                    self.finish_watch_transfer(job, &status);
+                for (job, status, skipped) in finished {
+                    self.finish_watch_transfer(job, &status, skipped);
                 }
                 let folders: Vec<&str> = started.folders.iter().map(String::as_str).collect();
                 self.refresh_outdated(&folders, &[])
@@ -518,7 +518,7 @@ impl Hoplix {
         ));
     }
 
-    pub(crate) fn finish_watch_transfer(&mut self, job: JobId, status: &JobStatus) {
+    pub(crate) fn finish_watch_transfer(&mut self, job: JobId, status: &JobStatus, skipped: bool) {
         let Some(path) = self
             .watch
             .as_mut()
@@ -527,6 +527,8 @@ impl Hoplix {
             return;
         };
         match status {
+            // Skipped when the server has the name in another spelling and the user kept it.
+            JobStatus::Completed if skipped => {}
             JobStatus::Completed => {
                 if let Some(watch) = &mut self.watch {
                     watch.uploaded += 1;

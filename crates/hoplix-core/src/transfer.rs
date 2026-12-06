@@ -80,7 +80,18 @@ pub struct JobOptions {
     pub modified: Option<SystemTime>,
     pub site_limits: Vec<SiteLimit>,
     pub exclusive: Option<String>,
-    pub case_clash: bool,
+    pub case_check: CaseCheck,
+    pub case_folders: usize,
+}
+
+// A target that ignores case finds an existing file under any spelling, so before a copy
+// replaces it, the job checks that it really has the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CaseCheck {
+    #[default]
+    Probe,
+    Known,
+    Clash,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,6 +210,7 @@ enum Item {
         target: String,
         size: u64,
         modified: Option<SystemTime>,
+        levels: usize,
     },
 }
 
@@ -211,6 +223,7 @@ enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Resolution {
     Skip,
+    Created(String),
     Copy { path: String, offset: u64 },
     Interrupted(Control),
 }
@@ -231,6 +244,7 @@ struct Job {
     pending: Option<oneshot::Sender<ConflictDecision>>,
     active: bool,
     last_emit: Option<Instant>,
+    listings: HashMap<String, Vec<String>>,
 }
 
 struct State {
@@ -270,6 +284,7 @@ struct FileItem<'a> {
     target: &'a str,
     size: u64,
     modified: Option<SystemTime>,
+    levels: usize,
 }
 
 struct Progress {
@@ -602,6 +617,7 @@ impl TransferQueue {
             pending: None,
             active: false,
             last_emit: None,
+            listings: HashMap::new(),
         });
         drop(state);
         self.inner.wake.notify_one();
@@ -928,6 +944,8 @@ impl TransferQueue {
         }) else {
             return Ok(Outcome::Interrupted(Control::Cancel));
         };
+        // Others may change the target while the job waits, so listings are only kept per run.
+        self.with_job(id, |job| job.listings.clear());
         if !planned {
             let target_root = request
                 .target
@@ -1007,13 +1025,16 @@ impl TransferQueue {
             let mut skipped = false;
             match &item {
                 Item::Directory { target } => {
-                    ensure_directory(request.target.as_ref(), target).await?;
+                    if ensure_directory(request.target.as_ref(), target).await? {
+                        self.remember_created(id, request.target.as_ref(), target);
+                    }
                 }
                 Item::File {
                     source,
                     target,
                     size,
                     modified,
+                    levels,
                 } => {
                     let file = request.source.file_name(source).to_string();
                     self.progress(id, |job| job.snapshot.current_file = Some(file));
@@ -1022,6 +1043,7 @@ impl TransferQueue {
                         target,
                         size: *size,
                         modified: *modified,
+                        levels: *levels,
                     };
                     match self
                         .transfer_file(id, &request, &file, direction, &mut control)
@@ -1061,26 +1083,21 @@ impl TransferQueue {
     ) -> Result<Option<Outcome>> {
         let FileItem {
             source,
-            target,
             size,
             modified,
+            ..
         } = *file;
         let resumable = can_resume(request.source.as_ref(), request.target.as_ref());
-        let (path, mut offset) = match self
-            .resolve(
-                id,
-                request.target.as_ref(),
-                target,
-                size,
-                resumable,
-                control,
-            )
-            .await?
-        {
+        let (path, mut offset) = match self.resolve(id, request, file, resumable, control).await? {
             Resolution::Skip => return Ok(None),
             Resolution::Interrupted(signal) => return Ok(Some(Outcome::Interrupted(signal))),
+            Resolution::Created(path) => {
+                self.remember_created(id, request.target.as_ref(), &path);
+                (path, 0)
+            }
             Resolution::Copy { path, offset } => (path, if resumable { offset } else { 0 }),
         };
+        let target = file.target;
         self.progress(id, |job| {
             if !job.partial.contains_key(target) {
                 job.snapshot.existing_bytes += offset;
@@ -1210,12 +1227,13 @@ impl TransferQueue {
     async fn resolve(
         &self,
         id: JobId,
-        file_system: &dyn FileSystem,
-        target: &str,
-        size: u64,
+        request: &TransferRequest,
+        file: &FileItem<'_>,
         resumable: bool,
         control: &watch::Receiver<Control>,
     ) -> Result<Resolution> {
+        let file_system = request.target.as_ref();
+        let (target, size) = (file.target, file.size);
         let partial = self
             .with_job(id, |job| job.partial.get(target).cloned())
             .flatten();
@@ -1237,10 +1255,7 @@ impl TransferQueue {
         let existing = match file_system.metadata(target).await {
             Ok(entry) => entry,
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Ok(Resolution::Copy {
-                    path: target.to_string(),
-                    offset: 0,
-                });
+                return Ok(Resolution::Created(target.to_string()));
             }
             Err(error) => return Err(error),
         };
@@ -1248,17 +1263,39 @@ impl TransferQueue {
             return Err(Error::new(ErrorKind::AlreadyExists, target));
         }
         let target_size = existing.size.unwrap_or(0);
-        let (policy, case_clash) = self
-            .with_job(id, |job| (job.options.policy, job.options.case_clash))
+        let (policy, case_check, case_folders) = self
+            .with_job(id, |job| {
+                (
+                    job.options.policy,
+                    job.options.case_check,
+                    job.options.case_folders,
+                )
+            })
             .unwrap_or_default();
         let policy = policy.unwrap_or_else(|| self.state().policy);
+        let replaces = matches!(
+            policy,
+            ConflictPolicy::Ask | ConflictPolicy::Overwrite | ConflictPolicy::Resume
+        );
+        let existing_name = match case_check {
+            CaseCheck::Clash => Some(
+                self.existing_name(id, file_system, target, file.levels + case_folders)
+                    .await,
+            ),
+            CaseCheck::Probe if replaces => Some(
+                self.existing_name(id, file_system, target, file.levels + case_folders)
+                    .await,
+            )
+            .filter(|name| matches!(name, ExistingName::DiffersInCase(_))),
+            CaseCheck::Probe | CaseCheck::Known => None,
+        };
+        // Replacing a file under another name is never what the policy meant, so it asks.
+        let policy = match existing_name {
+            Some(ExistingName::DiffersInCase(_)) if replaces => ConflictPolicy::Ask,
+            _ => policy,
+        };
         let decision = match policy {
             ConflictPolicy::Ask => {
-                let existing_name = if case_clash {
-                    Some(existing_name(file_system, target).await)
-                } else {
-                    None
-                };
                 let (sender, receiver) = oneshot::channel();
                 let conflict = Conflict {
                     job: id,
@@ -1306,11 +1343,126 @@ impl TransferQueue {
                 path: target.to_string(),
                 offset: if target_size < size { target_size } else { 0 },
             },
-            ConflictDecision::Rename => Resolution::Copy {
-                path: free_name(file_system, target).await?,
-                offset: 0,
-            },
+            ConflictDecision::Rename => Resolution::Created(free_name(file_system, target).await?),
         })
+    }
+
+    // Spelling
+
+    // The levels are the folders of the copy and the file itself: a folder of the copy that
+    // exists under another spelling holds a different file of the same name, too.
+    async fn existing_name(
+        &self,
+        id: JobId,
+        file_system: &dyn FileSystem,
+        target: &str,
+        levels: usize,
+    ) -> ExistingName {
+        let mut names = Vec::new();
+        let mut base = target.to_string();
+        for _ in 0..levels.max(1) {
+            let Some(parent) = file_system.parent(&base) else {
+                return ExistingName::Unknown;
+            };
+            names.push(file_system.file_name(&base).to_string());
+            base = parent;
+        }
+        names.reverse();
+        // Where the other spelling is not found, the target tells case apart, so the existing
+        // file has exactly this name. This saves listing folders on most servers.
+        let swapped: Vec<String> = names.iter().map(|name| swap_case(name)).collect();
+        if swapped == names {
+            return ExistingName::Same;
+        }
+        let Ok(swapped) = swapped
+            .iter()
+            .try_fold(base.clone(), |path, name| file_system.child(&path, name))
+        else {
+            return ExistingName::Unknown;
+        };
+        match file_system.metadata(&swapped).await {
+            Err(error) if error.kind() == ErrorKind::NotFound => return ExistingName::Same,
+            Err(_) => return ExistingName::Unknown,
+            Ok(_) => {}
+        }
+        let mut folder = base;
+        for (index, name) in names.iter().enumerate() {
+            let folded = name.to_lowercase();
+            let mut fresh = false;
+            let existing = loop {
+                let Some(listing) = self.listing(id, file_system, &folder, fresh).await else {
+                    return ExistingName::Unknown;
+                };
+                if listing.iter().any(|entry| entry == name) {
+                    break None;
+                }
+                if let Some(existing) = listing
+                    .into_iter()
+                    .find(|entry| entry.to_lowercase() == folded)
+                {
+                    break Some(existing);
+                }
+                // A remembered listing may miss what others added since.
+                if fresh {
+                    return ExistingName::Unknown;
+                }
+                fresh = true;
+            };
+            let Some(existing) = existing else {
+                folder = file_system.join(&folder, name);
+                continue;
+            };
+            if index + 1 == names.len() {
+                return ExistingName::DiffersInCase(existing);
+            }
+            let path = names[index + 1..]
+                .iter()
+                .fold(file_system.join(&folder, &existing), |path, rest| {
+                    file_system.join(&path, rest)
+                });
+            return ExistingName::DiffersInCase(path);
+        }
+        ExistingName::Same
+    }
+
+    async fn listing(
+        &self,
+        id: JobId,
+        file_system: &dyn FileSystem,
+        folder: &str,
+        fresh: bool,
+    ) -> Option<Vec<String>> {
+        if !fresh
+            && let Some(listing) = self
+                .with_job(id, |job| job.listings.get(folder).cloned())
+                .flatten()
+        {
+            return Some(listing);
+        }
+        let listing: Vec<String> = file_system
+            .list(folder)
+            .await
+            .ok()?
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        self.with_job(id, |job| {
+            job.listings.insert(folder.to_string(), listing.clone());
+        });
+        Some(listing)
+    }
+
+    // A new file or folder has exactly the name it was created with.
+    fn remember_created(&self, id: JobId, file_system: &dyn FileSystem, path: &str) {
+        let Some(parent) = file_system.parent(path) else {
+            return;
+        };
+        let name = file_system.file_name(path).to_string();
+        self.with_job(id, |job| {
+            if let Some(listing) = job.listings.get_mut(&parent) {
+                listing.push(name);
+            }
+        });
     }
 
     fn limiters(&self, direction: TransferDirection) -> Vec<&RateLimiter> {
@@ -1514,6 +1666,7 @@ async fn scan(
             target: target_root.to_string(),
             size: root.size.unwrap_or(0),
             modified: root.modified,
+            levels: 1,
         };
         return Ok(Some(Scan {
             plan: vec![item],
@@ -1562,6 +1715,8 @@ async fn scan(
                     target: target_path,
                     size: entry.size.unwrap_or(0),
                     modified: entry.modified,
+                    // The folder of the job, the folders below it and the file.
+                    levels: depth + 2,
                 });
             }
         }
@@ -1635,26 +1790,22 @@ async fn copy_stream(
     Ok(Outcome::Completed)
 }
 
-// A file system that ignores case finds the file under any spelling, so only the listing
-// tells which name the existing file has.
-async fn existing_name(file_system: &dyn FileSystem, path: &str) -> ExistingName {
-    let name = file_system.file_name(path);
-    let Some(parent) = file_system.parent(path) else {
-        return ExistingName::Unknown;
-    };
-    let Ok(entries) = file_system.list(&parent).await else {
-        return ExistingName::Unknown;
-    };
-    if entries.iter().any(|entry| entry.name == name) {
-        return ExistingName::Same;
-    }
-    let folded = name.to_lowercase();
-    entries
-        .into_iter()
-        .find(|entry| entry.name.to_lowercase() == folded)
-        .map_or(ExistingName::Unknown, |entry| {
-            ExistingName::DiffersInCase(entry.name)
+// Characters whose other case is longer, such as ß, stay as they are, since a target that
+// ignores case matches them one to one.
+fn swap_case(name: &str) -> String {
+    name.chars()
+        .map(|character| {
+            let other: Vec<char> = if character.is_lowercase() {
+                character.to_uppercase().collect()
+            } else {
+                character.to_lowercase().collect()
+            };
+            match other[..] {
+                [swapped] => swapped,
+                _ => character,
+            }
         })
+        .collect()
 }
 
 async fn free_name(file_system: &dyn FileSystem, path: &str) -> Result<String> {

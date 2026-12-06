@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::file_system::ensure_directory;
 use crate::{
-    ConflictPolicy, Entry, ErrorKind, FileSystem, JobId, JobOptions, Result, SiteLimit,
+    CaseCheck, ConflictPolicy, Entry, ErrorKind, FileSystem, JobId, JobOptions, Result, SiteLimit,
     TransferQueue, TransferRequest, compare_names, is_safe_name, wildcard,
 };
 
@@ -830,7 +830,13 @@ pub async fn execute_plan_with(
                         modified: *modified,
                         site_limits: site_limits.to_vec(),
                         exclusive: case_clash.then(|| clash_key(left, right, path)),
-                        case_clash: *case_clash,
+                        // The comparison matched the names exactly, apart from these clashes.
+                        case_check: if *case_clash {
+                            CaseCheck::Clash
+                        } else {
+                            CaseCheck::Known
+                        },
+                        case_folders: path.matches('/').count(),
                     },
                 ));
             }
@@ -871,7 +877,9 @@ pub(crate) async fn delete_entry(
 
 pub(crate) async fn create_directory(target: &SyncEndpoint, path: &str) -> Result<()> {
     let full = target.resolve(path)?;
-    ensure_directory(target.file_system.as_ref(), &full).await
+    ensure_directory(target.file_system.as_ref(), &full)
+        .await
+        .map(|_| ())
 }
 
 pub(crate) fn copy_request(

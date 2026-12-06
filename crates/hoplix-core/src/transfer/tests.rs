@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::{Sleep, timeout};
 
 use super::*;
-use crate::test_support::temporary_directory;
+use crate::test_support::{CaseFileSystem, temporary_directory};
 use crate::{BoxFuture, Entry, LocalFileSystem, Reader, Writer};
 
 // Fakes
@@ -1676,4 +1676,268 @@ fn decisions_become_policies() {
         ConflictPolicy::Rename
     );
     assert_eq!(ConflictPolicy::default(), ConflictPolicy::Ask);
+}
+
+// Spelling
+
+struct CaseRun {
+    conflicts: Vec<Conflict>,
+    target: Arc<CaseFileSystem>,
+}
+
+// Answers every question with the decision and returns what was asked.
+async fn run_case_copy(
+    source: &[(&str, &str)],
+    source_path: &str,
+    target: CaseFileSystem,
+    policy: ConflictPolicy,
+    decision: ConflictDecision,
+) -> CaseRun {
+    let target = Arc::new(target.with_folder("/t"));
+    let queue = TransferQueue::new(1);
+    queue.set_policy(policy);
+    let mut events = start(&queue);
+    let id = queue.add(TransferRequest {
+        source: Arc::new(CaseFileSystem::new(false, source)),
+        source_path: source_path.to_string(),
+        target: Arc::clone(&target) as Arc<dyn FileSystem>,
+        target_directory: "/t".to_string(),
+        target_name: None,
+    });
+    let mut conflicts = Vec::new();
+    timeout(Duration::from_secs(20), async {
+        loop {
+            match events.recv().await.expect("the queue stopped") {
+                TransferEvent::Conflict(conflict) => {
+                    queue.decide(conflict.job, decision, false);
+                    conflicts.push(conflict);
+                }
+                TransferEvent::Updated(snapshot)
+                    if snapshot.id == id && snapshot.status.is_finished() =>
+                {
+                    assert_eq!(snapshot.status, JobStatus::Completed, "{snapshot:?}");
+                    break;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("timed out");
+    CaseRun { conflicts, target }
+}
+
+fn spellings() -> [(&'static str, &'static str); 3] {
+    [
+        ("/s/photos/A.txt", "upper"),
+        ("/s/photos/a.txt", "lower"),
+        ("/s/photos/b.txt", "other"),
+    ]
+}
+
+fn pairs(contents: &[(&str, &str)]) -> Vec<(String, String)> {
+    contents
+        .iter()
+        .map(|(path, content)| ((*path).to_string(), (*content).to_string()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_copies_ask_before_a_second_spelling_replaces_the_first() {
+    for policy in [
+        ConflictPolicy::Overwrite,
+        ConflictPolicy::Resume,
+        ConflictPolicy::Ask,
+    ] {
+        let run = run_case_copy(
+            &spellings(),
+            "/s/photos",
+            CaseFileSystem::new(true, &[]),
+            policy,
+            ConflictDecision::Skip,
+        )
+        .await;
+        assert_eq!(run.conflicts.len(), 1, "{policy:?}: {:?}", run.conflicts);
+        let conflict = &run.conflicts[0];
+        assert_eq!(conflict.target_path, "/t/photos/a.txt");
+        assert_eq!(
+            conflict.existing_name,
+            Some(ExistingName::DiffersInCase("A.txt".to_string()))
+        );
+        assert_eq!(
+            run.target.contents(),
+            pairs(&[("/t/photos/A.txt", "upper"), ("/t/photos/b.txt", "other")]),
+            "{policy:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn targets_that_tell_case_apart_get_every_spelling_without_listing() {
+    let run = run_case_copy(
+        &spellings(),
+        "/s/photos",
+        CaseFileSystem::new(false, &[("/t/photos/a.txt", "old")]),
+        ConflictPolicy::Overwrite,
+        ConflictDecision::Skip,
+    )
+    .await;
+    assert!(run.conflicts.is_empty(), "{:?}", run.conflicts);
+    assert_eq!(
+        run.target.contents(),
+        pairs(&[
+            ("/t/photos/A.txt", "upper"),
+            ("/t/photos/a.txt", "lower"),
+            ("/t/photos/b.txt", "other"),
+        ])
+    );
+    assert_eq!(run.target.listings.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn existing_files_under_another_spelling_are_not_replaced_silently() {
+    let existing = [("/t/photos/README.md", "kept"), ("/t/photos/b.txt", "old")];
+    let source = [("/s/photos/readme.md", "new"), ("/s/photos/b.txt", "new")];
+    let run = run_case_copy(
+        &source,
+        "/s/photos",
+        CaseFileSystem::new(true, &existing),
+        ConflictPolicy::Overwrite,
+        ConflictDecision::Skip,
+    )
+    .await;
+    assert_eq!(run.conflicts.len(), 1, "{:?}", run.conflicts);
+    assert_eq!(
+        run.conflicts[0].existing_name,
+        Some(ExistingName::DiffersInCase("README.md".to_string()))
+    );
+    assert_eq!(
+        run.target.contents(),
+        pairs(&[("/t/photos/README.md", "kept"), ("/t/photos/b.txt", "new")])
+    );
+
+    let run = run_case_copy(
+        &source,
+        "/s/photos",
+        CaseFileSystem::new(true, &existing),
+        ConflictPolicy::Overwrite,
+        ConflictDecision::Overwrite,
+    )
+    .await;
+    assert_eq!(run.conflicts.len(), 1);
+    assert_eq!(
+        run.target.contents(),
+        pairs(&[("/t/photos/README.md", "new"), ("/t/photos/b.txt", "new")])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_under_another_spelling_are_named_in_full() {
+    let run = run_case_copy(
+        &[("/s/photos/a.txt", "new")],
+        "/s/photos",
+        CaseFileSystem::new(true, &[("/t/Photos/a.txt", "old")]),
+        ConflictPolicy::Overwrite,
+        ConflictDecision::Skip,
+    )
+    .await;
+    assert_eq!(run.conflicts.len(), 1, "{:?}", run.conflicts);
+    assert_eq!(
+        run.conflicts[0].existing_name,
+        Some(ExistingName::DiffersInCase("/t/Photos/a.txt".to_string()))
+    );
+    assert_eq!(run.target.contents(), pairs(&[("/t/Photos/a.txt", "old")]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exact_names_are_replaced_as_before_with_one_listing_per_folder() {
+    let existing = [
+        ("/t/photos/one.txt", "old"),
+        ("/t/photos/two.txt", "old"),
+        ("/t/photos/three.txt", "old"),
+    ];
+    let source = [
+        ("/s/photos/one.txt", "new"),
+        ("/s/photos/two.txt", "new"),
+        ("/s/photos/three.txt", "new"),
+    ];
+    let run = run_case_copy(
+        &source,
+        "/s/photos",
+        CaseFileSystem::new(true, &existing),
+        ConflictPolicy::Overwrite,
+        ConflictDecision::Skip,
+    )
+    .await;
+    assert!(run.conflicts.is_empty(), "{:?}", run.conflicts);
+    assert!(
+        run.target
+            .contents()
+            .iter()
+            .all(|(_, content)| content == "new")
+    );
+    // The target folder and the folder of the job.
+    assert_eq!(run.target.listings.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skipping_and_keeping_both_need_no_question() {
+    let source = [("/s/notes.txt", "new")];
+    let existing = [("/t/Notes.txt", "old")];
+    let run = run_case_copy(
+        &source,
+        "/s/notes.txt",
+        CaseFileSystem::new(true, &existing),
+        ConflictPolicy::Skip,
+        ConflictDecision::Overwrite,
+    )
+    .await;
+    assert!(run.conflicts.is_empty());
+    assert_eq!(run.target.contents(), pairs(&[("/t/Notes.txt", "old")]));
+    assert_eq!(run.target.listings.load(Ordering::Relaxed), 0);
+
+    let run = run_case_copy(
+        &source,
+        "/s/notes.txt",
+        CaseFileSystem::new(true, &existing),
+        ConflictPolicy::Rename,
+        ConflictDecision::Overwrite,
+    )
+    .await;
+    assert!(run.conflicts.is_empty());
+    assert_eq!(
+        run.target.contents(),
+        pairs(&[("/t/Notes.txt", "old"), ("/t/notes (1).txt", "new")])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn known_names_are_not_checked() {
+    let target = Arc::new(CaseFileSystem::new(true, &[("/t/Notes.txt", "old")]));
+    let queue = TransferQueue::new(1);
+    let mut events = start(&queue);
+    let id = queue.add_with(
+        TransferRequest {
+            source: Arc::new(CaseFileSystem::new(false, &[("/s/notes.txt", "new")])),
+            source_path: "/s/notes.txt".to_string(),
+            target: Arc::clone(&target) as Arc<dyn FileSystem>,
+            target_directory: "/t".to_string(),
+            target_name: None,
+        },
+        JobOptions {
+            policy: Some(ConflictPolicy::Overwrite),
+            case_check: CaseCheck::Known,
+            ..JobOptions::default()
+        },
+    );
+    let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(target.contents(), pairs(&[("/t/Notes.txt", "new")]));
+    assert_eq!(target.listings.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn spellings_swap_one_character_for_one() {
+    assert_eq!(swap_case("Straße 1.TXT"), "sTRAßE 1.txt");
+    assert_eq!(swap_case("123"), "123");
 }

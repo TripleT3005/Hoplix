@@ -95,6 +95,13 @@ pub(crate) async fn transfer(
                 }
                 continue;
             }
+            TransferEvent::Conflict(conflict) => {
+                if interactive {
+                    eprint!("\r\x1b[2K");
+                }
+                answer_conflict(&queue, &conflict);
+                continue;
+            }
             _ => continue,
         };
         match &job.status {
@@ -241,8 +248,9 @@ fn copied_line(copied: usize, skipped: usize) -> String {
 
 // Conflicts
 
-// Only copies of names that differ only in case ask. Without a dialog they are skipped, unless
-// the existing file has exactly the same name, which the synchronisation overwrites anyway.
+// Only copies of names that differ only in case ask, also when the policy overwrites. Without a
+// dialog they are skipped, unless the existing file has exactly the same name, which the
+// synchronisation overwrites anyway.
 pub(crate) fn conflict_answer(conflict: &Conflict) -> (ConflictDecision, Option<String>) {
     let path = &conflict.target_path;
     let warning = match &conflict.existing_name {

@@ -175,6 +175,44 @@ fn a_cancelled_upload_is_not_counted_as_failed() {
 }
 
 #[test]
+fn changed_files_never_replace_a_server_file_in_another_spelling_unasked() {
+    let (mut harness, _) = connected("watch-case", Layout::Modern, |root| {
+        write_files(&root.remote(), &["Notes.txt"]);
+    });
+    let remote = harness.root.remote();
+    let ignores_case = remote.join("NOTES.TXT").exists();
+    harness.send(Message::RunAction(Action::WatchFolder));
+    harness.click(FIRST_UPLOAD);
+    harness.click("Start watching");
+    write_files(&harness.root.data(), &["notes.txt"]);
+    settle(&mut harness);
+    harness.drive_transfers_until(|app| {
+        app.dialog.is_some() || app.transfer_jobs.iter().all(|job| job.status.is_finished())
+    });
+    assert_eq!(harness.app.dialog.is_some(), ignores_case);
+    if ignores_case {
+        assert!(harness.contains(
+            "The existing file is named “Notes.txt”: the names differ only in upper and lower case."
+        ));
+        harness.click("Skip");
+        harness.drive_transfers_until(|app| {
+            app.transfer_jobs.iter().all(|job| job.status.is_finished())
+        });
+        assert_eq!(uploaded(&harness.app), 0);
+    } else {
+        assert_eq!(uploaded(&harness.app), 1);
+        assert_eq!(
+            read(&remote.join("notes.txt")).as_deref(),
+            Some("notes.txt")
+        );
+    }
+    assert_eq!(
+        read(&remote.join("Notes.txt")).as_deref(),
+        Some("Notes.txt")
+    );
+}
+
+#[test]
 fn without_the_first_upload_missing_server_folders_are_created_before_uploading() {
     let (mut harness, _) = connected("watch-parents", Layout::Modern, |root| {
         write_files(&root.data(), &["sub/old.txt", "sub/inner/keep.txt"]);

@@ -159,6 +159,7 @@ impl Hoplix {
             TransferEvent::Updated(snapshot) => {
                 let id = snapshot.id;
                 let status = snapshot.status.clone();
+                let skipped = snapshot.skipped > 0;
                 let finished = status.is_finished();
                 let position = self.transfer_jobs.binary_search_by_key(&id, |job| job.id);
                 let was_finished =
@@ -172,7 +173,7 @@ impl Hoplix {
                 }
                 self.persist(false);
                 if finished && !was_finished {
-                    self.finish_watch_transfer(id, &status);
+                    self.finish_watch_transfer(id, &status, skipped);
                     return Task::batch([
                         self.refresh_target(id),
                         self.finish_edit_transfer(id, &status),

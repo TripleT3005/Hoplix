@@ -802,7 +802,37 @@ fn synchronising_both_spellings_never_overwrites_one_with_the_other() {
         )),
         Ok(())
     );
-    let mut copied: Vec<(String, Vec<u8>)> = std::fs::read_dir(&directory)
+    assert_one_spelling_per_name(&directory);
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
+fn copying_both_spellings_never_overwrites_one_with_the_other() {
+    let directory =
+        std::env::temp_dir().join(format!("hoplix-cli-copy-spellings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("creating failed");
+    let source = Opened {
+        file_system: Arc::new(Spellings),
+        path: "/src".to_string(),
+        max_transfers: None,
+    };
+    assert_eq!(
+        block_on(transfer(
+            &source,
+            &local_target(&directory),
+            true,
+            &Options::default()
+        )),
+        Ok(())
+    );
+    assert_one_spelling_per_name(&directory.join("src"));
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+// Where the folder ignores case, one spelling arrives and keeps its own content.
+fn assert_one_spelling_per_name(directory: &Path) {
+    let mut copied: Vec<(String, Vec<u8>)> = std::fs::read_dir(directory)
         .expect("listing failed")
         .map(|entry| {
             let entry = entry.expect("listing failed");
@@ -827,7 +857,6 @@ fn synchronising_both_spellings_never_overwrites_one_with_the_other() {
             .collect();
         assert_eq!(copied, expected);
     }
-    std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
 #[test]
