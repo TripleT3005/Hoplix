@@ -1,4 +1,4 @@
-use hoplix_core::{Conflict, ConflictDecision};
+use hoplix_core::{Conflict, ConflictDecision, ExistingName};
 use iced::widget::{
     Space, button, center, checkbox, column, container, mouse_area, opaque, row, text, text_input,
 };
@@ -338,21 +338,35 @@ fn conflict_body<'a>(
 ) -> Element<'a, Message> {
     let strings = &app.strings;
     let separator = strings.get("number.decimal_separator");
+    let case_hint = match &conflict.existing_name {
+        Some(ExistingName::DiffersInCase(name)) => {
+            Some(strings.format("transfer.conflict.case", &[("name", name)]))
+        }
+        Some(ExistingName::Unknown) => {
+            Some(strings.get("transfer.conflict.case_unknown").to_string())
+        }
+        Some(ExistingName::Same) | None => None,
+    };
     column![
         text(strings.format("transfer.conflict.text", &[("path", &conflict.target_path)]))
             .wrapping(text::Wrapping::WordOrGlyph),
+    ]
+    .push(case_hint.map(|hint| text(hint).wrapping(text::Wrapping::WordOrGlyph)))
+    .push(
         text(strings.format(
             "transfer.conflict.sizes",
             &[
                 ("source", &format::size(conflict.source_size, separator)),
                 ("target", &format::size(conflict.target_size, separator)),
-            ]
+            ],
         ))
         .size(13),
+    )
+    .push(
         checkbox(apply_to_all)
             .label(strings.get("transfer.conflict.all"))
             .on_toggle(Message::ConflictApplyToAll),
-    ]
+    )
     .spacing(10)
     .into()
 }

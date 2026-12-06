@@ -187,7 +187,7 @@ pub(crate) async fn synchronise(
     let mut events = queue.subscribe();
     let driver = tokio::spawn(queue.clone().drive());
     let result = match hoplix_core::execute_plan(&plan, &left, &right, &queue).await {
-        Ok(jobs) => wait_for(&mut events, &jobs, queue.retry_policy().attempts).await,
+        Ok(jobs) => wait_for(&queue, &mut events, &jobs).await,
         Err(error) => Err(describe(error)),
     };
     driver.abort();

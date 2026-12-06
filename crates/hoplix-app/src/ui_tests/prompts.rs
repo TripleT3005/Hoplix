@@ -1,4 +1,4 @@
-use hoplix_core::{Conflict, PromptField, PromptRequest};
+use hoplix_core::{Conflict, ExistingName, PromptField, PromptRequest};
 use iced::futures::channel::oneshot;
 use iced::keyboard::key::Named;
 
@@ -192,6 +192,7 @@ fn conflicts_offer_resume_only_where_it_works() {
                 source_size: 10,
                 target_size: 4,
                 can_resume,
+                existing_name: None,
             },
             apply_to_all: false,
         });
@@ -199,4 +200,36 @@ fn conflicts_offer_resume_only_where_it_works() {
         assert_eq!(harness.has("Resume"), can_resume);
         harness.app.dialog = None;
     }
+}
+
+#[test]
+fn conflicts_name_spellings_that_differ_only_in_case() {
+    let mut harness = Harness::new("prompt-case");
+    let mut show = |existing_name| {
+        harness.app.dialog = Some(Dialog::Conflict {
+            conflict: Conflict {
+                job: 1,
+                target_path: "/srv/Report.txt".to_string(),
+                source_size: 10,
+                target_size: 4,
+                can_resume: false,
+                existing_name,
+            },
+            apply_to_all: false,
+        });
+        let hints = [
+            harness
+                .contains("is named “report.txt”: the names differ only in upper and lower case"),
+            harness.contains("may have a name that differs only in upper and lower case"),
+        ];
+        assert!(harness.has("Overwrite"));
+        hints
+    };
+    assert_eq!(
+        show(Some(ExistingName::DiffersInCase("report.txt".to_string()))),
+        [true, false]
+    );
+    assert_eq!(show(Some(ExistingName::Unknown)), [false, true]);
+    assert_eq!(show(Some(ExistingName::Same)), [false, false]);
+    assert_eq!(show(None), [false, false]);
 }

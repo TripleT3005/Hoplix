@@ -11,7 +11,7 @@ use hoplix_core::{
 
 use crate::arguments::Options;
 use crate::sync::{plan_summary, warn_skipped, warn_unreadable};
-use crate::transfers::{queue_for, report_verification};
+use crate::transfers::{answer_conflict, queue_for, report_verification};
 use crate::{Opened, describe};
 
 // Watching
@@ -191,6 +191,10 @@ pub(crate) async fn watch(
                 match event {
                     TransferEvent::Updated(job) if jobs.contains_key(&job.id) => {
                         match &job.status {
+                            JobStatus::Completed if job.skipped > 0 => {
+                                let path = finish_upload(&queue, &mut jobs, job.id);
+                                println!("skipped   {path}");
+                            }
                             JobStatus::Completed => {
                                 let path = finish_upload(&queue, &mut jobs, job.id);
                                 uploaded += 1;
@@ -221,6 +225,9 @@ pub(crate) async fn watch(
                         verification,
                     } if jobs.contains_key(&job) => {
                         report_verification(&path, verification, false);
+                    }
+                    TransferEvent::Conflict(conflict) if jobs.contains_key(&conflict.job) => {
+                        answer_conflict(&queue, &conflict);
                     }
                     _ => {}
                 }

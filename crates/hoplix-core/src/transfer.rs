@@ -79,6 +79,8 @@ pub struct JobOptions {
     pub keep_modified: bool,
     pub modified: Option<SystemTime>,
     pub site_limits: Vec<SiteLimit>,
+    pub exclusive: Option<String>,
+    pub case_clash: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,12 +98,20 @@ pub enum ConflictDecision {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExistingName {
+    Same,
+    DiffersInCase(String),
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conflict {
     pub job: JobId,
     pub target_path: String,
     pub source_size: u64,
     pub target_size: u64,
     pub can_resume: bool,
+    pub existing_name: Option<ExistingName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -825,10 +835,12 @@ impl TransferQueue {
             uploads += usize::from(job.direction.uploads());
         }
         let mut per_site: HashMap<String, usize> = HashMap::new();
+        let mut exclusive: HashSet<String> = HashSet::new();
         for job in state.jobs.iter().filter(|job| job.active) {
             for site in job.sites() {
                 *per_site.entry(site.to_string()).or_default() += 1;
             }
+            exclusive.extend(job.options.exclusive.clone());
         }
         let mut started = Vec::new();
         for job in &mut state.jobs {
@@ -847,6 +859,11 @@ impl TransferQueue {
             if job.options.site_limits.iter().any(|limit| {
                 per_site.get(&limit.site).copied().unwrap_or_default() >= limit.max.max(1)
             }) {
+                continue;
+            }
+            if let Some(key) = &job.options.exclusive
+                && !exclusive.insert(key.clone())
+            {
                 continue;
             }
             for site in job.sites() {
@@ -1231,12 +1248,17 @@ impl TransferQueue {
             return Err(Error::new(ErrorKind::AlreadyExists, target));
         }
         let target_size = existing.size.unwrap_or(0);
-        let policy = self
-            .with_job(id, |job| job.options.policy)
-            .flatten()
-            .unwrap_or_else(|| self.state().policy);
+        let (policy, case_clash) = self
+            .with_job(id, |job| (job.options.policy, job.options.case_clash))
+            .unwrap_or_default();
+        let policy = policy.unwrap_or_else(|| self.state().policy);
         let decision = match policy {
             ConflictPolicy::Ask => {
+                let existing_name = if case_clash {
+                    Some(existing_name(file_system, target).await)
+                } else {
+                    None
+                };
                 let (sender, receiver) = oneshot::channel();
                 let conflict = Conflict {
                     job: id,
@@ -1244,6 +1266,7 @@ impl TransferQueue {
                     source_size: size,
                     target_size,
                     can_resume: resumable,
+                    existing_name,
                 };
                 self.change(id, |job| {
                     job.pending = Some(sender);
@@ -1610,6 +1633,28 @@ async fn copy_stream(
         .map_err(|error| Error::from_io(&error, target))?;
     report(position);
     Ok(Outcome::Completed)
+}
+
+// A file system that ignores case finds the file under any spelling, so only the listing
+// tells which name the existing file has.
+async fn existing_name(file_system: &dyn FileSystem, path: &str) -> ExistingName {
+    let name = file_system.file_name(path);
+    let Some(parent) = file_system.parent(path) else {
+        return ExistingName::Unknown;
+    };
+    let Ok(entries) = file_system.list(&parent).await else {
+        return ExistingName::Unknown;
+    };
+    if entries.iter().any(|entry| entry.name == name) {
+        return ExistingName::Same;
+    }
+    let folded = name.to_lowercase();
+    entries
+        .into_iter()
+        .find(|entry| entry.name.to_lowercase() == folded)
+        .map_or(ExistingName::Unknown, |entry| {
+            ExistingName::DiffersInCase(entry.name)
+        })
 }
 
 async fn free_name(file_system: &dyn FileSystem, path: &str) -> Result<String> {
