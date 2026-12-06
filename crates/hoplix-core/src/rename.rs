@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use crate::file_system::differs_only_in_case;
@@ -570,19 +571,50 @@ impl RenamePlan {
 
 // Execution
 
+// The names in the folder of a batch, listed at most once and then kept up to date by its
+// steps. Clones share the names, so one batch can carry them from step to step.
+#[derive(Debug, Clone, Default)]
+pub struct FolderNames(Arc<Mutex<Option<HashSet<String>>>>);
+
+impl FolderNames {
+    fn names(&self) -> std::sync::MutexGuard<'_, Option<HashSet<String>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn renamed(&self, step: &RenameStep) {
+        if let Some(names) = self.names().as_mut() {
+            names.remove(&step.from);
+            names.insert(step.to.clone());
+        }
+    }
+}
+
+impl PartialEq for FolderNames {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for FolderNames {}
+
 pub async fn apply_step(
     file_system: &dyn FileSystem,
     directory: &str,
     step: &RenameStep,
+    names: &FolderNames,
 ) -> Result<()> {
     let source = file_system.child(directory, &step.from)?;
     let target = file_system.child(directory, &step.to)?;
     if file_system.metadata(&target).await.is_ok()
-        && target_is_another_entry(file_system, directory, step).await?
+        && target_is_another_entry(file_system, directory, step, names).await?
     {
         return Err(Error::new(ErrorKind::AlreadyExists, target));
     }
-    file_system.rename(&source, &target).await
+    file_system.rename(&source, &target).await?;
+    names.renamed(step);
+    Ok(())
 }
 
 // On a case-insensitive file system the target of a case-only rename is the source itself,
@@ -591,12 +623,23 @@ async fn target_is_another_entry(
     file_system: &dyn FileSystem,
     directory: &str,
     step: &RenameStep,
+    names: &FolderNames,
 ) -> Result<bool> {
     if !differs_only_in_case(&step.from, &step.to) {
         return Ok(true);
     }
-    let entries = file_system.list(directory).await?;
-    Ok(entries.iter().any(|entry| entry.name == step.to))
+    if let Some(names) = names.names().as_ref() {
+        return Ok(names.contains(&step.to));
+    }
+    let listed: HashSet<String> = file_system
+        .list(directory)
+        .await?
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    let found = listed.contains(&step.to);
+    *names.names() = Some(listed);
+    Ok(found)
 }
 
 pub fn undo_steps(done: &[RenameStep]) -> Vec<RenameStep> {
@@ -1119,7 +1162,7 @@ mod tests {
         plan.rows[0].status = RowStatus::Ready;
         let steps = plan.steps();
         for step in &steps {
-            apply_step(&file_system, &path, step)
+            apply_step(&file_system, &path, step, &FolderNames::default())
                 .await
                 .expect("renaming failed");
         }
@@ -1131,7 +1174,7 @@ mod tests {
             from: "a.txt".into(),
             to: "keep.txt".into(),
         };
-        let error = apply_step(&file_system, &path, &blocked)
+        let error = apply_step(&file_system, &path, &blocked, &FolderNames::default())
             .await
             .expect_err("overwrote a file");
         assert_eq!(error.kind(), ErrorKind::AlreadyExists);
@@ -1139,9 +1182,13 @@ mod tests {
             from: "a.txt".into(),
             to: "../a.txt".into(),
         };
-        assert!(apply_step(&file_system, &path, &escape).await.is_err());
+        assert!(
+            apply_step(&file_system, &path, &escape, &FolderNames::default())
+                .await
+                .is_err()
+        );
         for step in undo_steps(&steps) {
-            apply_step(&file_system, &path, &step)
+            apply_step(&file_system, &path, &step, &FolderNames::default())
                 .await
                 .expect("undo failed");
         }
@@ -1161,6 +1208,7 @@ mod tests {
     struct Folder {
         case_insensitive: bool,
         names: Mutex<Vec<String>>,
+        listings: std::sync::atomic::AtomicUsize,
     }
 
     impl Folder {
@@ -1168,6 +1216,7 @@ mod tests {
             Self {
                 case_insensitive,
                 names: Mutex::new(names.iter().map(ToString::to_string).collect()),
+                listings: std::sync::atomic::AtomicUsize::new(0),
             }
         }
 
@@ -1218,6 +1267,8 @@ mod tests {
         }
 
         fn list(&self, _path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
+            self.listings
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let entries = self.names().iter().map(|name| entry(name)).collect();
             Box::pin(async move { Ok(entries) })
         }
@@ -1276,7 +1327,7 @@ mod tests {
             from: "a.txt".into(),
             to: "A.txt".into(),
         };
-        apply_step(&server, "/", &step)
+        apply_step(&server, "/", &step, &FolderNames::default())
             .await
             .expect("renaming failed");
         assert_eq!(server.names(), ["A.txt", "other.txt"]);
@@ -1284,7 +1335,7 @@ mod tests {
             from: "A.txt".into(),
             to: "OTHER.txt".into(),
         };
-        let error = apply_step(&server, "/", &blocked)
+        let error = apply_step(&server, "/", &blocked, &FolderNames::default())
             .await
             .expect_err("overwrote a file");
         assert_eq!(error.kind(), ErrorKind::AlreadyExists);
@@ -1297,10 +1348,54 @@ mod tests {
             from: "a.txt".into(),
             to: "A.txt".into(),
         };
-        let error = apply_step(&server, "/", &step)
+        let error = apply_step(&server, "/", &step, &FolderNames::default())
             .await
             .expect_err("overwrote a file");
         assert_eq!(error.kind(), ErrorKind::AlreadyExists);
         assert_eq!(server.names(), ["a.txt", "A.txt"]);
+    }
+
+    #[tokio::test]
+    async fn a_batch_lists_a_case_insensitive_server_folder_once() {
+        let names = ["a.txt", "b.txt", "c.txt", "d.txt", "other.txt"];
+        let server = Folder::new(true, &names);
+        let folder_names = FolderNames::default();
+        let steps = ["a.txt", "b.txt", "c.txt", "d.txt"].map(|name| RenameStep {
+            from: name.into(),
+            to: name.to_uppercase(),
+        });
+        for step in &steps {
+            apply_step(&server, "/", step, &folder_names)
+                .await
+                .expect("renaming failed");
+        }
+        assert_eq!(
+            server.names(),
+            ["A.TXT", "B.TXT", "C.TXT", "D.TXT", "other.txt"]
+        );
+        assert_eq!(
+            server.listings.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        // The kept names still tell a real conflict from the entry itself.
+        let back = RenameStep {
+            from: "A.TXT".into(),
+            to: "a.txt".into(),
+        };
+        apply_step(&server, "/", &back, &folder_names)
+            .await
+            .expect("renaming back failed");
+        let blocked = RenameStep {
+            from: "a.txt".into(),
+            to: "B.TXT".into(),
+        };
+        let error = apply_step(&server, "/", &blocked, &folder_names)
+            .await
+            .expect_err("overwrote a file");
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(
+            server.listings.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
     }
 }

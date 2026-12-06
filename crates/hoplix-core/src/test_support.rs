@@ -70,6 +70,7 @@ pub struct CaseFileSystem {
     ignores_case: bool,
     entries: Tree,
     pub listings: AtomicUsize,
+    pub looked_up: Mutex<Vec<String>>,
 }
 
 struct TreeWriter {
@@ -218,6 +219,10 @@ impl FileSystem for CaseFileSystem {
     }
 
     fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
+        self.looked_up
+            .lock()
+            .expect("poisoned")
+            .push(path.to_string());
         let result = self
             .found(path)
             .map(|(_, content)| entry(self.file_name(path), content.as_ref()));

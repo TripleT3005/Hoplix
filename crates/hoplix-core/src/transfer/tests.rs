@@ -1881,6 +1881,57 @@ async fn exact_names_are_replaced_as_before_with_one_listing_per_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn targets_that_tell_case_apart_are_asked_once_per_folder() {
+    let existing = [
+        ("/t/photos/one.txt", "old"),
+        ("/t/photos/two.txt", "old"),
+        ("/t/photos/three.txt", "old"),
+        ("/t/photos/sub/four.txt", "old"),
+    ];
+    let source = [
+        ("/s/photos/one.txt", "new"),
+        ("/s/photos/two.txt", "new"),
+        ("/s/photos/three.txt", "new"),
+        ("/s/photos/sub/four.txt", "new"),
+    ];
+    let run = run_case_copy(
+        &source,
+        "/s/photos",
+        CaseFileSystem::new(false, &existing),
+        ConflictPolicy::Overwrite,
+        ConflictDecision::Skip,
+    )
+    .await;
+    assert!(run.conflicts.is_empty(), "{:?}", run.conflicts);
+    assert!(
+        run.target
+            .contents()
+            .iter()
+            .all(|(_, content)| content == "new")
+    );
+    let looked_up = run.target.looked_up.lock().expect("poisoned").clone();
+    let probes: Vec<&String> = looked_up
+        .iter()
+        .filter(|path| path.contains("PHOTOS"))
+        .collect();
+    assert_eq!(probes, ["/t/PHOTOS/ONE.TXT", "/t/PHOTOS/SUB/FOUR.TXT"]);
+}
+
+#[test]
+fn listings_find_the_exact_name_before_the_first_other_spelling() {
+    let mut listing = Listing::default();
+    for name in ["Notes.txt", "NOTES.txt", "notes.txt", "other"] {
+        listing.add(name.to_string());
+    }
+    assert_eq!(listing.find("notes.txt"), Listed::Exact);
+    assert_eq!(
+        listing.find("NoTeS.txt"),
+        Listed::Other("Notes.txt".to_string())
+    );
+    assert_eq!(listing.find("missing"), Listed::Missing);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn skipping_and_keeping_both_need_no_question() {
     let source = [("/s/notes.txt", "new")];
     let existing = [("/t/Notes.txt", "old")];

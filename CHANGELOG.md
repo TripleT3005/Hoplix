@@ -19,6 +19,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - SSH: when Hoplix asks for a password because none is saved or entered, a mistyped password can now be entered again, up to three times like with OpenSSH. Before, on servers that only accept passwords, the first typo ended the sign-in. Saved passwords are still sent only once.
 - `hoplix-cli watch`: the summary when it stops also counts the files it skipped because the server has them under a name that differs only in upper and lower case. `hoplix-cli help` and the command line documentation now describe this skipping for `get`, `put`, `cp`, `sync` and `watch`.
 - FTP: when a server refuses a file for lack of space, the error message now also shows the server's reply, so you can tell a full disk from an exceeded quota.
+- Replacing many existing files needs fewer requests: the check for another spelling asks a server that tells upper and lower case apart once per folder instead of once per file, and stays fast in folders with many thousand files. Batch renaming only in upper and lower case on a server that ignores case lists the folder once instead of once per file.
 
 #### Removed
 
@@ -111,6 +112,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - SSH: Fragt Hoplix nach einem Passwort, weil keines gespeichert oder eingegeben ist, lässt sich ein vertipptes Passwort jetzt wie bei OpenSSH bis zu dreimal neu eingeben. Bisher beendete auf Servern, die nur Passwörter annehmen, der erste Tippfehler die Anmeldung. Gespeicherte Passwörter werden weiterhin nur einmal gesendet.
 - `hoplix-cli watch`: Die Zusammenfassung beim Beenden zählt auch die Dateien, die übersprungen wurden, weil der Server sie unter einem Namen hat, der sich nur in Groß- und Kleinschreibung unterscheidet. `hoplix-cli help` und die Dokumentation der Kommandozeile beschreiben dieses Überspringen jetzt für `get`, `put`, `cp`, `sync` und `watch`.
 - FTP: Lehnt ein Server eine Datei wegen fehlenden Platzes ab, zeigt die Fehlermeldung jetzt auch die Antwort des Servers, sodass man eine volle Festplatte von einer überschrittenen Quota unterscheiden kann.
+- Das Ersetzen vieler vorhandener Dateien braucht weniger Anfragen: Die Prüfung auf eine andere Schreibweise fragt einen Server, der Groß- und Kleinschreibung unterscheidet, einmal pro Ordner statt einmal pro Datei und bleibt auch in Ordnern mit vielen Tausend Dateien schnell. Mehrere umbenennen nur in Groß- und Kleinschreibung listet auf einem Server, der sie nicht unterscheidet, den Ordner einmal statt einmal pro Datei.
 
 #### Entfernt
 

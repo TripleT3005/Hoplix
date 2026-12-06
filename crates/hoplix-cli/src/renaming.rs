@@ -1,6 +1,6 @@
 use hoplix_core::{
-    RenameRules, RenameSource, RowStatus, Timestamp, apply_step, current_names, folder_name,
-    plan_renames,
+    FolderNames, RenameRules, RenameSource, RowStatus, Timestamp, apply_step, current_names,
+    folder_name, plan_renames,
 };
 use hoplix_core::{SortKey, SortOrder, is_safe_name, sort_entries};
 
@@ -67,8 +67,9 @@ pub(crate) async fn rename_entries(
         return Ok(());
     }
     let steps = plan.steps();
+    let names = FolderNames::default();
     for (index, step) in steps.iter().enumerate() {
-        if let Err(error) = apply_step(file_system, &opened.path, step).await {
+        if let Err(error) = apply_step(file_system, &opened.path, step, &names).await {
             let done = current_names(&plan.rows, &steps[..index]);
             let mut message = format!("renaming {} failed: {}", step.from, describe(error));
             if done.is_empty() {
