@@ -129,7 +129,7 @@ pub use sync::{
     build_plan, compare, compare_entries, execute_plan, execute_plan_with, plan, refine,
 };
 pub use transfer::{
-    Conflict, ConflictDecision, ConflictPolicy, DEFAULT_PARALLELISM, DEFAULT_RETRIES,
+    CaseCheck, Conflict, ConflictDecision, ConflictPolicy, DEFAULT_PARALLELISM, DEFAULT_RETRIES,
     DEFAULT_RETRY_DELAY, ExistingName, JobId, JobOptions, JobSnapshot, JobState, JobStatus,
     Parallelism, ResumePoint, RetryPolicy, SiteLimit, SpeedLimits, TransferDirection,
     TransferEvent, TransferQueue, TransferRequest,

@@ -169,11 +169,11 @@ pub async fn remove_recursive(file_system: &dyn FileSystem, path: &str) -> Resul
     Ok(())
 }
 
-pub(crate) async fn ensure_directory(file_system: &dyn FileSystem, path: &str) -> Result<()> {
+pub(crate) async fn ensure_directory(file_system: &dyn FileSystem, path: &str) -> Result<bool> {
     match file_system.create_directory(path).await {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(true),
         Err(error) => match file_system.metadata(path).await {
-            Ok(entry) if entry.is_directory() => Ok(()),
+            Ok(entry) if entry.is_directory() => Ok(false),
             _ => Err(error),
         },
     }

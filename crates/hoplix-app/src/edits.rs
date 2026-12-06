@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hoplix_core::{
-    ConflictPolicy, Error, ErrorKind, FileSystem, JobId, JobOptions, JobStatus, TransferRequest,
-    is_windows_reserved,
+    CaseCheck, ConflictPolicy, Error, ErrorKind, FileSystem, JobId, JobOptions, JobStatus,
+    TransferRequest, is_windows_reserved,
 };
 use iced::futures::channel::oneshot;
 use iced::{Subscription, Task};
@@ -515,6 +515,8 @@ impl Hoplix {
             JobOptions {
                 policy: Some(ConflictPolicy::Overwrite),
                 site_limits: site_limits.clone(),
+                // The name comes from the server listing, so it is the edited file itself.
+                case_check: CaseCheck::Known,
                 ..JobOptions::default()
             },
         );

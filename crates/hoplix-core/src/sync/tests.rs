@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::Path;
 
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use super::*;
-use crate::test_support::{link_folder, temporary_directory};
+use crate::test_support::{CaseFileSystem, link_folder, temporary_directory};
 use crate::{
     BoxFuture, Conflict, ConflictDecision, EntryKind, Error, ExistingName, JobStatus,
     LocalFileSystem, Reader, TransferEvent, Writer,
@@ -90,168 +90,6 @@ impl FileSystem for MemoryFileSystem {
 
     fn open_write(&self, path: &str, _offset: u64) -> BoxFuture<'_, Result<Writer>> {
         unsupported(path)
-    }
-
-    fn join(&self, base: &str, name: &str) -> String {
-        format!("{}/{name}", base.trim_end_matches('/'))
-    }
-
-    fn parent(&self, path: &str) -> Option<String> {
-        path.rsplit_once('/').map(|(parent, _)| parent.to_string())
-    }
-}
-
-#[derive(Debug, Default)]
-struct CaseFileSystem {
-    ignores_case: bool,
-    files: Arc<std::sync::Mutex<BTreeMap<String, Vec<u8>>>>,
-}
-
-struct MemoryWriter {
-    files: Arc<std::sync::Mutex<BTreeMap<String, Vec<u8>>>>,
-    path: String,
-}
-
-impl CaseFileSystem {
-    fn new(ignores_case: bool, files: &[(&str, &str)]) -> Self {
-        let files = files
-            .iter()
-            .map(|(path, content)| (path.to_string(), content.as_bytes().to_vec()))
-            .collect();
-        Self {
-            ignores_case,
-            files: Arc::new(std::sync::Mutex::new(files)),
-        }
-    }
-
-    fn contents(&self) -> Vec<(String, String)> {
-        self.files
-            .lock()
-            .expect("poisoned")
-            .iter()
-            .map(|(path, content)| (path.clone(), String::from_utf8_lossy(content).into_owned()))
-            .collect()
-    }
-
-    fn stored(&self, path: &str) -> Option<String> {
-        self.files
-            .lock()
-            .expect("poisoned")
-            .keys()
-            .find(|stored| {
-                *stored == path || (self.ignores_case && stored.eq_ignore_ascii_case(path))
-            })
-            .cloned()
-    }
-}
-
-impl tokio::io::AsyncWrite for MemoryWriter {
-    fn poll_write(
-        self: std::pin::Pin<&mut Self>,
-        _context: &mut std::task::Context<'_>,
-        buffer: &[u8],
-    ) -> std::task::Poll<std::io::Result<usize>> {
-        if let Some(content) = self.files.lock().expect("poisoned").get_mut(&self.path) {
-            content.extend_from_slice(buffer);
-        }
-        std::task::Poll::Ready(Ok(buffer.len()))
-    }
-
-    fn poll_flush(
-        self: std::pin::Pin<&mut Self>,
-        _context: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-
-    fn poll_shutdown(
-        self: std::pin::Pin<&mut Self>,
-        _context: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-}
-
-impl FileSystem for CaseFileSystem {
-    fn home(&self) -> BoxFuture<'_, Result<String>> {
-        Box::pin(async { Ok("/".to_string()) })
-    }
-
-    fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
-        let prefix = format!("{path}/");
-        let entries = self
-            .files
-            .lock()
-            .expect("poisoned")
-            .iter()
-            .filter_map(|(stored, content)| {
-                let name = stored.strip_prefix(&prefix)?;
-                let mut entry = file(name, content.len() as u64, 0);
-                entry.modified = None;
-                Some(entry)
-            })
-            .collect();
-        Box::pin(async move { Ok(entries) })
-    }
-
-    fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
-        let found = match self.stored(path) {
-            Some(stored) => {
-                let size = self.files.lock().expect("poisoned")[&stored].len() as u64;
-                Ok(file(self.file_name(path), size, 0))
-            }
-            None if !path.contains('.') => Ok(folder(self.file_name(path))),
-            None => Err(Error::new(ErrorKind::NotFound, path)),
-        };
-        Box::pin(async move { found })
-    }
-
-    fn create_directory(&self, path: &str) -> BoxFuture<'_, Result<()>> {
-        unsupported(path)
-    }
-
-    fn remove_file(&self, path: &str) -> BoxFuture<'_, Result<()>> {
-        unsupported(path)
-    }
-
-    fn remove_directory(&self, path: &str) -> BoxFuture<'_, Result<()>> {
-        unsupported(path)
-    }
-
-    fn rename(&self, from: &str, _to: &str) -> BoxFuture<'_, Result<()>> {
-        unsupported(from)
-    }
-
-    fn open_read(&self, path: &str, offset: u64) -> BoxFuture<'_, Result<Reader>> {
-        let found = self
-            .stored(path)
-            .map(|stored| {
-                let content = self.files.lock().expect("poisoned")[&stored].clone();
-                let start = usize::try_from(offset)
-                    .unwrap_or(usize::MAX)
-                    .min(content.len());
-                let reader: Reader = Box::new(std::io::Cursor::new(content[start..].to_vec()));
-                reader
-            })
-            .ok_or_else(|| Error::new(ErrorKind::NotFound, path));
-        Box::pin(async move { found })
-    }
-
-    // Like Windows, writing to an existing file under another spelling keeps its name.
-    fn open_write(&self, path: &str, offset: u64) -> BoxFuture<'_, Result<Writer>> {
-        let stored = self.stored(path).unwrap_or_else(|| path.to_string());
-        let length = usize::try_from(offset).unwrap_or(usize::MAX);
-        self.files
-            .lock()
-            .expect("poisoned")
-            .entry(stored.clone())
-            .or_default()
-            .truncate(length);
-        let writer: Writer = Box::new(MemoryWriter {
-            files: Arc::clone(&self.files),
-            path: stored,
-        });
-        Box::pin(async move { Ok(writer) })
     }
 
     fn join(&self, base: &str, name: &str) -> String {
@@ -858,10 +696,15 @@ async fn names_that_differ_only_in_case_ask_and_run_one_after_another() {
 }
 
 async fn run_case_clash(right: &Arc<CaseFileSystem>) -> Vec<Conflict> {
-    let left = CaseFileSystem::new(
-        false,
+    run_clash(
         &[("/l/Report.txt", "upper"), ("/l/report.txt", "lower")],
-    );
+        right,
+    )
+    .await
+}
+
+async fn run_clash(files: &[(&str, &str)], right: &Arc<CaseFileSystem>) -> Vec<Conflict> {
+    let left = CaseFileSystem::new(false, files);
     let left = SyncEndpoint::new(Arc::new(left), "/l");
     let right = SyncEndpoint::new(Arc::clone(right) as Arc<dyn FileSystem>, "/r");
     let plan = plan(
@@ -871,7 +714,6 @@ async fn run_case_clash(right: &Arc<CaseFileSystem>) -> Vec<Conflict> {
     )
     .await
     .expect("planning failed");
-    assert_eq!(plan.summary().to_right, 2);
     let queue = TransferQueue::new(2);
     let mut events = queue.subscribe();
     tokio::spawn(queue.clone().drive());
@@ -910,7 +752,7 @@ async fn run_case_clash(right: &Arc<CaseFileSystem>) -> Vec<Conflict> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn targets_that_ignore_case_ask_before_the_second_spelling() {
-    let right = Arc::new(CaseFileSystem::new(true, &[]));
+    let right = Arc::new(CaseFileSystem::new(true, &[]).with_folder("/r"));
     let conflicts = run_case_clash(&right).await;
     assert_eq!(conflicts.len(), 1, "{conflicts:?}");
     let contents = right.contents();
@@ -934,8 +776,27 @@ async fn targets_that_ignore_case_ask_before_the_second_spelling() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn folders_in_another_spelling_are_named_with_the_whole_path() {
+    let right = Arc::new(CaseFileSystem::new(true, &[]).with_folder("/r"));
+    let conflicts = run_clash(
+        &[("/l/Docs/a.txt", "upper"), ("/l/docs/a.txt", "lower")],
+        &right,
+    )
+    .await;
+    assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+    let contents = right.contents();
+    assert_eq!(contents.len(), 1, "{contents:?}");
+    let (kept, _) = &contents[0];
+    assert_eq!(
+        conflicts[0].existing_name,
+        Some(ExistingName::DiffersInCase(kept.clone()))
+    );
+    assert_ne!(&conflicts[0].target_path, kept);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn targets_that_tell_case_apart_get_both_spellings() {
-    let right = Arc::new(CaseFileSystem::new(false, &[]));
+    let right = Arc::new(CaseFileSystem::new(false, &[]).with_folder("/r"));
     assert!(run_case_clash(&right).await.is_empty());
     assert_eq!(
         right.contents(),

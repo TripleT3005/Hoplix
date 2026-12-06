@@ -391,6 +391,43 @@ fn conflicts_ask_and_can_apply_to_all() {
 }
 
 #[test]
+fn folder_copies_ask_before_replacing_a_name_in_another_spelling() {
+    let mut harness = classic("conflict-case", |root| {
+        write_files(&root.data(), &["photos/notes.txt", "photos/same.txt"]);
+        let existing = root.data().join("target").join("photos");
+        fs::create_dir_all(&existing).expect("creating failed");
+        fs::write(existing.join("Notes.txt"), "old").expect("writing failed");
+        fs::write(existing.join("same.txt"), "old").expect("writing failed");
+    });
+    let copied = target(&harness).join("photos");
+    let ignores_case = copied.join("NOTES.TXT").exists();
+    harness.app.transfers.set_policy(ConflictPolicy::Overwrite);
+    let folder = harness.find_all(&format!("photos{}", std::path::MAIN_SEPARATOR))[0];
+    harness.click_at(folder.center());
+    harness.click("Copy to other side →");
+
+    harness.drive_transfers_until(|app| app.dialog.is_some() || finished(app));
+    assert_eq!(harness.app.dialog.is_some(), ignores_case);
+    if ignores_case {
+        assert!(harness.has("File already exists"));
+        assert!(harness.contains(
+            "The existing file is named “Notes.txt”: the names differ only in upper and lower case."
+        ));
+        harness.click("Skip");
+        harness.drive_transfers_until(finished);
+    }
+    assert!(harness.app.dialog.is_none());
+    assert_eq!(statuses(&harness), [JobStatus::Completed]);
+    let read = |name: &str| fs::read_to_string(copied.join(name)).expect("missing");
+    assert_eq!(read("same.txt"), "photos/same.txt");
+    assert_eq!(read("Notes.txt"), "old");
+    if !ignores_case {
+        assert_eq!(read("notes.txt"), "photos/notes.txt");
+    }
+    assert_eq!(harness.app.transfers.policy(), ConflictPolicy::Overwrite);
+}
+
+#[test]
 fn conflicts_can_skip_resume_or_cancel() {
     let mut harness = classic("conflict-choices", |root| {
         write_files(&root.data(), &["c.txt"]);
