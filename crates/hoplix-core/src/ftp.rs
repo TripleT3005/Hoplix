@@ -1170,16 +1170,17 @@ fn ftp_error(error: &FtpError, path: &str) -> Error {
                 452 | 552 => ErrorKind::InsufficientStorage,
                 _ => ErrorKind::Other,
             };
-            if kind == ErrorKind::Other || kind == ErrorKind::ConnectionFailed {
-                Error::new(
-                    kind,
-                    format!(
-                        "{path}: {}",
-                        response.as_string().unwrap_or_default().trim()
-                    ),
-                )
-            } else {
-                Error::new(kind, path)
+            let reply = response.as_string().unwrap_or_default();
+            let reply = reply.trim();
+            match kind {
+                ErrorKind::Other | ErrorKind::ConnectionFailed => {
+                    Error::new(kind, format!("{path}: {reply}"))
+                }
+                // The general message covers both a full disk and a quota; the reply tells which.
+                ErrorKind::InsufficientStorage if !reply.is_empty() => {
+                    Error::new(kind, format!("{path} ({reply})"))
+                }
+                _ => Error::new(kind, path),
             }
         }
         _ => Error::new(ErrorKind::Other, format!("{path}: {error}")),
