@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use crate::key_value::{self, Section};
-use crate::storage::{remove_if_present, write_atomically};
+use crate::storage::{read_if_present, remove_if_present, write_atomically};
 use crate::{TransferDirection, Verification};
 
 // Constants
@@ -213,11 +213,8 @@ impl History {
     }
 
     pub fn load(directory: &Path, limit: usize) -> io::Result<Self> {
-        match fs::read(directory.join(HISTORY_FILE)) {
-            Ok(bytes) => Ok(Self::parse(&String::from_utf8_lossy(&bytes), limit)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::new(limit)),
-            Err(error) => Err(error),
-        }
+        Ok(read_if_present(&directory.join(HISTORY_FILE))?
+            .map_or_else(|| Self::new(limit), |text| Self::parse(&text, limit)))
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {

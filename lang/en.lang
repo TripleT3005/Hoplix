@@ -387,7 +387,7 @@ error.wrong_master_password = The master password is wrong.
 error.vault_locked = The saved passwords are locked.
 error.secret_storage = The system keyring is not available: {detail}
 error.checksum_mismatch = The checksum of the copy does not match the original: {detail}
-error.insufficient_storage = The server refused the file: it is too large or there is not enough space: {detail}
+error.insufficient_storage = The file does not fit: it is too large or there is not enough space: {detail}
 error.invalid_name = Skipped, the name is not allowed here: {detail}
 
 # Transfers

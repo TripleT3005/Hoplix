@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 
 use crate::key_value::{self, Section};
-use crate::storage::{remove_if_present, write_atomically};
+use crate::storage::{read_if_present, remove_if_present, write_atomically};
 use crate::{ConflictPolicy, RecentConnection, ResumePoint};
 
 // Constants
@@ -233,11 +233,8 @@ impl SavedQueue {
     // Storage
 
     pub fn load(directory: &Path) -> io::Result<Self> {
-        match fs::read(directory.join(QUEUE_FILE)) {
-            Ok(bytes) => Ok(Self::parse(&String::from_utf8_lossy(&bytes))),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error),
-        }
+        Ok(read_if_present(&directory.join(QUEUE_FILE))?
+            .map_or_else(|| Self::default(), |text| Self::parse(&text)))
     }
 
     pub fn save(&self, directory: &Path) -> io::Result<()> {
@@ -391,8 +388,8 @@ mod tests {
         fs::write(directory.join(QUEUE_FILE), [0xff, 0xfe, 0x00, b'[', 0x80])
             .expect("writing failed");
         assert_eq!(
-            SavedQueue::load(&directory).expect("loading failed"),
-            SavedQueue::default()
+            SavedQueue::load(&directory).expect_err("loaded").kind(),
+            io::ErrorKind::InvalidData
         );
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
