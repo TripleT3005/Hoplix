@@ -801,7 +801,7 @@ impl Hoplix {
         });
         let proxy = (form.proxy.kind.is_some() && form.proxy.uses_secret()).then(|| SecretUse {
             save: form.proxy.save_password,
-            secret: form.proxy.password.clone(),
+            secret: form.proxy.password.to_string(),
             from_store: form.proxy.secret_from_store,
         });
         self.connect_form.clear_secrets();
@@ -1254,7 +1254,7 @@ mod tests {
         assert_eq!(app.dialog, None);
         assert_eq!(app.pending, None);
         assert!(app.connect_form.connecting);
-        assert_eq!(app.connect_form.password, secret);
+        assert_eq!(&*app.connect_form.password, secret);
         assert_eq!(
             app.vault.as_ref().expect("unlocked").names(),
             [secret_name(&saved.id)]

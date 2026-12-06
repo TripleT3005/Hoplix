@@ -357,7 +357,9 @@ mod tests {
         form.apply(SiteField::Name("  Web 2 ".to_string()));
         form.apply(SiteField::Folder(" Work / Clients ".to_string()));
         let password = test_password();
-        form.apply(SiteField::Connection(Field::Password(password.clone())));
+        form.apply(SiteField::Connection(Field::Password(
+            password.clone().into(),
+        )));
         let (saved, secret) = form.to_site().expect("valid");
         assert_eq!(saved.name, "Web 2");
         assert_eq!(saved.folder, "Work/Clients");
@@ -377,7 +379,9 @@ mod tests {
             "\"C:\\id\"".to_string(),
         )));
         let passphrase = test_password();
-        form.apply(SiteField::Connection(Field::Passphrase(passphrase.clone())));
+        form.apply(SiteField::Connection(Field::Passphrase(
+            passphrase.clone().into(),
+        )));
         let (saved, secret) = form.to_site().expect("valid");
         assert_eq!(saved.auth, SiteAuth::KeyFile);
         assert_eq!(saved.key_path, "C:\\id");
@@ -482,7 +486,7 @@ mod tests {
         ))));
         let jump_password = test_password();
         form.apply(SiteField::Connection(Field::Jump(JumpField::Password(
-            jump_password.clone(),
+            jump_password.clone().into(),
         ))));
         form.apply(SiteField::Connection(Field::Jump(JumpField::SavePassword(
             true,
@@ -495,7 +499,7 @@ mod tests {
         ))));
         let proxy_password = test_password();
         form.apply(SiteField::Connection(Field::Proxy(ProxyField::Password(
-            proxy_password.clone(),
+            proxy_password.clone().into(),
         ))));
         let (saved, secrets) = form.to_site().expect("valid");
         assert_eq!(saved.auth, SiteAuth::Agent);
@@ -534,7 +538,7 @@ mod tests {
         connection.apply(Field::Host("ftp.example.test".to_string()));
         connection.apply(Field::Username("demo".to_string()));
         let password = test_password();
-        connection.apply(Field::Password(password.clone()));
+        connection.apply(Field::Password(password.clone().into()));
         connection.apply(Field::SavePassword(true));
         let target = Site::new("ftp.example.test");
         let form = SiteForm::from_connection(&target, &connection);

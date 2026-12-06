@@ -14,6 +14,7 @@ use crate::app::{Dialog, Hoplix, Message, host_key_dialog, pending_trust};
 use crate::connect_form::{AuthMethod, ConnectForm, Field};
 use crate::folder_chooser::ChooserTarget;
 use crate::format::clean_path;
+use crate::secret_text::SecretText;
 use crate::site_form::SiteField;
 use crate::ui;
 
@@ -81,14 +82,14 @@ pub enum KeyMessage {
     Folder(String),
     Name(String),
     Comment(String),
-    Passphrase(String),
-    Confirm(String),
+    Passphrase(SecretText),
+    Confirm(SecretText),
     Overwrite(bool),
     ChooseFolder,
     Generated(Result<GeneratedKey, Error>),
     PublicPath(String),
-    Password(String),
-    PasswordLoaded(Result<Option<String>, Error>),
+    Password(SecretText),
+    PasswordLoaded(Result<Option<SecretText>, Error>),
     Copied(Result<KeyInstall, Error>),
 }
 
@@ -243,7 +244,7 @@ impl Hoplix {
                     (&mut self.dialog, result)
                     && dialog.password.is_empty()
                 {
-                    dialog.password = password;
+                    dialog.password = password.into_inner();
                 }
             }
             KeyMessage::Copied(result) => self.finish_copy(result),
@@ -375,8 +376,10 @@ impl Hoplix {
                         dialog.find_existing_files();
                     }
                     KeyMessage::Comment(comment) => dialog.comment = comment,
-                    KeyMessage::Passphrase(passphrase) => dialog.passphrase = passphrase,
-                    KeyMessage::Confirm(confirm) => dialog.confirm = confirm,
+                    KeyMessage::Passphrase(passphrase) => {
+                        dialog.passphrase = passphrase.into_inner()
+                    }
+                    KeyMessage::Confirm(confirm) => dialog.confirm = confirm.into_inner(),
                     KeyMessage::Overwrite(overwrite) => dialog.overwrite = overwrite,
                     _ => return,
                 }
@@ -388,7 +391,7 @@ impl Hoplix {
                         dialog.fingerprint = fingerprint_of(&path);
                         dialog.public_path = path;
                     }
-                    KeyMessage::Password(password) => dialog.password = password,
+                    KeyMessage::Password(password) => dialog.password = password.into_inner(),
                     _ => return,
                 }
                 dialog.error = None;
@@ -528,7 +531,7 @@ impl Hoplix {
             address: address(form),
             fingerprint: fingerprint_of(&public_path),
             sign_in: upload_sign_in(form, &public_path),
-            password: form.password.clone(),
+            password: form.password.to_string(),
             public_path,
             busy: false,
             error: None,
@@ -557,7 +560,11 @@ impl Hoplix {
             return Task::none();
         }
         let name = secret_name(&site.id);
-        let loaded = |result| Message::Key(KeyMessage::PasswordLoaded(result));
+        let loaded = |result: Result<Option<String>, Error>| {
+            Message::Key(KeyMessage::PasswordLoaded(
+                result.map(|secret| secret.map(SecretText::from)),
+            ))
+        };
         match (self.secret_backend, &self.vault) {
             (SecretBackend::Keyring, _) => {
                 let keyring = self.services.keyring.clone();
@@ -591,7 +598,7 @@ impl Hoplix {
                 path: PathBuf::from(path),
                 passphrase: self
                     .key_form(target)
-                    .map(|form| form.passphrase.clone())
+                    .map(|form| form.passphrase.to_string())
                     .filter(|passphrase| !passphrase.is_empty()),
             },
         };
@@ -695,6 +702,21 @@ impl Hoplix {
 mod tests {
     use super::*;
     use crate::ui_tests::test_password;
+
+    #[test]
+    fn debug_output_hides_passphrases_and_passwords() {
+        let secret = test_password();
+        let messages = [
+            KeyMessage::Passphrase(secret.clone().into()),
+            KeyMessage::Confirm(secret.clone().into()),
+            KeyMessage::Password(secret.clone().into()),
+            KeyMessage::PasswordLoaded(Ok(Some(secret.clone().into()))),
+        ];
+        for message in messages {
+            let output = format!("{message:?}");
+            assert!(!output.contains(&secret), "Debug output reveals a secret");
+        }
+    }
 
     fn dialog(folder: &Path) -> KeyGenDialog {
         KeyGenDialog {

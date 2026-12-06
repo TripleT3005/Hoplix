@@ -114,7 +114,7 @@ pub fn generate_body<'a>(
                 KEY_PASSPHRASE_INPUT,
                 strings.get("keys.passphrase.placeholder"),
                 &dialog.passphrase,
-                KeyMessage::Passphrase,
+                |text: String| KeyMessage::Passphrase(text.into()),
             )
             .secure(true)
             .into(),
@@ -125,7 +125,7 @@ pub fn generate_body<'a>(
                 KEY_CONFIRM_INPUT,
                 strings.get("keys.passphrase.confirm"),
                 &dialog.confirm,
-                KeyMessage::Confirm,
+                |text: String| KeyMessage::Confirm(text.into()),
             )
             .secure(true)
             .into(),
@@ -223,9 +223,9 @@ pub fn copy_body<'a>(
                 text_input(strings.get("keys.copy.password"), &dialog.password)
                     .id(KEY_PASSWORD_INPUT)
                     .secure(true)
-                    .on_input_maybe(
-                        enabled.then_some(|value| Message::Key(KeyMessage::Password(value))),
-                    )
+                    .on_input_maybe(enabled.then_some(|value: String| {
+                        Message::Key(KeyMessage::Password(value.into()))
+                    }))
                     .on_submit_maybe(submit)
                     .padding(8)
                     .width(Length::Fill)

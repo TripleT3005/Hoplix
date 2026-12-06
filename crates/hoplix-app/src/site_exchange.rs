@@ -14,6 +14,7 @@ use iced::Task;
 use crate::app::{Dialog, Hoplix, MasterMode, Message, SiteSelection};
 use crate::format::clean_path;
 use crate::i18n::Strings;
+use crate::secret_text::SecretText;
 use crate::site_actions::PendingAction;
 use crate::{local_time, ui};
 
@@ -72,8 +73,8 @@ pub enum ExchangeMessage {
     Scope(ExportScope),
     Path(String),
     IncludePasswords(bool),
-    Password(String),
-    Confirm(String),
+    Password(SecretText),
+    Confirm(SecretText),
     Folder(String),
     Exported(Result<Exported, ExchangeError>),
     Decrypted(Result<SiteExport, ExchangeError>),
@@ -186,8 +187,8 @@ impl Hoplix {
                             dialog.confirm.clear();
                         }
                     }
-                    ExchangeMessage::Password(password) => dialog.password = password,
-                    ExchangeMessage::Confirm(confirm) => dialog.confirm = confirm,
+                    ExchangeMessage::Password(password) => dialog.password = password.into_inner(),
+                    ExchangeMessage::Confirm(confirm) => dialog.confirm = confirm.into_inner(),
                     _ => return,
                 }
                 dialog.error = None;
@@ -199,7 +200,7 @@ impl Hoplix {
                         dialog.sealed = None;
                         dialog.password.clear();
                     }
-                    ExchangeMessage::Password(password) => dialog.password = password,
+                    ExchangeMessage::Password(password) => dialog.password = password.into_inner(),
                     ExchangeMessage::Folder(folder) => dialog.folder = folder,
                     _ => return,
                 }
@@ -577,6 +578,19 @@ fn known_documents_folder() -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::ui_tests::test_password;
+
+    #[test]
+    fn debug_output_hides_export_passwords() {
+        let secret = test_password();
+        let messages = [
+            ExchangeMessage::Password(secret.clone().into()),
+            ExchangeMessage::Confirm(secret.clone().into()),
+        ];
+        for message in messages {
+            let output = format!("{message:?}");
+            assert!(!output.contains(&secret), "Debug output reveals a secret");
+        }
+    }
 
     #[test]
     fn passwords_shorter_than_twelve_characters_are_short() {
