@@ -842,7 +842,8 @@ newer-second, size (same time, different size), type (file and folder),
 invalid-name (a name that is not allowed on the other side) or unreadable (a
 folder that cannot be read). cp -r and sync skip names that are not allowed,
 report each one and end with exit code 1. compare, sync and find also end with
-exit code 1 when a folder cannot be read.
+exit code 1 when a folder cannot be read. sync --dry-run lists both in its plan
+and ends with exit code 0.
 ";
 
 #[cfg(test)]

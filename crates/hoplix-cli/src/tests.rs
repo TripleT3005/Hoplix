@@ -613,6 +613,12 @@ fn comparing_fails_after_the_output_when_a_folder_cannot_be_read() {
     };
     let incomplete = block_on(compare_folders(&denied, &target, true, &Options::default()));
     assert_eq!(incomplete, Err(unreadable_summary(1)));
+    let planning = Options {
+        dry_run: true,
+        ..Options::default()
+    };
+    let planned = block_on(synchronise(&denied, &target, true, &planning));
+    assert_eq!(planned, Ok(()));
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
