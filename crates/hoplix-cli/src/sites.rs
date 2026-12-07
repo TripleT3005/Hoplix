@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use hoplix_core::{
-    ConnectionParams, Error, ErrorKind, ExportError, ExportFile, ExportScope, Keyring, Route,
-    SecretBackend, Site, SiteExport, SiteList, Vault, config_dir, create_vault_from_keyring,
-    decrypt_export, encrypt_export, is_portable, jump_secret_name, proxy_secret_name, secret_name,
-    shown_name, unlock_vault, utc_date,
+    ConnectionParams, Error, ErrorKind, ExportError, ExportFile, ExportScope, ImportSummary,
+    Keyring, Route, SecretBackend, Site, SiteExport, SiteList, Vault, config_dir,
+    create_vault_from_keyring, decrypt_export, encrypt_export, is_portable, jump_secret_name,
+    proxy_secret_name, secret_name, shown_name, unlock_vault, utc_date,
 };
 
 use crate::arguments::Options;
@@ -254,13 +254,27 @@ pub(crate) async fn import_sites(file: &Path, options: &Options) -> Result<(), S
         summary.sites,
         import_place(&summary.folder)
     );
-    if summary.skipped > 0 {
-        eprintln!(
-            "{} site(s) in the file use S3, which hoplix-cli no longer supports, and were not imported",
-            summary.skipped
-        );
+    for warning in import_warnings(&summary) {
+        eprintln!("{warning}");
     }
     unsaved_passwords(summary.stored.len(), &failures)
+}
+
+fn import_warnings(summary: &ImportSummary) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if summary.skipped > 0 {
+        warnings.push(format!(
+            "{} site(s) in the file use S3, which hoplix-cli no longer supports, and were not imported",
+            summary.skipped
+        ));
+    }
+    if summary.removed_paths > 0 {
+        warnings.push(format!(
+            "{} local folder(s) and key file(s) in the file point to a network share, a device or a parent folder and were removed from the imported sites",
+            summary.removed_paths
+        ));
+    }
+    warnings
 }
 
 fn import_place(folder: &str) -> String {
@@ -632,6 +646,37 @@ auth = password
             Some(secret)
         );
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn imports_report_skipped_sites_and_removed_paths() {
+        let export = SiteExport {
+            list: SiteList::parse(
+                "[site]
+id = s3a
+name = Media
+protocol = s3
+[site]
+id = web1
+name = Web
+protocol = sftp
+host = web.example.test
+key_path = /dev/zero
+local_path = //files.example.test/share
+",
+            ),
+            secrets: BTreeMap::new(),
+        };
+        let summary = export.import_into(&mut SiteList::default(), "");
+        assert_eq!(
+            import_warnings(&summary),
+            [
+                "1 site(s) in the file use S3, which hoplix-cli no longer supports, and were not imported",
+                "2 local folder(s) and key file(s) in the file point to a network share, a device or a parent folder and were removed from the imported sites",
+            ]
+        );
+        let plain = SiteExport::default().import_into(&mut SiteList::default(), "");
+        assert!(import_warnings(&plain).is_empty());
     }
 
     #[test]

@@ -418,6 +418,13 @@ impl Hoplix {
                 &[("count", &summary.skipped.to_string())],
             ));
         }
+        if summary.removed_paths > 0 {
+            notice.push(' ');
+            notice.push_str(&self.strings.format(
+                "sites.import.paths_removed",
+                &[("count", &summary.removed_paths.to_string())],
+            ));
+        }
         self.notice = Some(notice);
         self.store_secrets(summary.stored)
     }

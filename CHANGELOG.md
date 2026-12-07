@@ -12,6 +12,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - `hoplix-cli keygen --passphrase-env` with a variable that is set but empty, as CI services do for a missing secret, wrote the private key without encryption. It now stops with an error; leave out `--passphrase-env` for a key without passphrase.
 - Portable Hoplix: `hoplix-cli sites import` saved the passwords from an encrypted site list in the Windows Credential Manager or the keyring of the computer when there was no file with a master password yet, so they stayed on that computer and the app did not find them. Like the app, it now keeps them in the file protected by the master password and creates it with `--master-password-env`, unless the keyring was chosen for the portable copy.
+- Importing a site list from someone else no longer takes over local folders and key files that point to a network share, a device or a parent folder. When connecting, Hoplix opened such paths, so on Windows the sign-in was sent to the server of the share, and a device such as `/dev/zero` kept Hoplix reading forever. Such paths are removed from the imported sites, and the app and `hoplix-cli` say how many.
 
 ### Deutsch
 
@@ -19,6 +20,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - `hoplix-cli keygen --passphrase-env` mit einer gesetzten, aber leeren Variable, wie sie CI-Dienste bei einem fehlenden Secret liefern, schrieb den privaten Schlüssel unverschlüsselt. Jetzt bricht der Befehl mit einem Fehler ab; für einen Schlüssel ohne Passphrase `--passphrase-env` weglassen.
 - Portables Hoplix: `hoplix-cli sites import` speicherte die Passwörter aus einer verschlüsselten Serverliste in der Windows-Anmeldeinformationsverwaltung bzw. im Schlüsselbund des Computers, solange es noch keine Datei mit Master-Passwort gab. Sie blieben so auf diesem Computer, und die App fand sie nicht. Wie die App legt das Werkzeug sie jetzt in der mit dem Master-Passwort geschützten Datei ab und erstellt sie mit `--master-password-env`, außer für die portable Kopie wurde der Schlüsselbund gewählt.
+- Der Import einer Serverliste von jemand anderem übernimmt keine lokalen Ordner und Schlüsseldateien mehr, die auf eine Netzwerkfreigabe, ein Gerät oder einen übergeordneten Ordner zeigen. Beim Verbinden öffnete Hoplix solche Pfade, unter Windows ging so die Anmeldung an den Server der Freigabe, und ein Gerät wie `/dev/zero` ließ Hoplix endlos lesen. Solche Pfade werden aus den importierten Servern entfernt, und App und `hoplix-cli` nennen ihre Anzahl.
 
 ## [0.8.0] - 2026-12-07
 

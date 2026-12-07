@@ -5,7 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::key_value::{self, from_hex, to_hex};
 use crate::secrets::vault::{self, CIPHER, KDF, SALT_LENGTH};
-use crate::{DEFAULT_ITERATIONS, SecretSlot, Site, SiteList, new_id, normalize_folder};
+use crate::{
+    DEFAULT_ITERATIONS, SecretSlot, Site, SiteList, is_windows_reserved, new_id, normalize_folder,
+};
 
 // Constants
 
@@ -69,6 +71,7 @@ pub struct ImportSummary {
     pub secrets: usize,
     pub stored: Vec<(String, String)>,
     pub skipped: usize,
+    pub removed_paths: usize,
 }
 
 // Selection
@@ -238,6 +241,7 @@ impl SiteExport {
         }
         let mut stored = Vec::new();
         let mut count = 0;
+        let mut removed_paths = 0;
         let skipped = self.list.retired.len();
         for mut site in self.list.sites {
             let secrets: Vec<(SecretSlot, String)> = self
@@ -250,6 +254,7 @@ impl SiteExport {
                 .collect();
             let has = |wanted: SecretSlot| secrets.iter().any(|(slot, _)| *slot == wanted);
             site.id = new_id();
+            removed_paths += remove_risky_paths(&mut site);
             site.folder = normalize_folder(&place(&site.folder));
             site.name = free_name(list, &site.folder, &site.name);
             site.save_secrets = has(SecretSlot::Site);
@@ -271,6 +276,7 @@ impl SiteExport {
             secrets: stored.len(),
             stored,
             skipped,
+            removed_paths,
         }
     }
 }
@@ -292,6 +298,8 @@ impl fmt::Debug for ImportSummary {
             .field("folder", &self.folder)
             .field("sites", &self.sites)
             .field("secrets", &self.secrets)
+            .field("skipped", &self.skipped)
+            .field("removed_paths", &self.removed_paths)
             .finish_non_exhaustive()
     }
 }
@@ -390,6 +398,50 @@ fn body_of(list: &SiteList) -> String {
     text.strip_prefix("# Hoplix sites\n")
         .unwrap_or(&text)
         .to_string()
+}
+
+/// Clears the local paths of an imported site that could make Hoplix reach out to other computers
+/// or hang when connecting; returns how many were cleared.
+fn remove_risky_paths(site: &mut Site) -> usize {
+    let mut paths = vec![&mut site.local_path, &mut site.key_path];
+    if let Some(jump) = &mut site.jump {
+        paths.push(&mut jump.key_path);
+    }
+    let mut removed = 0;
+    for path in paths {
+        if is_risky_path(path) {
+            path.clear();
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Paths in a site list from someone else must stay on this computer and point to plain files
+/// and folders. Opening a network share (UNC path) sends the Windows sign-in to that server, and
+/// reading a device such as `/dev/zero` never ends.
+fn is_risky_path(path: &str) -> bool {
+    let path = path.trim_start();
+    let is_separator = |character: char| matches!(character, '/' | '\\');
+    let mut characters = path.chars();
+    // \\server\share, //server/share, \\?\ and \\.\ paths, and NT paths such as \??\UNC\server
+    if characters.next().is_some_and(is_separator)
+        && characters
+            .next()
+            .is_some_and(|character| is_separator(character) || character == '?')
+    {
+        return true;
+    }
+    let parts: Vec<&str> = path
+        .split(is_separator)
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    // Going up leads anywhere, and relative paths depend on the working folder, which can be `/`.
+    parts.contains(&"..")
+        || parts
+            .first()
+            .is_some_and(|first| matches!(*first, "dev" | "proc" | "sys"))
+        || (cfg!(windows) && parts.iter().any(|part| is_windows_reserved(part)))
 }
 
 fn free_name(list: &SiteList, folder: &str, name: &str) -> String {
@@ -729,6 +781,87 @@ mod tests {
                 proxy_secret_name(&imported.id)
             ]
         );
+    }
+
+    #[test]
+    fn imported_paths_to_shares_and_devices_are_removed() {
+        let risky = [
+            r"\\files.example.test\share",
+            "//files.example.test/share",
+            r"\/files.example.test/share",
+            r" \\files.example.test\share",
+            r"\\?\UNC\files.example.test\share\id",
+            r"\\.\PhysicalDrive0",
+            r"\??\UNC\files.example.test\share",
+            "/dev/zero",
+            "/./dev//zero",
+            "/proc/self/fd/0",
+            "/sys/kernel/notes",
+            "dev/zero",
+            "/home/demo/../../dev/zero",
+            r"..\keys\id_demo",
+        ];
+        for path in risky {
+            assert!(is_risky_path(path), "{path}");
+        }
+        let kept = [
+            "",
+            r"C:\Users\demo\.ssh\id_ed25519",
+            r"C:\Sites",
+            "/home/demo/.ssh/id_ed25519",
+            "/srv/devices/id_demo",
+            "keys/id_demo",
+            "/home/demo/site..old",
+        ];
+        for path in kept {
+            assert!(!is_risky_path(path), "{path}");
+        }
+        assert_eq!(is_risky_path(r"C:\keys\COM1"), cfg!(windows));
+        assert_eq!(is_risky_path("/srv/aux/id_demo"), cfg!(windows));
+
+        let mut list = SiteList::default();
+        let mut shared = site("Shared", "");
+        shared.local_path = r"\\files.example.test\share".to_string();
+        shared.key_path = "/dev/zero".to_string();
+        shared.jump = Some(SiteJump {
+            host: "bastion.test".to_string(),
+            key_path: "//files.example.test/share/hop".to_string(),
+            ..SiteJump::default()
+        });
+        let mut plain = site("Plain", "");
+        plain.local_path = r"C:\Sites".to_string();
+        plain.key_path = "/home/demo/.ssh/id_ed25519".to_string();
+        plain.jump = Some(SiteJump {
+            host: "bastion.test".to_string(),
+            key_path: "/home/demo/.ssh/hop".to_string(),
+            ..SiteJump::default()
+        });
+        list.upsert(shared);
+        list.upsert(plain.clone());
+        let export = SiteExport {
+            list,
+            secrets: BTreeMap::new(),
+        };
+
+        let mut target = SiteList::default();
+        let summary = export.import_into(&mut target, "");
+        assert_eq!(summary.removed_paths, 3);
+        let imported = |name: &str| {
+            target
+                .sites
+                .iter()
+                .find(|candidate| candidate.name == name)
+                .expect("imported site")
+        };
+        let shared = imported("Shared");
+        assert_eq!(shared.local_path, "");
+        assert_eq!(shared.key_path, "");
+        assert_eq!(shared.jump.as_ref().expect("jump").key_path, "");
+        assert_eq!(shared.host, "files.example.test");
+        let kept = imported("Plain");
+        assert_eq!(kept.local_path, plain.local_path);
+        assert_eq!(kept.key_path, plain.key_path);
+        assert_eq!(kept.jump, plain.jump);
     }
 
     #[test]
