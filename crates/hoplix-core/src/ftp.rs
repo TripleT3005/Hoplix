@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -793,9 +794,19 @@ impl FileSystem for FtpFileSystem {
                     .call(async |client| client.mlst(Some(&path)).await)
                     .await;
                 let line = control.check(result, &path)?;
-                return ListParser::parse_mlst(&line)
+                let mut entry = ListParser::parse_mlst(&with_link_type(&line))
                     .map(|file| entry_from(name, &file))
-                    .map_err(|error| Error::new(ErrorKind::Other, format!("{path}: {error}")));
+                    .map_err(|error| Error::new(ErrorKind::Other, format!("{path}: {error}")))?;
+                if entry.is_link
+                    && control
+                        .call(async |client| client.cwd(&path).await)
+                        .await
+                        .is_ok()
+                {
+                    entry.kind = EntryKind::Directory;
+                    entry.size = None;
+                }
+                return Ok(entry);
             }
             if control
                 .call(async |client| client.cwd(&path).await)
@@ -1428,7 +1439,7 @@ fn parse_line(line: &str, machine_readable: bool) -> Option<Entry> {
         if facts.contains("type=cdir") || facts.contains("type=pdir") {
             return None;
         }
-        ListParser::parse_mlsd(line).ok()?
+        ListParser::parse_mlsd(&with_link_type(line)).ok()?
     } else {
         ListParser::parse_posix(line)
             .or_else(|_| ListParser::parse_dos(line))
@@ -1449,6 +1460,37 @@ fn parse_line(line: &str, machine_readable: bool) -> Option<Entry> {
         entry.owner = details.owner;
     }
     Some(entry)
+}
+
+// suppaftp knows only the types of RFC 3659, while ProFTPD reports symbolic links as
+// `OS.unix=symlink` and Pure-FTPd as `OS.unix=slink:<target>`.
+fn with_link_type(line: &str) -> Cow<'_, str> {
+    let Some(end) = line.find("; ").filter(|_| !line.starts_with(' ')) else {
+        return Cow::Borrowed(line);
+    };
+    let (facts, name) = line.split_at(end);
+    if !facts.split(';').any(is_link_type) {
+        return Cow::Borrowed(line);
+    }
+    let facts: Vec<&str> = facts
+        .split(';')
+        .map(|fact| {
+            if is_link_type(fact) {
+                "type=link"
+            } else {
+                fact
+            }
+        })
+        .collect();
+    Cow::Owned(format!("{}{name}", facts.join(";")))
+}
+
+fn is_link_type(fact: &str) -> bool {
+    fact.split_once('=').is_some_and(|(key, value)| {
+        let value = value.to_ascii_lowercase();
+        key.eq_ignore_ascii_case("type")
+            && (value == "os.unix=symlink" || value.starts_with("os.unix=slink"))
+    })
 }
 
 fn machine_details(line: &str) -> UnixDetails {

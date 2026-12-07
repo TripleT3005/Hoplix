@@ -148,6 +148,33 @@ fn machine_listings_skip_the_current_and_parent_folder() {
     );
 }
 
+#[test]
+fn machine_listings_keep_symbolic_links() {
+    let lines = [
+        "modify=20260315120000;perm=adfrw;size=11;type=OS.unix=symlink;UNIX.mode=0777; www",
+        "type=OS.unix=slink:/srv/files/report.pdf;size=24;modify=20260315120000; latest; v2.pdf",
+        "type=link;modify=20260315120000; current",
+        "type=OS.unix=chr-13/29;modify=20260315120000; tty",
+        "type=file;size=5;modify=20260315120000; type=OS.unix=symlink",
+    ];
+    assert_eq!(
+        names(&lines, true),
+        [
+            ("www".to_string(), EntryKind::File, None, true),
+            ("latest; v2.pdf".to_string(), EntryKind::File, None, true),
+            ("current".to_string(), EntryKind::File, None, true),
+            (
+                "type=OS.unix=symlink".to_string(),
+                EntryKind::File,
+                Some(5),
+                false
+            ),
+        ]
+    );
+    let entry = parse_line(lines[0], true).expect("not parsed");
+    assert_eq!(entry.permissions, Some(0o777));
+}
+
 // Capabilities
 
 #[test]
@@ -731,6 +758,8 @@ async fn connect_to(server: &OptionServer, options: &ConnectionOptions) -> FtpFi
         .expect("connecting failed")
 }
 
+const LINKED_FOLDER: &str = "/www";
+
 fn hash_server(features: &'static str) -> OptionServer {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
@@ -762,7 +791,13 @@ fn hash_server(features: &'static str) -> OptionServer {
                         "USER" => "331 password\r\n".to_string(),
                         "PASS" => "230 logged in\r\n".to_string(),
                         "FEAT" => format!("211-Features:\r\n{features}211 End\r\n"),
+                        "CWD" if argument == LINKED_FOLDER => "250 ok\r\n".to_string(),
                         "CWD" => "550 not a folder\r\n".to_string(),
+                        "MLST" => format!(
+                            "250-Listing {argument}\r\n \
+                             type=OS.unix=symlink;modify=20260315130000; {argument}\r\n\
+                             250 End\r\n"
+                        ),
                         "SIZE" => "213 3\r\n".to_string(),
                         "MDTM" => "213 20260315130000\r\n".to_string(),
                         "OPTS" if argument.starts_with("HASH ") => {
@@ -1013,6 +1048,31 @@ async fn properties_without_mlst_read_the_time_with_mdtm() {
             .commands()
             .contains(&"MDTM /data/notes.txt".to_string())
     );
+}
+
+#[tokio::test]
+async fn symbolic_links_are_found_with_mlst() {
+    let server = hash_server(" MLST type*;size*;modify*;\r\n");
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    let folder = file_system
+        .metadata(LINKED_FOLDER)
+        .await
+        .expect("the link to a folder was not found");
+    assert!(folder.is_directory() && folder.is_link, "{folder:?}");
+    let file = file_system
+        .metadata("/latest.pdf")
+        .await
+        .expect("the link to a file was not found");
+    assert_eq!(
+        (file.kind, file.size, file.is_link),
+        (EntryKind::File, None, true)
+    );
+    let error = file_system
+        .rename("/report.pdf", "/latest.pdf")
+        .await
+        .expect_err("the link was taken for a free name");
+    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    file_system.close().await;
 }
 
 #[test]
