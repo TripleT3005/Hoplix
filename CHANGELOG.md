@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Security
-
-- `hoplix-cli keygen --passphrase-env` with a variable that is set but empty, as CI services do for a missing secret, wrote the private key without encryption. It now stops with an error; leave out `--passphrase-env` for a key without passphrase.
-
-### Deutsch
-
-#### Sicherheit
-
-- `hoplix-cli keygen --passphrase-env` mit einer gesetzten, aber leeren Variable, wie sie CI-Dienste bei einem fehlenden Secret liefern, schrieb den privaten Schlüssel unverschlüsselt. Jetzt bricht der Befehl mit einem Fehler ab; für einen Schlüssel ohne Passphrase `--passphrase-env` weglassen.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
