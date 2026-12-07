@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Fixed
-
-- FTP: servers such as ProFTPD and Pure-FTPd mark symbolic links in their machine-readable listings in their own way. Such links were missing from the file list, and their details could not be read. They are now listed, and links to folders open like folders.
-
-### Deutsch
-
-#### Behoben
-
-- FTP: Server wie ProFTPD und Pure-FTPd kennzeichnen symbolische Verknüpfungen in ihren maschinenlesbaren Listen auf eigene Art. Solche Verknüpfungen fehlten in der Dateiliste, und ihre Angaben ließen sich nicht lesen. Sie erscheinen jetzt, und Verknüpfungen zu Ordnern öffnen sich wie Ordner.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
