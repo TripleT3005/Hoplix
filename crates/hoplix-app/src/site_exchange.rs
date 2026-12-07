@@ -394,10 +394,17 @@ impl Hoplix {
             return Task::none();
         };
         let summary = export.import_into(&mut self.sites, &dialog.folder);
-        self.save_sites();
+        let saved = self.save_sites();
         self.site_form = None;
         self.site_selection =
             (!summary.folder.is_empty()).then(|| SiteSelection::Folder(summary.folder.clone()));
+        if !saved {
+            // The imported sites are gone after a restart, so their passwords are not stored
+            // and the notice keeps saying why the list was not saved.
+            let names: Vec<String> = summary.stored.into_iter().map(|(name, _)| name).collect();
+            self.clear_saved_flags(&names);
+            return Task::none();
+        }
         let place = if summary.folder.is_empty() {
             self.strings.get("sites.folder.root").to_string()
         } else {
@@ -639,6 +646,72 @@ mod tests {
         assert!(!format!("{export:?}").contains(&export.password));
         export.busy = true;
         assert!(!export.can_confirm());
+    }
+
+    #[test]
+    fn imports_that_cannot_be_saved_keep_the_error_and_store_no_passwords() {
+        use crate::settings::Settings;
+        use hoplix_core::{SITES_FILE, SiteList, Vault, secret_name};
+
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-import-unsaved-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("creating the test directory failed");
+        let master = test_password();
+        let vault = Vault::create_with_iterations(&directory, &master, 1_000).expect("created");
+        let unreadable = b"[site]\nid = abc\nname = Caf\xe9\n".to_vec();
+        fs::write(directory.join(SITES_FILE), &unreadable).expect("writing failed");
+        let mut app = Hoplix::with_settings(Settings::default(), Some(directory.clone()));
+        let loaded = SiteList::load(&directory);
+        app.sites = app.loaded(SITES_FILE, loaded);
+        app.vault = Some(vault);
+
+        let site = Site {
+            host: "files.example.test".to_string(),
+            username: "demo".to_string(),
+            save_secrets: true,
+            ..Site::new("Web")
+        };
+        let export = SiteExport {
+            list: SiteList {
+                sites: vec![site.clone()],
+                ..SiteList::default()
+            },
+            secrets: BTreeMap::from([(secret_name(&site.id), test_password())]),
+        };
+        app.dialog = Some(Dialog::ImportSites(Box::new(ImportDialog {
+            path: "list.hoplix-sites".to_string(),
+            folder: String::new(),
+            new_folder: String::new(),
+            password: String::new(),
+            sealed: None,
+            error: None,
+            busy: false,
+        })));
+        let _ = app.finish_import(export);
+        assert_eq!(app.dialog, None);
+        assert_eq!(
+            app.notice.as_deref(),
+            Some(
+                app.strings
+                    .format("storage.not_saved", &[("file", SITES_FILE)])
+                    .as_str()
+            )
+        );
+        assert_eq!(app.sites.sites.len(), 1);
+        assert!(!app.sites.sites[0].save_secrets);
+        assert!(app.vault.as_ref().expect("unlocked").names().is_empty());
+        assert!(
+            Vault::unlock(&directory, &master)
+                .expect("unlocked")
+                .names()
+                .is_empty()
+        );
+        assert_eq!(
+            fs::read(directory.join(SITES_FILE)).expect("readable"),
+            unreadable
+        );
+        fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 
     #[test]
