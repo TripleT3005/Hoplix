@@ -328,7 +328,7 @@ fn keys_act_on_the_results_and_never_on_the_hidden_folder() {
         .path
         .clone();
     harness.shortcut("c", Modifiers::CTRL | Modifiers::SHIFT);
-    assert_eq!(harness.clipboard, [hit.clone()]);
+    assert_eq!(harness.clipboard, std::slice::from_ref(&hit));
     harness.key(Named::Enter);
     assert!(harness.tab().search.is_none());
     assert_eq!(
