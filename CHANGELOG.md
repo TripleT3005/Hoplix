@@ -10,12 +10,14 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Fixed
 
+- Synchronising a folder with a folder inside it, such as `site/public` into `site`, could delete the source when mirroring with deletions, because the outer folder listed the inner one as an extra entry. The app and `hoplix-cli sync` now refuse a folder that is the other one or lies inside it, also over separate connections to the same server.
 - Synchronising both ways with a server that cannot keep modification times, such as a WebDAV server other than Nextcloud or ownCloud, copied files back on every run, because the time of the upload counted as a newer change. As in the other directions, a newer time there now only counts when the size differs too, and the dialog points this out.
 
 ### Deutsch
 
 #### Behoben
 
+- Einen Ordner mit einem Ordner darin zu synchronisieren, etwa `site/public` nach `site`, konnte beim Spiegeln mit Löschen die Quelle löschen, weil der äußere Ordner den inneren als überzähligen Eintrag sah. Die App und `hoplix-cli sync` lehnen jetzt einen Ordner ab, der der andere ist oder in ihm liegt, auch über getrennte Verbindungen zum selben Server.
 - Beim Synchronisieren in beide Richtungen mit einem Server, der keine Änderungszeiten übernehmen kann, etwa einem WebDAV-Server außer Nextcloud und ownCloud, wurden Dateien bei jedem Lauf zurückkopiert, weil die Zeit des Uploads als neuere Änderung galt. Wie bei den anderen Richtungen zählt eine neuere Zeit dort jetzt nur, wenn sich auch die Größe unterscheidet, und der Dialog weist darauf hin.
 
 ## [0.8.0] - 2026-12-07

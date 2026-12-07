@@ -123,7 +123,8 @@ pub use storage::{remove_if_present, write_atomically};
 pub use sync::{
     CompareOptions, CompareStatus, ComparedEntry, DEFAULT_TIME_TOLERANCE, Pattern, Side,
     SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan, SyncSummary,
-    build_plan, compare, compare_entries, execute_plan, execute_plan_with, plan, refine,
+    build_plan, check_separate_folders, compare, compare_entries, execute_plan, execute_plan_with,
+    plan, refine,
 };
 pub use transfer::{
     CaseCheck, Conflict, ConflictDecision, ConflictPolicy, DEFAULT_PARALLELISM, DEFAULT_RETRIES,
