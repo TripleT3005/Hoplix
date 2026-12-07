@@ -9,7 +9,7 @@
 
 ## SSH and SFTP
 
-- SSH connections (`ssh.rs`) handle host key checks, jump hosts, proxies and sign-in. The sign-in first asks the server which methods it offers, then uses the chosen password, key or agent, and continues with keyboard-interactive when the server reports *partial success* or offers no password sign-in; the questions go to a prompter that the app (dialog), the CLI (terminal) or tests provide (`keyboard_interactive.rs`). The connect timeout pauses while a question waits for an answer.
+- SSH connections (`ssh.rs`) handle host key checks, jump hosts, proxies and sign-in. Like OpenSSH, Hoplix asks a server first for the key types already stored for it in `known_hosts`, and any other key of a stored server counts as changed, also one of another type. The sign-in first asks the server which methods it offers, then uses the chosen password, key or agent, and continues with keyboard-interactive when the server reports *partial success* or offers no password sign-in; the questions go to a prompter that the app (dialog), the CLI (terminal) or tests provide (`keyboard_interactive.rs`). The connect timeout pauses while a question waits for an answer.
 
 ## FTP and FTPS
 
