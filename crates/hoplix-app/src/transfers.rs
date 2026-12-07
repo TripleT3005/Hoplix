@@ -182,12 +182,14 @@ impl Hoplix {
                 }
             }
             TransferEvent::Removed(id) => {
+                let mut completed = false;
                 if let Ok(index) = self.transfer_jobs.binary_search_by_key(&id, |job| job.id) {
-                    self.transfer_jobs.remove(index);
+                    completed = self.transfer_jobs.remove(index).status == JobStatus::Completed;
                 }
                 self.transfer_targets.remove(&id);
                 self.forget_job(id);
                 self.persist(false);
+                return self.sync_job_removed(id, completed);
             }
             TransferEvent::Conflict(conflict) => {
                 self.conflicts.push_back(conflict);
