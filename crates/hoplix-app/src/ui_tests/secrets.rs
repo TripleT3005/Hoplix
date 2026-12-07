@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use hoplix_core::{SecretBackend, Site, SiteList, Vault, secret_name};
+use hoplix_core::{Protocol, SecretBackend, Site, SiteAuth, SiteList, Vault, secret_name};
 use iced::keyboard::key::Named;
 
 use super::fakes::{fingerprint, password};
@@ -392,6 +392,83 @@ fn a_master_password_works_while_the_keyring_is_unavailable() {
         vault.get(&secret_name(&id)).expect("readable").as_deref(),
         Some(password())
     );
+}
+
+// Sign-in methods
+
+fn with_key_file(root: &TestRoot, id: &str) {
+    let mut list = SiteList::load(&root.config()).expect("reading the sites failed");
+    if let Some(site) = list.sites.iter_mut().find(|site| site.id == id) {
+        site.auth = SiteAuth::KeyFile;
+        site.key_path = text_of(&root.data().join("id_ed25519"));
+    }
+    list.save(&root.config()).expect("saving the sites failed");
+}
+
+fn keeps_saved_secret(harness: &Harness) -> bool {
+    harness
+        .app
+        .site_form
+        .as_ref()
+        .is_some_and(crate::site_form::SiteForm::keeps_saved_secret)
+}
+
+#[test]
+fn a_saved_passphrase_is_not_sent_as_password_after_switching_the_sign_in() {
+    let mut id = String::new();
+    let mut harness = Harness::start("switch-sign-in", Layout::Modern, |root| {
+        id = prepare(root, false);
+        with_key_file(root, &id);
+    });
+    harness.store_keyring_secret(&id, password());
+    harness.click("Sites");
+    harness.click("Web");
+    assert!(keeps_saved_secret(&harness));
+    harness.pick("Sign in with", 0);
+    assert!(!keeps_saved_secret(&harness));
+    harness.click("Save and connect");
+    assert_eq!(harness.app.page, Page::Connect);
+    assert!(harness.app.connect_form.password.is_empty());
+    let site = stored_site(&harness);
+    assert_eq!(site.auth, SiteAuth::Password);
+    assert!(!site.save_secrets);
+    assert_eq!(harness.keyring_secret(&id), None);
+}
+
+#[test]
+fn a_locked_vault_does_not_offer_a_passphrase_as_ftp_password() {
+    let mut id = String::new();
+    let mut harness = Harness::start("switch-sign-in-vault", Layout::Modern, |root| {
+        id = prepare(root, true);
+        with_key_file(root, &id);
+    });
+    harness.click("Sites");
+    harness.click("Web");
+    assert!(keeps_saved_secret(&harness));
+    harness.pick("Protocol", 1);
+    assert!(
+        harness
+            .app
+            .site_form
+            .as_ref()
+            .is_some_and(|form| form.connection.protocol == Protocol::Ftp)
+    );
+    assert!(!keeps_saved_secret(&harness));
+    harness.click("Save and connect");
+    assert_eq!(master_mode(&harness), None);
+    assert_eq!(harness.app.page, Page::Connect);
+    assert_eq!(harness.app.connect_form.protocol, Protocol::Ftp);
+    assert!(harness.app.connect_form.password.is_empty());
+    assert!(!stored_site(&harness).save_secrets);
+
+    harness.click("Back");
+    harness.click("Settings");
+    harness.click("Change master password");
+    harness.type_text(master());
+    harness.key(Named::Enter);
+    assert_eq!(master_mode(&harness), Some(MasterMode::Change));
+    let vault = Vault::unlock(&harness.root.config(), master()).expect("unlock failed");
+    assert_eq!(vault.get(&secret_name(&id)).expect("readable"), None);
 }
 
 // Retired protocols
