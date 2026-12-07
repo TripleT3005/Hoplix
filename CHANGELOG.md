@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Security
-
-- Site editor: after switching a site between password and key file, directly or by choosing a protocol without key files such as FTP, Hoplix no longer offers to keep the saved secret. Before, it sent the saved key passphrase to the server as password (over FTP in plain text), or tried the saved password as key passphrase. Unless you enter a new one, the saved secret is now removed. The same applies to the jump host. The hint to leave the field empty also disappears when “Save password” is switched off.
-
-### Deutsch
-
-#### Sicherheit
-
-- Server-Editor: Wenn ein Server zwischen Passwort und Schlüsseldatei wechselt, direkt oder über ein Protokoll ohne Schlüsseldateien wie FTP, bietet Hoplix nicht mehr an, das gespeicherte Geheimnis zu behalten. Bisher schickte es die gespeicherte Passphrase des Schlüssels als Passwort an den Server (bei FTP im Klartext) oder probierte das gespeicherte Passwort als Passphrase. Ohne neue Eingabe wird das gespeicherte Geheimnis jetzt entfernt. Für den Jump-Host gilt dasselbe. Der Hinweis, das Feld leer zu lassen, verschwindet auch, wenn „Passwort speichern“ ausgeschaltet wird.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
