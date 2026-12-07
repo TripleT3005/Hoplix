@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Fixed
-
-- Passwords that `hoplix-cli` or a second Hoplix window saved in `secrets.vault` while the app was open were lost as soon as the app saved or removed a password, and a master password changed in one window could be undone by another. Hoplix now reads the file again before every change and keeps the other passwords; if the master password was changed elsewhere, it asks for it again before saving.
-
-### Deutsch
-
-#### Behoben
-
-- Passwörter, die `hoplix-cli` oder ein zweites Hoplix-Fenster in `secrets.vault` gespeichert hatte, während die App offen war, gingen verloren, sobald die App ein Passwort speicherte oder entfernte, und ein in einem Fenster geändertes Master-Passwort konnte ein anderes Fenster rückgängig machen. Hoplix liest die Datei jetzt vor jeder Änderung neu ein und behält die übrigen Passwörter; wurde das Master-Passwort anderswo geändert, fragt Hoplix vor dem Speichern erneut danach.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
