@@ -4,6 +4,20 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Fixed
+
+- Synchronising both ways with a server that cannot keep modification times, such as a WebDAV server other than Nextcloud or ownCloud, copied files back on every run, because the time of the upload counted as a newer change. As in the other directions, a newer time there now only counts when the size differs too, and the dialog points this out.
+
+### Deutsch
+
+#### Behoben
+
+- Beim Synchronisieren in beide Richtungen mit einem Server, der keine Änderungszeiten übernehmen kann, etwa einem WebDAV-Server außer Nextcloud und ownCloud, wurden Dateien bei jedem Lauf zurückkopiert, weil die Zeit des Uploads als neuere Änderung galt. Wie bei den anderen Richtungen zählt eine neuere Zeit dort jetzt nur, wenn sich auch die Größe unterscheidet, und der Dialog weist darauf hin.
+
 ## [0.8.0] - 2026-12-07
 
 ### English

@@ -353,13 +353,78 @@ fn only_sync_targets_without_modification_times_ignore_newer_times() {
     let to_right = mirror(SyncDirection::LeftToRight).with_modified_support(false, false);
     assert!(to_right.compare.left_keeps_modified);
     assert!(!to_right.compare.right_keeps_modified);
-    assert_eq!(to_right.target_ignores_modified(), Some(Side::Right));
+    assert_eq!(to_right.targets_ignoring_modified(), [Side::Right]);
     let to_left = mirror(SyncDirection::RightToLeft).with_modified_support(true, false);
     assert!(to_left.compare.right_keeps_modified);
-    assert_eq!(to_left.target_ignores_modified(), None);
-    let both = mirror(SyncDirection::Both).with_modified_support(false, false);
-    assert_eq!(both.compare, mirror(SyncDirection::Both).compare);
-    assert_eq!(both.target_ignores_modified(), None);
+    assert!(to_left.targets_ignoring_modified().is_empty());
+    let both = mirror(SyncDirection::Both).with_modified_support(true, false);
+    assert!(both.compare.left_keeps_modified);
+    assert!(!both.compare.right_keeps_modified);
+    assert_eq!(both.targets_ignoring_modified(), [Side::Right]);
+    let neither = mirror(SyncDirection::Both).with_modified_support(false, false);
+    assert_eq!(
+        neither.targets_ignoring_modified(),
+        [Side::Left, Side::Right]
+    );
+}
+
+#[tokio::test]
+async fn syncing_both_ways_with_targets_without_modification_times_is_repeatable() {
+    let left = MemoryFileSystem::default().with(
+        "/l",
+        vec![
+            file("edited.txt", 4, 900),
+            file("grown.txt", 4, 0),
+            file("same.txt", 4, 0),
+        ],
+    );
+    let right = MemoryFileSystem::default().with_upload_times().with(
+        "/r",
+        vec![
+            file("edited.txt", 4, 500),
+            file("grown.txt", 5, 500),
+            file("same.txt", 4, 500),
+        ],
+    );
+    let left = SyncEndpoint::new(Arc::new(left), "/l");
+    let right = SyncEndpoint::new(Arc::new(right), "/r");
+    let both = options(SyncDirection::Both, SyncMode::Update, false);
+    let planned = plan(&left, &right, &both).await.expect("planning failed");
+    assert_eq!(
+        planned.actions,
+        [
+            SyncAction::Copy {
+                from: Side::Left,
+                path: "edited.txt".to_string(),
+                size: 4,
+                modified: Some(at(900)),
+                case_clash: false
+            },
+            SyncAction::Copy {
+                from: Side::Right,
+                path: "grown.txt".to_string(),
+                size: 5,
+                modified: Some(at(500)),
+                case_clash: false
+            }
+        ]
+    );
+    // Between two such servers each run would otherwise copy the files back the other way.
+    let uploaded = |folder: &str, seconds: [u64; 2]| {
+        let entries = ["a.txt", "b.txt"]
+            .into_iter()
+            .zip(seconds)
+            .map(|(name, seconds)| file(name, 4, seconds))
+            .collect();
+        let file_system = MemoryFileSystem::default()
+            .with_upload_times()
+            .with(folder, entries);
+        SyncEndpoint::new(Arc::new(file_system), folder)
+    };
+    let left = uploaded("/l", [500, 900]);
+    let right = uploaded("/r", [900, 500]);
+    let planned = plan(&left, &right, &both).await.expect("planning failed");
+    assert!(planned.is_empty(), "{:?}", planned.actions);
 }
 
 #[tokio::test]

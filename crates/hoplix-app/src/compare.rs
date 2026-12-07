@@ -812,13 +812,14 @@ mod tests {
         assert_eq!(dialog.plan().map(|plan| plan.actions.len()), Some(1));
         dialog.right_keeps_modified = false;
         dialog.replan();
-        assert_eq!(
-            dialog.options().target_ignores_modified(),
-            Some(Side::Right)
-        );
+        assert_eq!(dialog.options().targets_ignoring_modified(), [Side::Right]);
+        assert_eq!(dialog.plan().map(|plan| plan.is_empty()), Some(true));
+        dialog.direction = SyncDirection::Both;
+        dialog.replan();
+        assert_eq!(dialog.options().targets_ignoring_modified(), [Side::Right]);
         assert_eq!(dialog.plan().map(|plan| plan.is_empty()), Some(true));
         dialog.direction = SyncDirection::RightToLeft;
-        assert_eq!(dialog.options().target_ignores_modified(), None);
+        assert!(dialog.options().targets_ignoring_modified().is_empty());
     }
 
     #[test]
