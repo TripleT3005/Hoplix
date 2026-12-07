@@ -479,6 +479,7 @@ struct OptionServer {
     port: u16,
     commands: Arc<StdMutex<Vec<Vec<u8>>>>,
     refuses_logins: Arc<AtomicBool>,
+    list_option: Arc<StdMutex<ListOption>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -486,6 +487,35 @@ enum Noop {
     Answered,
     Unanswered,
     Late(Duration),
+}
+
+// How the server answers `LIST -a`: like vsftpd, by refusing the argument, or by taking it for
+// the name of a file that does not exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListOption {
+    Listed,
+    Refused,
+    Empty,
+}
+
+const DOT_ENTRIES: &[u8] = b"drwxr-xr-x    2 1000     1000         4096 Mar 15 12:00 .\r\n\
+    drwxr-xr-x    3 1000     1000         4096 Mar 15 12:00 ..\r\n";
+
+fn listed(listing: &[u8], argument: &str, option: ListOption) -> Vec<u8> {
+    match (argument, option) {
+        ("-a", ListOption::Empty) => Vec::new(),
+        ("-a", _) => [DOT_ENTRIES, listing].concat(),
+        (_, ListOption::Listed) => listing
+            .split_inclusive(|byte| *byte == b'\n')
+            .filter(|line| {
+                let name = line.rsplit(|byte| *byte == b' ').next().unwrap_or_default();
+                !name.starts_with(b".")
+            })
+            .flatten()
+            .copied()
+            .collect(),
+        _ => listing.to_vec(),
+    }
 }
 
 const SLOW_FOLDER: &str = "/slow";
@@ -545,10 +575,13 @@ fn serve_options(
     let log = Arc::clone(&commands);
     let refuses_logins = Arc::new(AtomicBool::new(false));
     let refusing = Arc::clone(&refuses_logins);
+    let list_option = Arc::new(StdMutex::new(ListOption::Listed));
+    let answer = Arc::clone(&list_option);
     std::thread::spawn(move || {
         for socket in listener.incoming().filter_map(std::result::Result::ok) {
             let log = Arc::clone(&log);
             let refusing = Arc::clone(&refusing);
+            let answer = Arc::clone(&answer);
             std::thread::spawn(move || {
                 let mut writer = socket.try_clone().expect("cloning failed");
                 let mut reader = BufReader::new(socket);
@@ -634,6 +667,12 @@ fn serve_options(
                             }
                             "200 port ok\r\n".to_string()
                         }
+                        "LIST"
+                            if argument == "-a"
+                                && *answer.lock().expect("poisoned") == ListOption::Refused =>
+                        {
+                            "501 unknown option\r\n".to_string()
+                        }
                         "LIST" | "NLST" => {
                             let _ = writer.write_all(b"150 listing\r\n");
                             let data = match passive.take() {
@@ -643,7 +682,8 @@ fn serve_options(
                                     .and_then(|address| TcpStream::connect(address).ok()),
                             };
                             if let Some(mut data) = data {
-                                let _ = data.write_all(listing);
+                                let option = *answer.lock().expect("poisoned");
+                                let _ = data.write_all(&listed(listing, &argument, option));
                             }
                             "226 done\r\n".to_string()
                         }
@@ -673,6 +713,7 @@ fn serve_options(
         port,
         commands,
         refuses_logins,
+        list_option,
     }
 }
 
@@ -759,6 +800,7 @@ fn hash_server(features: &'static str) -> OptionServer {
         port,
         commands,
         refuses_logins: Arc::new(AtomicBool::new(false)),
+        list_option: Arc::new(StdMutex::new(ListOption::Listed)),
     }
 }
 
@@ -1224,4 +1266,74 @@ async fn late_keepalive_replies_are_not_taken_for_later_replies() {
     assert_eq!(entries.len(), 1);
     assert_eq!(server.logins(), 3, "{:?}", server.commands());
     file_system.close().await;
+}
+
+// Names that start with a dot
+
+const DOT_FILE_LISTING: &[u8] =
+    b"-rw-r--r--    1 1000     1000           20 Mar 15 12:00 .htaccess\r\n\
+    -rw-r--r--    1 1000     1000            5 Mar 15 12:00 index.html\r\n";
+
+fn list_commands(server: &OptionServer) -> Vec<String> {
+    server
+        .commands()
+        .into_iter()
+        .filter(|line| line.starts_with("LIST"))
+        .collect()
+}
+
+#[tokio::test]
+async fn listings_include_names_that_start_with_a_dot() {
+    let server = option_server(DOT_FILE_LISTING, true, LOOPBACK, LOOPBACK);
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    let names: Vec<String> = file_system
+        .list("/www")
+        .await
+        .expect("listing failed")
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(names, [".htaccess", "index.html"]);
+    let properties = file_system
+        .properties("/www/.htaccess")
+        .await
+        .expect("properties failed");
+    assert_eq!(properties.permissions, Some(0o644));
+    file_system.close().await;
+    assert_eq!(list_commands(&server), ["LIST -a", "LIST -a"]);
+}
+
+#[tokio::test]
+async fn servers_that_do_not_take_list_options_get_the_plain_listing() {
+    for option in [ListOption::Refused, ListOption::Empty] {
+        let server = option_server(DOT_FILE_LISTING, true, LOOPBACK, LOOPBACK);
+        *server.list_option.lock().expect("poisoned") = option;
+        let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+        for _ in 0..2 {
+            let entries = file_system.list("/www").await.expect("listing failed");
+            assert_eq!(entries.len(), 2, "{option:?}");
+        }
+        file_system.close().await;
+        assert_eq!(
+            list_commands(&server),
+            ["LIST -a", "LIST", "LIST"],
+            "{option:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn empty_folders_do_not_decide_about_list_options() {
+    let server = option_server(b"", true, LOOPBACK, LOOPBACK);
+    *server.list_option.lock().expect("poisoned") = ListOption::Empty;
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    for _ in 0..2 {
+        let entries = file_system.list("/empty").await.expect("listing failed");
+        assert!(entries.is_empty());
+    }
+    file_system.close().await;
+    assert_eq!(
+        list_commands(&server),
+        ["LIST -a", "LIST", "LIST -a", "LIST"]
+    );
 }

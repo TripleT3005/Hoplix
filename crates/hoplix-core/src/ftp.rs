@@ -33,6 +33,7 @@ use crate::{
 
 const KEEPALIVE_AFTER: Duration = Duration::from_secs(60);
 const MAX_IDLE_CONNECTIONS: usize = 2;
+const LIST_ALL: &str = "-a";
 
 // Types
 
@@ -64,6 +65,14 @@ enum HashCommand {
     Legacy(&'static str),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum ListAll {
+    #[default]
+    Untested,
+    Supported,
+    Unsupported,
+}
+
 struct Session {
     params: ConnectionParams,
     options: ConnectionOptions,
@@ -84,6 +93,7 @@ pub struct FtpFileSystem {
     capabilities: Capabilities,
     control: Arc<Mutex<Control>>,
     idle: Arc<StdMutex<Vec<Client>>>,
+    list_all: StdMutex<ListAll>,
     label: String,
 }
 
@@ -182,6 +192,7 @@ impl FtpFileSystem {
             capabilities,
             control,
             idle: Arc::new(StdMutex::new(Vec::new())),
+            list_all: StdMutex::new(ListAll::Untested),
             label: params.label(),
         })
     }
@@ -575,6 +586,69 @@ impl FtpFileSystem {
     }
 }
 
+// Folder listings
+
+impl FtpFileSystem {
+    async fn list_lines(
+        &self,
+        control: &mut Control,
+        path: &str,
+        machine_readable: bool,
+    ) -> Result<Vec<String>> {
+        if machine_readable {
+            let result = control.call(async |client| client.mlsd(None).await).await;
+            return control.check(result, path);
+        }
+        let argument = match self.list_all() {
+            ListAll::Untested => return self.test_list_all(control, path).await,
+            ListAll::Supported => Some(LIST_ALL),
+            ListAll::Unsupported => None,
+        };
+        let result = control
+            .call(async |client| client.list(argument).await)
+            .await;
+        control.check(result, path)
+    }
+
+    // Servers that list with `ls`, such as vsftpd, leave out names that start with a dot unless
+    // asked with `-a`. Servers that take `-a` for a name refuse it or list nothing; for them the
+    // plain listing follows and stays in use.
+    async fn test_list_all(&self, control: &mut Control, path: &str) -> Result<Vec<String>> {
+        let result = control
+            .call(async |client| client.list(Some(LIST_ALL)).await)
+            .await;
+        let refused = match result {
+            Ok(lines) if lists_entries(&lines) => {
+                self.set_list_all(ListAll::Supported);
+                return Ok(lines);
+            }
+            Ok(_) => false,
+            Err(FtpError::UnexpectedResponse(response)) if refuses_argument(response.status) => {
+                true
+            }
+            Err(error) => return control.check(Err(error), path),
+        };
+        let result = control.call(async |client| client.list(None).await).await;
+        let lines = control.check(result, path)?;
+        if refused || lists_entries(&lines) {
+            self.set_list_all(ListAll::Unsupported);
+        }
+        Ok(lines)
+    }
+
+    fn list_all(&self) -> ListAll {
+        self.list_all
+            .lock()
+            .map_or(ListAll::Untested, |list_all| *list_all)
+    }
+
+    fn set_list_all(&self, value: ListAll) {
+        if let Ok(mut list_all) = self.list_all.lock() {
+            *list_all = value;
+        }
+    }
+}
+
 // Interface
 
 impl FileSystem for FtpFileSystem {
@@ -603,17 +677,9 @@ impl FileSystem for FtpFileSystem {
                 let error = control.check::<()>(Err(error), &path).unwrap_err();
                 return Err(control.refine_missing(error, &path).await);
             }
-            let machine_readable = self.capabilities.mlsd;
-            let result = control
-                .call(async |client| {
-                    if machine_readable {
-                        client.mlsd(None).await
-                    } else {
-                        client.list(None).await
-                    }
-                })
-                .await;
-            let lines = control.check(result, &path)?;
+            let lines = self
+                .list_lines(&mut control, &path, self.capabilities.mlsd)
+                .await?;
             let mut entries: Vec<Entry> = lines
                 .iter()
                 .filter_map(|line| parse_line(line, self.capabilities.mlsd))
@@ -844,8 +910,8 @@ impl FileSystem for FtpFileSystem {
                     .await
                     .is_ok()
                 {
-                    let result = control.call(async |client| client.list(None).await).await;
-                    if let Some(found) = control.check(result, &parent).ok().and_then(|lines| {
+                    let result = self.list_lines(&mut control, &parent, false).await;
+                    if let Some(found) = result.ok().and_then(|lines| {
                         lines
                             .iter()
                             .filter_map(|line| list_details(line))
@@ -1102,6 +1168,20 @@ impl AsyncWrite for FtpTransfer {
 }
 
 // Listings
+
+fn lists_entries(lines: &[String]) -> bool {
+    lines.iter().any(|line| {
+        ListParser::parse_posix(line)
+            .or_else(|_| ListParser::parse_dos(line))
+            .is_ok()
+    })
+}
+
+// 450 and 550 come from servers that look for a file named `-a`, 500 to 504 from servers that
+// reject the argument.
+fn refuses_argument(status: Status) -> bool {
+    matches!(status.code(), 450 | 500..=504 | 550)
+}
 
 fn parse_line(line: &str, machine_readable: bool) -> Option<Entry> {
     let file = if machine_readable {

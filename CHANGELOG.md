@@ -4,6 +4,20 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Fixed
+
+- FTP: files and folders whose names start with a dot, such as `.htaccess`, were missing from folder listings on servers like vsftpd. Downloads and backups of such folders were incomplete, synchronising uploaded these files again every time, and deleting such a folder failed. Hoplix now asks for these names too and uses the plain listing on servers that do not understand the request.
+
+### Deutsch
+
+#### Behoben
+
+- FTP: Dateien und Ordner, deren Name mit einem Punkt beginnt, etwa `.htaccess`, fehlten auf Servern wie vsftpd in der Ordnerliste. Downloads und Sicherungen solcher Ordner waren unvollständig, das Synchronisieren lud diese Dateien jedes Mal erneut hoch, und das Löschen eines solchen Ordners schlug fehl. Hoplix fragt diese Namen jetzt mit ab und nimmt auf Servern, die die Anfrage nicht verstehen, die einfache Liste.
+
 ## [0.8.0] - 2026-12-07
 
 ### English
