@@ -1160,15 +1160,9 @@ impl TransferQueue {
             Resolution::Copy { path, offset } => (path, if resumable { offset } else { 0 }),
         };
         let target = file.target;
-        self.progress(id, |job| {
-            if !job.partial.contains_key(target) {
-                job.snapshot.existing_bytes += offset;
-            }
-            job.partial.insert(target.to_string(), path.clone());
-            if !job.snapshot.is_directory {
-                job.snapshot.target_path.clone_from(&path);
-            }
-        });
+        // Until the target is opened for writing it still holds what it held before, so neither
+        // a retry nor a later run may take its size for a part of the copy.
+        let mut opened = false;
         let base = self.with_job(id, |job| job.completed_bytes).unwrap_or(0);
         let options = self
             .with_job(id, |job| job.options.clone())
@@ -1192,6 +1186,21 @@ impl TransferQueue {
                         });
                     }
                 };
+                let mut open = || {
+                    if opened {
+                        return;
+                    }
+                    opened = true;
+                    self.progress(id, |job| {
+                        if !job.partial.contains_key(target) {
+                            job.snapshot.existing_bytes += offset;
+                        }
+                        job.partial.insert(target.to_string(), path.clone());
+                        if !job.snapshot.is_directory {
+                            job.snapshot.target_path.clone_from(&path);
+                        }
+                    });
+                };
                 let stream = Stream {
                     source,
                     target: &path,
@@ -1200,7 +1209,7 @@ impl TransferQueue {
                     modified: stamp,
                     limiters: &limiters,
                 };
-                copy_stream(request, &stream, control, &mut report).await
+                copy_stream(request, &stream, control, &mut open, &mut report).await
             };
             match result {
                 Ok(Outcome::Completed) => {
@@ -1226,7 +1235,9 @@ impl TransferQueue {
                             return Ok(Some(Outcome::Interrupted(signal)));
                         }
                     }
-                    offset = if resumable {
+                    offset = if !opened {
+                        offset
+                    } else if resumable {
                         match request.target.metadata(&path).await {
                             Ok(entry) => entry.size.unwrap_or(0).min(size),
                             Err(error) if error.kind() == ErrorKind::NotFound => 0,
@@ -1324,7 +1335,7 @@ impl TransferQueue {
         if existing.is_directory() {
             return Err(Error::new(ErrorKind::AlreadyExists, target));
         }
-        let target_size = existing.size.unwrap_or(0);
+        let target_size = existing.size;
         let (policy, case_check, case_folders, run) = self
             .with_job(id, |job| {
                 (
@@ -1371,47 +1382,43 @@ impl TransferQueue {
             .then(|| self.with_job(id, |job| job.case_answer).flatten())
             .flatten()
             .filter(|answer| !(differs_in_case && *answer == ConflictDecision::Resume));
-        let decision = match (policy, case_answer) {
-            (ConflictPolicy::Ask, Some(answer)) => answer,
-            (ConflictPolicy::Ask, None) => {
-                let (sender, receiver) = oneshot::channel();
-                let pending_case = existing_name.is_some();
-                let conflict = Conflict {
-                    job: id,
-                    target_path: target.to_string(),
-                    source_size: size,
-                    target_size,
-                    can_resume: resumable,
-                    existing_name,
-                    run,
-                };
-                self.change(id, |job| {
-                    job.pending = Some(sender);
-                    job.pending_case = pending_case;
-                    job.snapshot.status = JobStatus::WaitingForDecision;
-                });
-                emit(&self.state(), TransferEvent::Conflict(conflict));
-                let mut stop = control.clone();
-                let decision = tokio::select! {
-                    decision = receiver => decision.ok(),
-                    signal = wait_for_cancel(&mut stop) => {
-                        return Ok(Resolution::Interrupted(signal));
-                    }
-                };
-                self.change(id, |job| job.snapshot.status = JobStatus::Running);
-                match decision {
-                    Some(decision) => decision,
-                    None => return Ok(Resolution::Interrupted(Control::Cancel)),
-                }
-            }
-            (ConflictPolicy::Overwrite, _) => ConflictDecision::Overwrite,
-            (ConflictPolicy::Skip, _) => ConflictDecision::Skip,
-            (ConflictPolicy::Resume, _) => ConflictDecision::Resume,
-            (ConflictPolicy::Rename, _) => ConflictDecision::Rename,
+        // Resuming continues a shorter copy of the source, so only a file known to be smaller
+        // can be resumed.
+        let shorter = target_size.is_some_and(|existing| existing < size);
+        let conflict = Conflict {
+            job: id,
+            target_path: target.to_string(),
+            source_size: size,
+            target_size: target_size.unwrap_or(0),
+            can_resume: resumable && shorter,
+            existing_name,
+            run,
+        };
+        let (decision, asked) = match (policy, case_answer) {
+            (ConflictPolicy::Ask, Some(answer)) => (answer, false),
+            (ConflictPolicy::Ask, None) => match self.ask(id, conflict.clone(), control).await {
+                Ok(decision) => (decision, true),
+                Err(signal) => return Ok(Resolution::Interrupted(signal)),
+            },
+            (ConflictPolicy::Overwrite, _) => (ConflictDecision::Overwrite, false),
+            (ConflictPolicy::Skip, _) => (ConflictDecision::Skip, false),
+            (ConflictPolicy::Resume, _) => (ConflictDecision::Resume, false),
+            (ConflictPolicy::Rename, _) => (ConflictDecision::Rename, false),
         };
         // The existing file is another file, so resuming would append to it.
         let decision = match decision {
             ConflictDecision::Resume if differs_in_case => ConflictDecision::Overwrite,
+            decision => decision,
+        };
+        // A remembered answer to resume asks before it would replace a file that is larger or
+        // of unknown size. An answer to resume this very file never replaces it either.
+        let decision = match decision {
+            ConflictDecision::Resume if !shorter && target_size != Some(size) && !asked => {
+                match self.ask(id, conflict, control).await {
+                    Ok(decision) => decision,
+                    Err(signal) => return Ok(Resolution::Interrupted(signal)),
+                }
+            }
             decision => decision,
         };
         Ok(match decision {
@@ -1420,17 +1427,43 @@ impl TransferQueue {
                 offset: 0,
             },
             ConflictDecision::Skip => Resolution::Skip,
-            ConflictDecision::Resume if target_size == size => Resolution::Skip,
+            ConflictDecision::Resume if !shorter => Resolution::Skip,
+            // A smaller file is a copy that stopped early, so it is copied again where the
+            // target cannot append.
             ConflictDecision::Resume if !resumable => Resolution::Copy {
                 path: target.to_string(),
                 offset: 0,
             },
             ConflictDecision::Resume => Resolution::Copy {
                 path: target.to_string(),
-                offset: if target_size < size { target_size } else { 0 },
+                offset: target_size.unwrap_or(0),
             },
             ConflictDecision::Rename => Resolution::Created(free_name(file_system, target).await?),
         })
+    }
+
+    // Waits for the answer to the conflict; `Err` holds the signal that stopped the job meanwhile.
+    async fn ask(
+        &self,
+        id: JobId,
+        conflict: Conflict,
+        control: &watch::Receiver<Control>,
+    ) -> std::result::Result<ConflictDecision, Control> {
+        let (sender, receiver) = oneshot::channel();
+        let pending_case = conflict.existing_name.is_some();
+        self.change(id, |job| {
+            job.pending = Some(sender);
+            job.pending_case = pending_case;
+            job.snapshot.status = JobStatus::WaitingForDecision;
+        });
+        emit(&self.state(), TransferEvent::Conflict(conflict));
+        let mut stop = control.clone();
+        let decision = tokio::select! {
+            decision = receiver => decision.ok(),
+            signal = wait_for_cancel(&mut stop) => return Err(signal),
+        };
+        self.change(id, |job| job.snapshot.status = JobStatus::Running);
+        decision.ok_or(Control::Cancel)
     }
 
     // Spelling
@@ -1829,10 +1862,12 @@ async fn scan(
     }))
 }
 
+// `opened` runs once the target is open for writing, which is when it starts to change.
 async fn copy_stream(
     request: &TransferRequest,
     stream: &Stream<'_>,
     control: &mut watch::Receiver<Control>,
+    opened: &mut impl FnMut(),
     report: &mut impl FnMut(u64),
 ) -> Result<Outcome> {
     let Stream {
@@ -1848,6 +1883,7 @@ async fn copy_stream(
         .target
         .open_write_sized(target, offset, size.saturating_sub(offset), modified)
         .await?;
+    opened();
     let mut buffer = vec![0; BUFFER_SIZE];
     let mut position = offset;
     report(position);

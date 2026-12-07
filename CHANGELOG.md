@@ -11,12 +11,16 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Fixed
 
 - Copying a file onto itself no longer empties it. This happened when the target folder was the source folder written differently (with a separator at the end, or with `/` instead of `\` or in another case on Windows), reached through a link or opened over a second connection to the same server, and with `hoplix-cli cp file .`, `get`, `put` and `watch` into the watched folder. Such a copy now stops with *Source and target are the same file*. `hoplix-cli` refuses it before copying, and also a folder copied into itself.
+- A transfer that failed or was retried before it started to write no longer takes the old content of an existing target file for a part of the copy. It could finish without an error and leave a damaged file.
+- The fixed answer *Resume if smaller* and `hoplix-cli --resume` no longer replace an existing file that is larger than the source or whose size is unknown. Hoplix asks instead, and `hoplix-cli` skips the file with a warning.
 
 ### Deutsch
 
 #### Behoben
 
 - Eine Datei auf sich selbst zu kopieren leert sie nicht mehr. Das passierte, wenn der Zielordner der Quellordner in anderer Schreibweise war (mit Trenner am Ende oder unter Windows mit `/` statt `\` oder in anderer Groß- und Kleinschreibung), über eine Verknüpfung erreicht oder über eine zweite Verbindung zum selben Server geöffnet wurde, sowie bei `hoplix-cli cp datei .`, `get`, `put` und `watch` in den beobachteten Ordner. Eine solche Kopie bricht jetzt mit *Quelle und Ziel sind dieselbe Datei* ab. `hoplix-cli` lehnt sie schon vor dem Kopieren ab, ebenso einen Ordner, der in sich selbst kopiert werden soll.
+- Eine Übertragung, die fehlschlug oder wiederholt wurde, bevor sie zu schreiben begann, hält den alten Inhalt einer vorhandenen Zieldatei nicht mehr für einen Teil der Kopie. Sie konnte ohne Fehler enden und eine beschädigte Datei hinterlassen.
+- Die feste Antwort *Fortsetzen, wenn kleiner* und `hoplix-cli --resume` ersetzen keine vorhandene Datei mehr, die größer als die Quelle ist oder deren Größe unbekannt ist. Hoplix fragt stattdessen nach, `hoplix-cli` überspringt die Datei mit einer Warnung.
 
 ## [0.8.0] - 2026-12-07
 
