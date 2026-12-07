@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Security
-
-- SFTP: a server key of another type than the stored one, for example ECDSA where Ed25519 was trusted, was shown like the key of a server Hoplix had never connected to, and `hoplix-cli` accepted it with `--accept-host-key`. Such a key is now refused as changed. Like OpenSSH, Hoplix also asks a server first for the key types it already knows.
-
-### Deutsch
-
-#### Sicherheit
-
-- SFTP: Ein Serverschlüssel eines anderen Typs als der gespeicherte, zum Beispiel ECDSA, wo Ed25519 vertraut war, wurde wie der Schlüssel eines Servers angezeigt, mit dem Hoplix noch nie verbunden war, und `hoplix-cli` übernahm ihn mit `--accept-host-key`. Ein solcher Schlüssel wird jetzt als geändert abgelehnt. Wie OpenSSH fragt Hoplix einen Server außerdem zuerst nach den Schlüsseltypen, die es schon kennt.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
