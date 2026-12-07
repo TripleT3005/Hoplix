@@ -461,6 +461,7 @@ impl Hoplix {
         else {
             return Task::none();
         };
+        self.forget_conflict(conflict.job);
         self.transfers.decide(conflict.job, decision, apply_to_all);
         if apply_to_all {
             // An answer for all covers the waiting conflicts of its own kind only: one about
@@ -489,22 +490,29 @@ impl Hoplix {
         Task::none()
     }
 
+    // A shown conflict stays in the queue until it is answered, so it comes back if another
+    // dialog takes its place.
     pub(crate) fn show_next_conflict(&mut self) {
         if self.dialog.is_some() {
             return;
         }
-        while let Some(conflict) = self.conflicts.pop_front() {
+        while let Some(conflict) = self.conflicts.front() {
             let waiting = self
                 .transfer_job(conflict.job)
                 .is_some_and(|job| job.status == JobStatus::WaitingForDecision);
             if waiting {
                 self.dialog = Some(Dialog::Conflict {
-                    conflict,
+                    conflict: conflict.clone(),
                     apply_to_all: false,
                 });
                 return;
             }
+            self.conflicts.pop_front();
         }
+    }
+
+    pub(crate) fn forget_conflict(&mut self, job: JobId) {
+        self.conflicts.retain(|waiting| waiting.job != job);
     }
 
     // Refreshing
@@ -861,6 +869,30 @@ mod tests {
         let _ = app.update(Message::ConflictAnswered(ConflictDecision::Rename));
         assert!(app.dialog.is_none());
         assert_eq!(app.transfers.policy(), ConflictPolicy::Rename);
+    }
+
+    #[test]
+    fn conflicts_wait_for_other_dialogs_and_come_back_until_answered() {
+        let mut app = app(Layout::Modern);
+        let other = || Dialog::NewSiteFolder {
+            parent: String::new(),
+            name: String::new(),
+        };
+        app.dialog = Some(other());
+        wait_for_decisions(&mut app, &[(1, None, 1), (2, None, 2)]);
+        assert_eq!(app.dialog, Some(other()));
+        let _ = app.update(Message::DialogCancelled);
+        assert_eq!(shown_conflict(&app), Some(1));
+
+        // A dialog that takes the place of a shown conflict does not lose it.
+        app.dialog = Some(other());
+        let _ = app.update(Message::DialogCancelled);
+        assert_eq!(shown_conflict(&app), Some(1));
+        let _ = app.update(Message::ConflictAnswered(ConflictDecision::Skip));
+        assert_eq!(shown_conflict(&app), Some(2));
+        let _ = app.update(Message::DialogCancelled);
+        assert!(app.dialog.is_none());
+        assert!(app.conflicts.is_empty());
     }
 
     #[test]
