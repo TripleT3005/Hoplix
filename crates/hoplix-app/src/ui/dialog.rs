@@ -242,6 +242,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
                 | Dialog::FolderChooser(_)
                 | Dialog::KeyGen(_)
                 | Dialog::CopyId(_)
+                | Dialog::PendingEdits { .. }
         ) {
             CONFLICT_WIDTH
         } else {
