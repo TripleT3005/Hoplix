@@ -2010,18 +2010,23 @@ async fn entries_of_a_folder_that_cannot_be_created_fail_with_it() {
     std::fs::create_dir_all(source.join("sub").join("deeper")).expect("creating failed");
     std::fs::write(source.join("sub").join("x.txt"), b"x").expect("writing failed");
     std::fs::write(source.join("sub").join("deeper").join("y.txt"), b"y").expect("writing failed");
+    std::fs::write(source.join("w.txt"), b"w").expect("writing failed");
     std::fs::write(source.join("z.txt"), b"z").expect("writing failed");
     let target = directory.join("target");
     let copied = target.join("source");
     std::fs::create_dir_all(&copied).expect("creating failed");
     std::fs::write(copied.join("sub"), b"a file in the way").expect("writing failed");
+    let server = Arc::new(TestFileSystem {
+        denied: Mutex::new(vec!["w.txt"]),
+        ..TestFileSystem::default()
+    });
     let writer = Arc::new(TestFileSystem::default());
     let queue = TransferQueue::default();
     let mut events = start(&queue);
 
     let id = queue.add_with_policy(
         request(
-            local(),
+            Arc::clone(&server) as Arc<dyn FileSystem>,
             &source,
             Arc::clone(&writer) as Arc<dyn FileSystem>,
             &target,
@@ -2032,8 +2037,16 @@ async fn entries_of_a_folder_that_cannot_be_created_fail_with_it() {
     let JobStatus::Failed(error) = &failed.status else {
         panic!("the job did not fail: {:?}", failed.status);
     };
-    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
-    assert_eq!(error.detail(), text(&copied.join("sub")));
+    // The folder is named once for all its entries; errors of different kinds name no kind.
+    assert_eq!(error.kind(), ErrorKind::Other);
+    assert_eq!(
+        error.detail(),
+        format!(
+            "{}, {}",
+            text(&copied.join("sub")),
+            text(&source.join("w.txt"))
+        )
+    );
     assert_eq!(failed.files_done, 1);
     assert_eq!(
         std::fs::read(copied.join("z.txt")).expect("reading failed"),
@@ -2042,15 +2055,16 @@ async fn entries_of_a_folder_that_cannot_be_created_fail_with_it() {
     assert_eq!(writer.write_offsets.lock().expect("poisoned").len(), 1);
 
     std::fs::remove_file(copied.join("sub")).expect("removing failed");
+    server.denied.lock().expect("poisoned").clear();
     queue.retry(id);
     let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
     assert_eq!(done.status, JobStatus::Completed);
-    assert_eq!(done.files_done, 3);
+    assert_eq!(done.files_done, 4);
     assert_eq!(
         std::fs::read(copied.join("sub").join("deeper").join("y.txt")).expect("reading failed"),
         b"y"
     );
-    assert_eq!(writer.write_offsets.lock().expect("poisoned").len(), 3);
+    assert_eq!(writer.write_offsets.lock().expect("poisoned").len(), 4);
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
