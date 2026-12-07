@@ -23,7 +23,7 @@ use crate::commands::{Action, Palette};
 use crate::compare::{CompareMessage, CompareState, SyncDialog};
 use crate::connect_form::{ConnectForm, Field};
 use crate::context_menu::{ContextMessage, ContextState, ContextTarget};
-use crate::edits::{EditMessage, Edits, Opener};
+use crate::edits::{Closing, EditMessage, Edits, Opener};
 use crate::file_drop::FileDrop;
 use crate::file_list::{BookmarksDialog, ListMessage, ListState};
 use crate::folder_chooser::{ChooserMessage, FolderChooser};
@@ -184,6 +184,13 @@ pub enum Dialog {
     CopyId(Box<CopyIdDialog>),
     Watch(Box<WatchDialog>),
     BatchRename(Box<BatchRenameDialog>),
+    // Asks before closing drops edited files that are not uploaded yet; the dialog it covered
+    // comes back when the question is cancelled.
+    PendingEdits {
+        closing: Closing,
+        waiting: bool,
+        previous: Option<Box<Dialog>>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -593,6 +600,7 @@ impl Dialog {
             Self::CopyId(dialog) => dialog.can_confirm(),
             Self::Watch(dialog) => dialog.can_start(),
             Self::BatchRename(dialog) => dialog.can_confirm(),
+            Self::PendingEdits { waiting, .. } => !waiting,
             Self::Bookmarks(_) | Self::Prompt(_) => true,
             Self::Delete { .. }
             | Self::Conflict { .. }
@@ -855,7 +863,7 @@ impl Hoplix {
             Message::SelectTab(id) => {
                 self.activate_tab(id);
             }
-            Message::CloseTab(id) => return self.close_tab(id),
+            Message::CloseTab(id) => return self.request_close(Closing::Tab(id)),
             Message::Tab(id, message) => return self.update_tab(id, message),
             Message::HomeResolved(id, result) => return self.resolve_home(id, result),
             Message::Listed(id, request, path, result) => {
@@ -926,6 +934,9 @@ impl Hoplix {
                     self.show_next_conflict();
                     return Task::none();
                 }
+                if self.dismiss_pending_edits() {
+                    return Task::none();
+                }
                 if matches!(self.dialog, Some(Dialog::MasterPassword { .. })) {
                     self.pending = None;
                 }
@@ -969,11 +980,7 @@ impl Hoplix {
             Message::WindowSettled(change, normal) => self.settle_window(change, normal),
             Message::WindowClosing(id, maximized) => {
                 self.window.maximized = maximized;
-                self.save_pending_settings();
-                self.save_session();
-                self.persist(true);
-                self.remove_edit_folder();
-                return window::close(id);
+                return self.request_close(Closing::Window(id));
             }
             message @ (Message::TransferEvent(_)
             | Message::Transfer(_)

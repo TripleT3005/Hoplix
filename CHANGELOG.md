@@ -4,6 +4,20 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Fixed
+
+- Closing Hoplix no longer deletes edited files with changes that are not uploaded yet without asking, and no longer cuts off their running uploads: it asks first, *Upload and close* uploads the changes and closes once all uploads are finished, *Close without uploading* drops them. Closing a tab asks the same about its edited files.
+
+### Deutsch
+
+#### Behoben
+
+- Beim Beenden löscht Hoplix bearbeitete Dateien mit noch nicht hochgeladenen Änderungen nicht mehr ohne Rückfrage und bricht ihre laufenden Uploads nicht mehr ab: Es fragt zuerst nach, *Hochladen und schließen* lädt die Änderungen hoch und schließt, sobald alle Uploads fertig sind, *Ohne Hochladen schließen* verwirft sie. Beim Schließen eines Tabs fragt Hoplix ebenso nach seinen bearbeiteten Dateien.
+
 ## [0.8.0] - 2026-12-07
 
 ### English
