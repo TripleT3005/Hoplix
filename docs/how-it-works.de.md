@@ -9,7 +9,7 @@
 
 ## SSH und SFTP
 
-- SSH-Verbindungen (`ssh.rs`) übernehmen Schlüsselprüfung, Jump-Hosts, Proxys und Anmeldung. Die Anmeldung fragt zuerst, welche Verfahren der Server anbietet, nutzt dann das gewählte Passwort, den Schlüssel oder Agenten und macht mit keyboard-interactive weiter, wenn der Server einen *Teilerfolg* meldet oder keine Passwortanmeldung anbietet; die Fragen gehen an einen Beantworter, den die App (Dialog), die CLI (Terminal) oder Tests stellen (`keyboard_interactive.rs`). Der Verbindungs-Timeout pausiert, solange eine Frage auf Antwort wartet.
+- SSH-Verbindungen (`ssh.rs`) übernehmen Schlüsselprüfung, Jump-Hosts, Proxys und Anmeldung. Wie OpenSSH fragt Hoplix einen Server zuerst nach den Schlüsseltypen, die für ihn in `known_hosts` stehen, und jeder andere Schlüssel eines gespeicherten Servers gilt als geändert, auch einer eines anderen Typs. Die Anmeldung fragt zuerst, welche Verfahren der Server anbietet, nutzt dann das gewählte Passwort, den Schlüssel oder Agenten und macht mit keyboard-interactive weiter, wenn der Server einen *Teilerfolg* meldet oder keine Passwortanmeldung anbietet; die Fragen gehen an einen Beantworter, den die App (Dialog), die CLI (Terminal) oder Tests stellen (`keyboard_interactive.rs`). Der Verbindungs-Timeout pausiert, solange eine Frage auf Antwort wartet.
 
 ## FTP und FTPS
 
