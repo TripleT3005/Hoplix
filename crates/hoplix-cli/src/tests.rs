@@ -635,6 +635,35 @@ fn a_dry_run_into_a_missing_folder_plans_everything_and_creates_nothing() {
 }
 
 #[test]
+fn folders_inside_each_other_are_never_synchronised() {
+    let directory = std::env::temp_dir().join(format!("hoplix-cli-nested-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let site = directory.join("site");
+    std::fs::create_dir_all(site.join("public")).expect("creating failed");
+    std::fs::write(site.join("index.html"), b"index").expect("writing failed");
+    std::fs::write(site.join("public").join("app.js"), b"app").expect("writing failed");
+    let mirror = Options {
+        delete: true,
+        ..Options::default()
+    };
+    let refusal = |source: &Path, target: &Path| {
+        block_on(synchronise(
+            &local_target(source),
+            &local_target(target),
+            true,
+            &mirror,
+        ))
+        .expect_err("synchronised")
+    };
+    assert!(refusal(&site.join("public"), &site).contains("lies inside"));
+    assert!(refusal(&site, &site.join("backup")).contains("lies inside"));
+    assert!(!site.join("backup").exists());
+    assert!(site.join("index.html").is_file());
+    assert!(site.join("public").join("app.js").is_file());
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
 fn remembering_is_asked_for_and_untrusted_keys_are_refused() {
     let (trust, _) =
         next_trust(unknown(TARGET, None), &[], 1, TARGET, &accepting(true)).expect("trust");
