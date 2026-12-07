@@ -277,10 +277,12 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         return container(message).center(Length::Fill).into();
     }
     let ready = !tab.path.is_empty() && tab.state != LoadState::Loading;
-    let has_single = ready && tab.selected_entry().is_some();
-    let has_any = ready && !tab.selection.is_empty();
+    // Search results hide the rows of the folder and its selection.
+    let rows = ready && tab.search.is_none();
+    let has_single = rows && tab.selected_entry().is_some();
+    let has_any = rows && !tab.selection.is_empty();
     let can_transfer = ready && tab.has_transfer_sources();
-    let has_file = ready
+    let has_file = rows
         && tab
             .selected_entry()
             .is_some_and(|entry| !entry.is_directory());
