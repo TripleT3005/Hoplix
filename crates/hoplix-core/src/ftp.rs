@@ -3,6 +3,7 @@ use std::future::Future;
 use std::io;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,7 +13,7 @@ use suppaftp::list::{File, ListParser};
 use suppaftp::tokio::{
     AsyncRustlsConnector, AsyncRustlsFtpStream, AsyncRustlsStream, TransferStream,
 };
-use suppaftp::types::FileType;
+use suppaftp::types::{FileType, Response};
 use suppaftp::{Encoding, FtpError, Mode, Status};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Mutex, MutexGuard};
@@ -94,6 +95,7 @@ pub struct FtpFileSystem {
     control: Arc<Mutex<Control>>,
     idle: Arc<StdMutex<Vec<Client>>>,
     list_all: StdMutex<ListAll>,
+    resumes_uploads: AtomicBool,
     label: String,
 }
 
@@ -113,6 +115,7 @@ struct FtpTransfer {
     state: TransferState,
     idle: Arc<StdMutex<Vec<Client>>>,
     path: String,
+    skip: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -193,6 +196,7 @@ impl FtpFileSystem {
             control,
             idle: Arc::new(StdMutex::new(Vec::new())),
             list_all: StdMutex::new(ListAll::Untested),
+            resumes_uploads: AtomicBool::new(true),
             label: params.label(),
         })
     }
@@ -649,6 +653,62 @@ impl FtpFileSystem {
     }
 }
 
+// Resuming
+
+// Returns the download and how many of its bytes to skip: a server that refuses to resume sends
+// the whole file, which costs as much as starting over.
+async fn retrieve(client: &mut Client, path: &str, offset: u64) -> Result<(Transfer, u64)> {
+    if offset > 0 {
+        let start = usize::try_from(offset)
+            .map_err(|_| Error::new(ErrorKind::Other, format!("{path}: offset")))?;
+        let _ = client.resume_transfer(start).await;
+        match client.retr_as_stream(path).await {
+            Err(FtpError::UnexpectedResponse(response)) if is_refusal(&response) => {}
+            result => {
+                return result
+                    .map(|stream| (stream, 0))
+                    .map_err(|error| ftp_error(&error, path));
+            }
+        }
+    }
+    let stream = client
+        .retr_as_stream(path)
+        .await
+        .map_err(|error| ftp_error(&error, path))?;
+    Ok((stream, offset))
+}
+
+impl FtpFileSystem {
+    async fn store(&self, client: &mut Client, path: &str, offset: u64) -> Result<Transfer> {
+        let result = if offset == 0 {
+            client.put_with_stream(path).await
+        } else if self.capabilities.rest_stream {
+            let start = usize::try_from(offset)
+                .map_err(|_| Error::new(ErrorKind::Other, format!("{path}: offset")))?;
+            let _ = client.resume_transfer(start).await;
+            client.put_with_stream(path).await
+        } else {
+            client.append_with_stream(path).await
+        };
+        match result {
+            // Only the rest of the file is at hand here, so the next attempt has to start over.
+            Err(FtpError::UnexpectedResponse(response))
+                if offset > 0 && refuses_resume(&response) =>
+            {
+                self.resumes_uploads.store(false, Ordering::Relaxed);
+                Err(Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "{path}: the server does not resume uploads, the next attempt uploads the whole file ({})",
+                        response.as_string().unwrap_or_default().trim()
+                    ),
+                ))
+            }
+            result => result.map_err(|error| ftp_error(&error, path)),
+        }
+    }
+}
+
 // Interface
 
 impl FileSystem for FtpFileSystem {
@@ -812,16 +872,9 @@ impl FileSystem for FtpFileSystem {
         let path = path.to_string();
         Box::pin(async move {
             let mut client = self.transfer_client().await?;
-            if offset > 0 {
-                let offset = usize::try_from(offset)
-                    .map_err(|_| Error::new(ErrorKind::Other, format!("{path}: offset")))?;
-                let _ = client.resume_transfer(offset).await;
-            }
-            let stream = client
-                .retr_as_stream(&path)
-                .await
-                .map_err(|error| ftp_error(&error, &path))?;
-            let transfer = FtpTransfer::new(client, stream, Arc::clone(&self.idle), path);
+            let (stream, skip) = retrieve(&mut client, &path, offset).await?;
+            let transfer =
+                FtpTransfer::new(client, stream, Arc::clone(&self.idle), path).skipping(skip);
             Ok(Box::new(transfer) as Reader)
         })
     }
@@ -830,20 +883,14 @@ impl FileSystem for FtpFileSystem {
         let path = path.to_string();
         Box::pin(async move {
             let mut client = self.transfer_client().await?;
-            let stream = if offset == 0 {
-                client.put_with_stream(&path).await
-            } else if self.capabilities.rest_stream {
-                let offset = usize::try_from(offset)
-                    .map_err(|_| Error::new(ErrorKind::Other, format!("{path}: offset")))?;
-                let _ = client.resume_transfer(offset).await;
-                client.put_with_stream(&path).await
-            } else {
-                client.append_with_stream(&path).await
-            }
-            .map_err(|error| ftp_error(&error, &path))?;
+            let stream = self.store(&mut client, &path, offset).await?;
             let transfer = FtpTransfer::new(client, stream, Arc::clone(&self.idle), path);
             Ok(Box::new(transfer) as Writer)
         })
+    }
+
+    fn can_append(&self) -> bool {
+        self.resumes_uploads.load(Ordering::Relaxed)
     }
 
     fn can_set_modified(&self) -> bool {
@@ -1082,7 +1129,13 @@ impl FtpTransfer {
             },
             idle,
             path,
+            skip: 0,
         }
+    }
+
+    fn skipping(mut self, bytes: u64) -> Self {
+        self.skip = bytes;
+        self
     }
 
     fn begin_finish(&mut self) {
@@ -1128,12 +1181,34 @@ impl AsyncRead for FtpTransfer {
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
+        if buffer.remaining() == 0 {
+            return Poll::Ready(Ok(()));
+        }
         if let TransferState::Open { stream, .. } = &mut this.state {
-            let before = buffer.filled().len();
-            ready!(Pin::new(stream).poll_read(context, buffer))?;
-            if buffer.filled().len() > before || buffer.remaining() == 0 {
-                return Poll::Ready(Ok(()));
+            loop {
+                let before = buffer.filled().len();
+                ready!(Pin::new(&mut *stream).poll_read(context, buffer))?;
+                let read = buffer.filled().len() - before;
+                if read == 0 {
+                    break;
+                }
+                if this.skip == 0 {
+                    return Poll::Ready(Ok(()));
+                }
+                let skipped = usize::try_from(this.skip).map_or(read, |skip| skip.min(read));
+                this.skip -= skipped as u64;
+                buffer.filled_mut()[before..].copy_within(skipped.., 0);
+                buffer.set_filled(before + read - skipped);
+                if read > skipped {
+                    return Poll::Ready(Ok(()));
+                }
             }
+        }
+        if this.skip > 0 {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "the file is shorter than the part already copied",
+            )));
         }
         this.poll_finish(context)
     }
@@ -1316,6 +1391,29 @@ fn parse_mdtm_reply(reply: &str) -> Option<SystemTime> {
 }
 
 // Errors
+
+// suppaftp knows only some reply codes, such as no 554 for a refused `REST` offset.
+fn reply_code(response: &Response) -> u32 {
+    response
+        .body
+        .get(..3)
+        .and_then(|digits| std::str::from_utf8(digits).ok())
+        .and_then(|digits| digits.parse().ok())
+        .unwrap_or_else(|| response.status.code())
+}
+
+fn is_refusal(response: &Response) -> bool {
+    matches!(reply_code(response), 450..=459 | 500..=599)
+}
+
+// `REST` itself is refused with 500 to 504, an offset the transfer cannot use with 554, and
+// servers that allow resuming downloads only, such as ProFTPD, say so in the text.
+fn refuses_resume(response: &Response) -> bool {
+    matches!(reply_code(response), 500..=504 | 554)
+        || response
+            .as_string()
+            .is_ok_and(|text| text.to_ascii_lowercase().contains("restart"))
+}
 
 fn is_unencodable(error: &FtpError) -> bool {
     matches!(error, FtpError::ConnectionError(source) if source.kind() == io::ErrorKind::InvalidInput)
