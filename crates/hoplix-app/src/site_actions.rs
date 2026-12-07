@@ -21,7 +21,11 @@ use crate::ui;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingAction {
-    Connect { site: String, names: Vec<String> },
+    Connect {
+        site: String,
+        names: Vec<String>,
+        store: Vec<(String, SecretText)>,
+    },
     StoreSecrets(Vec<(String, SecretText)>),
     Export(Box<ExportDialog>),
     SwitchToKeyring,
@@ -344,13 +348,11 @@ impl Hoplix {
 
     fn resume_pending(&mut self) -> Task<Message> {
         match self.pending.take() {
-            Some(PendingAction::Connect { site, names }) => self.load_secrets(&site, names),
-            Some(PendingAction::StoreSecrets(secrets)) => self.store_secrets(
-                secrets
-                    .into_iter()
-                    .map(|(name, secret)| (name, secret.into_inner()))
-                    .collect(),
-            ),
+            Some(PendingAction::Connect { site, names, store }) => {
+                let stored = self.store_queued(store);
+                Task::batch([stored, self.load_secrets(&site, names)])
+            }
+            Some(PendingAction::StoreSecrets(secrets)) => self.store_queued(secrets),
             Some(PendingAction::Export(mut dialog)) => {
                 dialog.busy = false;
                 self.dialog = Some(Dialog::ExportSites(dialog));
@@ -443,9 +445,10 @@ impl Hoplix {
 
     fn pending_secret_names(&self) -> Vec<String> {
         match &self.pending {
-            Some(PendingAction::StoreSecrets(secrets)) => {
-                secrets.iter().map(|(name, _)| name.clone()).collect()
-            }
+            Some(
+                PendingAction::StoreSecrets(secrets)
+                | PendingAction::Connect { store: secrets, .. },
+            ) => secrets.iter().map(|(name, _)| name.clone()).collect(),
             _ => Vec::new(),
         }
     }
@@ -488,11 +491,23 @@ impl Hoplix {
     }
 
     fn queue_vault_secret(&mut self, name: String, secret: String) -> Task<Message> {
-        if let Some(PendingAction::StoreSecrets(secrets)) = &mut self.pending {
+        if let Some(
+            PendingAction::StoreSecrets(secrets) | PendingAction::Connect { store: secrets, .. },
+        ) = &mut self.pending
+        {
             secrets.push((name, secret.into()));
             return Task::none();
         }
         self.request_vault(PendingAction::StoreSecrets(vec![(name, secret.into())]))
+    }
+
+    fn store_queued(&mut self, secrets: Vec<(String, SecretText)>) -> Task<Message> {
+        self.store_secrets(
+            secrets
+                .into_iter()
+                .map(|(name, secret)| (name, secret.into_inner()))
+                .collect(),
+        )
     }
 
     fn load_secrets(&mut self, site: &str, names: Vec<String>) -> Task<Message> {
@@ -527,7 +542,20 @@ impl Hoplix {
                     self.finish_secret_load(&id, Ok(absent))
                 }
                 None => {
-                    self.pending = Some(PendingAction::Connect { site: id, names });
+                    // Secrets typed before connecting wait for the same unlock and are
+                    // stored before the connection starts.
+                    let store = match self.pending.take() {
+                        Some(
+                            PendingAction::StoreSecrets(secrets)
+                            | PendingAction::Connect { store: secrets, .. },
+                        ) => secrets,
+                        _ => Vec::new(),
+                    };
+                    self.pending = Some(PendingAction::Connect {
+                        site: id,
+                        names,
+                        store,
+                    });
                     self.open_master_dialog(MasterMode::Unlock);
                     ui::focus_input()
                 }
@@ -563,8 +591,14 @@ impl Hoplix {
                             form.set_secret(secret);
                             form.secret_from_store = true;
                         }
-                        Some((_, SecretSlot::Jump(0))) => form.jump.set_secret(secret),
-                        Some((_, SecretSlot::Proxy)) => form.proxy.set_secret(secret),
+                        Some((_, SecretSlot::Jump(0))) => {
+                            form.jump.set_secret(secret);
+                            form.jump.secret_from_store = true;
+                        }
+                        Some((_, SecretSlot::Proxy)) => {
+                            form.proxy.set_secret(secret);
+                            form.proxy.secret_from_store = true;
+                        }
                         _ => {}
                     }
                 }
@@ -1247,6 +1281,7 @@ mod tests {
             Some(PendingAction::Connect {
                 site: saved.id.clone(),
                 names: vec![secret_name(&saved.id)],
+                store: Vec::new(),
             })
         );
 
@@ -1270,6 +1305,78 @@ mod tests {
             app.vault.as_ref().expect("unlocked").names(),
             [secret_name(&saved.id)]
         );
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn typed_secrets_are_stored_when_saving_and_connecting_unlocks_the_vault() {
+        use crate::route_form::{JumpField, ProxyField};
+        use crate::site_form::SiteField;
+        use hoplix_core::ProxyKind;
+
+        let directory = temporary_directory("save-connect-locked");
+        let master = test_password();
+        let mut vault = Vault::create_with_iterations(&directory, &master, 1_000).expect("created");
+        let mut saved = site("Web", "");
+        saved.save_secrets = true;
+        let main = test_password();
+        vault.set(&secret_name(&saved.id), &main).expect("stored");
+        let mut app = app(&directory);
+        app.sites.upsert(saved.clone());
+        let _ = app.update(Message::SiteSelected(SiteSelection::Site(saved.id.clone())));
+
+        let jump = test_password();
+        let proxy = test_password();
+        let fields = [
+            Field::Jump(JumpField::Enabled(true)),
+            Field::Jump(JumpField::Host("bastion.test".to_string())),
+            Field::Jump(JumpField::Username("hop".to_string())),
+            Field::Jump(JumpField::Password(jump.clone().into())),
+            Field::Jump(JumpField::SavePassword(true)),
+            Field::Proxy(ProxyField::Kind(Some(ProxyKind::Http))),
+            Field::Proxy(ProxyField::Host("proxy.test".to_string())),
+            Field::Proxy(ProxyField::Username("me".to_string())),
+            Field::Proxy(ProxyField::Password(proxy.clone().into())),
+            Field::Proxy(ProxyField::SavePassword(true)),
+        ];
+        for field in fields {
+            let _ = app.update(Message::SiteField(SiteField::Connection(field)));
+        }
+        let _ = app.update(Message::SiteSave { connect: true });
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::MasterPassword {
+                mode: MasterMode::Unlock,
+                ..
+            })
+        ));
+        assert_eq!(
+            app.pending,
+            Some(PendingAction::Connect {
+                site: saved.id.clone(),
+                names: vec![secret_name(&saved.id)],
+                store: vec![
+                    (jump_secret_name(&saved.id, 0), jump.clone().into()),
+                    (proxy_secret_name(&saved.id), proxy.clone().into()),
+                ],
+            })
+        );
+
+        let vault = Vault::unlock(&directory, &master).expect("unlocked");
+        let _ = app.update(Message::VaultUnlocked(Ok(vault)));
+        assert_eq!(app.pending, None);
+        assert!(app.connect_form.connecting);
+        assert_eq!(&*app.connect_form.password, main);
+        assert!(app.connect_form.secret_from_store);
+        assert!(!app.connect_form.jump.secret_from_store);
+        let stored = Vault::unlock(&directory, &master).expect("unlocked");
+        for (name, secret) in [
+            (secret_name(&saved.id), main),
+            (jump_secret_name(&saved.id, 0), jump),
+            (proxy_secret_name(&saved.id), proxy),
+        ] {
+            assert_eq!(stored.get(&name).expect("readable"), Some(secret));
+        }
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 
