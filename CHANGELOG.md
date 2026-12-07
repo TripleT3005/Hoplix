@@ -12,6 +12,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - FTP: files and folders whose names start with a dot, such as `.htaccess`, were missing from folder listings on servers like vsftpd. Downloads and backups of such folders were incomplete, synchronising uploaded these files again every time, and deleting such a folder failed. Hoplix now asks for these names too and uses the plain listing on servers that do not understand the request.
 - FTP: resuming a download from a server that refuses to continue at a position (`REST`) failed every time. Hoplix now downloads such a file from the start and skips the part that is already there. Resuming an upload on a server that does not allow it, such as ProFTPD with its default settings, now ends with a clear message, and the next attempt uploads the whole file.
+- FTP: a server that stopped answering or stopped sending in the middle of a transfer or folder listing could make Hoplix wait forever. Waiting for the server is now limited by the connection timeout of the site, after which the transfer is retried, and folder listings larger than 64 MiB are refused instead of filling the memory.
 
 ### Deutsch
 
@@ -19,6 +20,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - FTP: Dateien und Ordner, deren Name mit einem Punkt beginnt, etwa `.htaccess`, fehlten auf Servern wie vsftpd in der Ordnerliste. Downloads und Sicherungen solcher Ordner waren unvollständig, das Synchronisieren lud diese Dateien jedes Mal erneut hoch, und das Löschen eines solchen Ordners schlug fehl. Hoplix fragt diese Namen jetzt mit ab und nimmt auf Servern, die die Anfrage nicht verstehen, die einfache Liste.
 - FTP: Das Fortsetzen eines Downloads von einem Server, der das Weitermachen an einer Stelle (`REST`) ablehnt, scheiterte jedes Mal. Hoplix lädt eine solche Datei jetzt von vorn und überspringt den Teil, der schon da ist. Das Fortsetzen eines Uploads auf einem Server, der es nicht erlaubt, etwa ProFTPD in den Standardeinstellungen, endet jetzt mit einer klaren Meldung, und der nächste Versuch lädt die ganze Datei hoch.
+- FTP: Ein Server, der mitten in einer Übertragung oder Ordnerliste nicht mehr antwortete oder keine Daten mehr schickte, konnte Hoplix endlos warten lassen. Das Warten auf den Server ist jetzt durch den Verbindungs-Timeout des Servers begrenzt, danach wird die Übertragung wiederholt, und Ordnerlisten über 64 MiB werden abgelehnt, statt den Speicher zu füllen.
 
 ## [0.8.0] - 2026-12-07
 

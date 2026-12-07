@@ -1442,11 +1442,9 @@ fn resume_server(resume: Resume) -> OptionServer {
     }
 }
 
-async fn read_from(file_system: &FtpFileSystem, offset: u64) -> io::Result<Vec<u8>> {
-    use tokio::io::AsyncReadExt;
-
+async fn read_from(file_system: &FtpFileSystem, path: &str, offset: u64) -> io::Result<Vec<u8>> {
     let mut reader = file_system
-        .open_read("/file.bin", offset)
+        .open_read(path, offset)
         .await
         .expect("opening failed");
     let mut content = Vec::new();
@@ -1466,7 +1464,9 @@ async fn downloads_resume_on_servers_that_refuse_rest() {
     for resume in [Resume::Accepted, Resume::RestRefused] {
         let server = resume_server(resume);
         let file_system = connect_to(&server, &ConnectionOptions::default()).await;
-        let content = read_from(&file_system, 6).await.expect("reading failed");
+        let content = read_from(&file_system, "/file.bin", 6)
+            .await
+            .expect("reading failed");
         assert_eq!(content, b"there", "{resume:?}");
         file_system.close().await;
         assert_eq!(count(&server, "REST 6"), 1, "{resume:?}");
@@ -1474,7 +1474,7 @@ async fn downloads_resume_on_servers_that_refuse_rest() {
     }
     let server = resume_server(Resume::RestRefused);
     let file_system = connect_to(&server, &ConnectionOptions::default()).await;
-    let error = read_from(&file_system, 20)
+    let error = read_from(&file_system, "/file.bin", 20)
         .await
         .expect_err("a file shorter than the offset was taken as complete");
     assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
@@ -1519,4 +1519,177 @@ async fn uploads_start_over_on_servers_that_do_not_resume_them() {
     file_system.close().await;
     assert_eq!(count(&server, "REST 6"), 1);
     assert_eq!(count(&server, "STOR /upload.bin"), 2);
+}
+
+// Timeouts
+
+const HANGING_FOLDER: &str = "/hanging";
+const STALLED_FOLDER: &str = "/stalled";
+const ENDLESS_FOLDER: &str = "/endless";
+const STALLED_FILE: &str = "/stalled.bin";
+const STEADY_FILE: &str = "/steady.bin";
+const STEADY_CHUNK: &[u8] = b"slow ";
+const STEADY_CHUNKS: usize = 4;
+const TEST_TIMEOUT: Duration = Duration::from_secs(1);
+const STEADY_PAUSE: Duration = Duration::from_millis(400);
+const STALL: Duration = Duration::from_secs(5);
+const ENDLESS_LINE: &[u8] =
+    b"-rw-r--r--    1 1000     1000            5 Mar 15 12:00 again.txt\r\n";
+
+// A server that leaves a command unanswered, stops sending in the middle of a listing or a
+// download, sends a listing without end, or sends a download slowly but steadily.
+fn stalling_server() -> OptionServer {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binding failed");
+    let port = listener.local_addr().expect("no address").port();
+    let commands = Arc::new(StdMutex::new(Vec::new()));
+    let log = Arc::clone(&commands);
+    std::thread::spawn(move || {
+        for socket in listener.incoming().filter_map(std::result::Result::ok) {
+            let log = Arc::clone(&log);
+            std::thread::spawn(move || {
+                let mut writer = socket.try_clone().expect("cloning failed");
+                let mut reader = BufReader::new(socket);
+                let mut passive: Option<TcpListener> = None;
+                let mut folder = String::from("/");
+                let _ = writer.write_all(b"220 ready\r\n");
+                let mut line = Vec::new();
+                while reader
+                    .read_until(b'\n', &mut line)
+                    .is_ok_and(|read| read > 0)
+                {
+                    log.lock().expect("poisoned").push(line.clone());
+                    let text = String::from_utf8_lossy(&line).trim_end().to_string();
+                    let (verb, argument) = text.split_once(' ').unwrap_or((&text, ""));
+                    let reply = match verb.to_ascii_uppercase().as_str() {
+                        "USER" => "331 password\r\n".to_string(),
+                        "PASS" => "230 logged in\r\n".to_string(),
+                        "FEAT" => "211-Features:\r\n EPSV\r\n211 End\r\n".to_string(),
+                        "EPSV" => {
+                            let data = TcpListener::bind("127.0.0.1:0").expect("binding");
+                            let data_port = data.local_addr().expect("address").port();
+                            passive = Some(data);
+                            format!("229 passive (|||{data_port}|)\r\n")
+                        }
+                        "CWD" if argument == HANGING_FOLDER => {
+                            line.clear();
+                            continue;
+                        }
+                        "CWD" => {
+                            argument.clone_into(&mut folder);
+                            "250 ok\r\n".to_string()
+                        }
+                        "LIST" | "RETR" => {
+                            let _ = writer.write_all(b"150 sending\r\n");
+                            let target = if verb == "LIST" {
+                                folder.as_str()
+                            } else {
+                                argument
+                            };
+                            if let Some((mut data, _)) =
+                                passive.take().and_then(|data| data.accept().ok())
+                            {
+                                match target {
+                                    STALLED_FOLDER | STALLED_FILE => {
+                                        let _ = data.write_all(b"part");
+                                        std::thread::sleep(STALL);
+                                    }
+                                    ENDLESS_FOLDER => {
+                                        let block = ENDLESS_LINE.repeat(1024);
+                                        while data.write_all(&block).is_ok() {}
+                                    }
+                                    STEADY_FILE => {
+                                        for _ in 0..STEADY_CHUNKS {
+                                            let _ = data.write_all(STEADY_CHUNK);
+                                            std::thread::sleep(STEADY_PAUSE);
+                                        }
+                                    }
+                                    _ => {
+                                        let _ = data.write_all(LISTING);
+                                    }
+                                }
+                            }
+                            "226 done\r\n".to_string()
+                        }
+                        "QUIT" => {
+                            let _ = writer.write_all(b"221 bye\r\n");
+                            break;
+                        }
+                        _ => "200 ok\r\n".to_string(),
+                    };
+                    let _ = writer.write_all(reply.as_bytes());
+                    line.clear();
+                }
+            });
+        }
+    });
+    OptionServer {
+        port,
+        commands,
+        refuses_logins: Arc::new(AtomicBool::new(false)),
+        list_option: Arc::new(StdMutex::new(ListOption::Listed)),
+    }
+}
+
+async fn connect_with_timeout(server: &OptionServer) -> FtpFileSystem {
+    let options = ConnectionOptions {
+        connect_timeout: Some(TEST_TIMEOUT),
+        ..ConnectionOptions::default()
+    };
+    connect_to(server, &options).await
+}
+
+#[tokio::test]
+async fn unanswered_commands_lead_to_a_new_connection() {
+    let server = stalling_server();
+    let file_system = connect_with_timeout(&server).await;
+    let error = tokio::time::timeout(TEST_TIMEOUT * 10, file_system.list(HANGING_FOLDER))
+        .await
+        .expect("the unanswered command was waited for without end")
+        .expect_err("the unanswered command succeeded");
+    assert_eq!(error.kind(), ErrorKind::ConnectionFailed, "{error}");
+    let entries = file_system.list("/").await.expect("listing failed");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(server.logins(), 2, "{:?}", server.commands());
+    file_system.close().await;
+}
+
+#[tokio::test]
+async fn stalled_and_endless_listings_fail_and_the_connection_recovers() {
+    let server = stalling_server();
+    let file_system = connect_with_timeout(&server).await;
+    let error = tokio::time::timeout(TEST_TIMEOUT * 10, file_system.list(STALLED_FOLDER))
+        .await
+        .expect("the stalled listing was waited for without end")
+        .expect_err("the stalled listing succeeded");
+    assert_eq!(error.kind(), ErrorKind::ConnectionFailed, "{error}");
+    let error = tokio::time::timeout(TEST_TIMEOUT * 60, file_system.list(ENDLESS_FOLDER))
+        .await
+        .expect("the endless listing was read without end")
+        .expect_err("the endless listing succeeded");
+    assert_eq!(error.kind(), ErrorKind::Other, "{error}");
+    assert!(error.detail().contains("larger than 64 MiB"), "{error}");
+    let entries = file_system.list("/").await.expect("listing failed");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(server.logins(), 3, "{:?}", server.commands());
+    file_system.close().await;
+}
+
+#[tokio::test]
+async fn stalled_downloads_fail_while_slow_ones_go_on() {
+    let server = stalling_server();
+    let file_system = connect_with_timeout(&server).await;
+    let content = read_from(&file_system, STEADY_FILE, 0)
+        .await
+        .expect("the slow download was cut off");
+    assert_eq!(content, STEADY_CHUNK.repeat(STEADY_CHUNKS));
+    let error = tokio::time::timeout(TEST_TIMEOUT * 10, read_from(&file_system, STALLED_FILE, 0))
+        .await
+        .expect("the stalled download was waited for without end")
+        .expect_err("the stalled download succeeded");
+    let error = Error::from_io(&error, STALLED_FILE);
+    assert_eq!(error.kind(), ErrorKind::ConnectionFailed, "{error}");
+    file_system.close().await;
 }
