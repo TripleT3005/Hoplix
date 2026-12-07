@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Fixed
-
-- Importing sites while the site list could not be saved, for example because `sites.conf` could not be read at startup or was locked by another program, reported the sites as imported, although they were gone after a restart, and saved their passwords for sites that no longer existed. The message now says why the list was not saved, and the passwords are not saved.
-
-### Deutsch
-
-#### Behoben
-
-- Ein Import von Servern, während die Serverliste nicht gespeichert werden konnte, etwa weil `sites.conf` beim Start nicht lesbar war oder von einem anderen Programm gesperrt war, meldete die Server als importiert, obwohl sie nach einem Neustart fehlten, und speicherte ihre Passwörter für Server, die es dann nicht mehr gab. Die Meldung sagt jetzt, warum die Liste nicht gespeichert wurde, und die Passwörter werden nicht gespeichert.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
