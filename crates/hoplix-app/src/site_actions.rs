@@ -191,7 +191,10 @@ impl Hoplix {
                     self.dialog = None;
                     self.notice = Some(self.strings.get("secrets.changed").to_string());
                 }
-                Err(error) => self.fail_master_dialog(error),
+                Err(error) => {
+                    self.forget_replaced_vault(&error);
+                    self.fail_master_dialog(error);
+                }
             },
             Message::KeyringRestored(result) => match result {
                 Ok(_) => {
@@ -200,7 +203,10 @@ impl Hoplix {
                     self.remember_portable_keyring(true);
                     self.notice = Some(self.strings.get("secrets.switched.keyring").to_string());
                 }
-                Err(error) => self.report_secret_error(&error),
+                Err(error) => {
+                    self.forget_replaced_vault(&error);
+                    self.report_secret_error(&error);
+                }
             },
             _ => {}
         }
@@ -472,14 +478,22 @@ impl Hoplix {
                 ),
             },
             SecretBackend::Vault => match (&mut self.vault, secret) {
-                (Some(vault), Some(secret)) => {
-                    if let Err(error) = vault.set(&name, &secret) {
-                        self.fail_secret_store(&name, &error);
+                (Some(vault), Some(secret)) => match vault.set(&name, &secret) {
+                    Ok(()) => Task::none(),
+                    Err(error) if error.kind() == ErrorKind::VaultLocked => {
+                        // Another program or window changed the master password or removed the
+                        // vault; asking for the master password again still saves this password.
+                        self.vault = None;
+                        self.queue_vault_secret(name, secret)
                     }
-                    Task::none()
-                }
+                    Err(error) => {
+                        self.fail_secret_store(&name, &error);
+                        Task::none()
+                    }
+                },
                 (Some(vault), None) => {
                     if let Err(error) = vault.delete(&name) {
+                        self.forget_replaced_vault(&error);
                         self.report_secret_error(&error);
                     }
                     Task::none()
@@ -628,6 +642,14 @@ impl Hoplix {
             .map(|name| self.store_secret(name, None))
             .collect();
         Task::batch(tasks)
+    }
+
+    /// After another program or window removed the vault or changed its master password, the
+    /// unlocked copy can no longer save; the next action asks for the master password again.
+    fn forget_replaced_vault(&mut self, error: &Error) {
+        if error.kind() == ErrorKind::VaultLocked {
+            self.vault = None;
+        }
     }
 
     fn report_secret_error(&mut self, error: &Error) {
@@ -1200,6 +1222,62 @@ mod tests {
         let stored = SiteList::load(&directory).expect("readable");
         assert_eq!(stored.sites, [imported]);
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn passwords_saved_by_other_programs_are_kept_and_a_new_master_password_is_asked_for() {
+        let directory = temporary_directory("vault-elsewhere");
+        let master = test_password();
+        Vault::create_with_iterations(&directory, &master, 1_000).expect("created");
+        let mut app = app(&directory);
+        let [own, other, later] = ["Own", "Other", "Later"].map(|name| {
+            let mut saved = site(name, "");
+            saved.save_secrets = true;
+            app.sites.upsert(saved.clone());
+            secret_name(&saved.id)
+        });
+        app.save_sites();
+        let unlocked = Vault::unlock(&directory, &master).expect("unlocked");
+        let _ = app.update(Message::VaultUnlocked(Ok(unlocked)));
+
+        let mut elsewhere = Vault::unlock(&directory, &master).expect("unlocked");
+        elsewhere
+            .set(&other, &test_password())
+            .expect("stored elsewhere");
+        let _ = app.store_secret(own.clone(), Some(test_password()));
+        let stored = Vault::unlock(&directory, &master).expect("unlocked");
+        assert_eq!(stored.names(), sorted(&[&own, &other]));
+
+        let renewed = test_password();
+        elsewhere
+            .change_password(&renewed)
+            .expect("changed elsewhere");
+        let secret = test_password();
+        let _ = app.store_secret(later.clone(), Some(secret.clone()));
+        assert!(app.vault.is_none());
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::MasterPassword {
+                mode: MasterMode::Unlock,
+                ..
+            })
+        ));
+        let unlocked = Vault::unlock(&directory, &renewed).expect("renewed");
+        assert_eq!(unlocked.names(), sorted(&[&own, &other]));
+        let _ = app.update(Message::VaultUnlocked(Ok(unlocked)));
+        let stored = Vault::unlock(&directory, &renewed).expect("renewed");
+        assert_eq!(stored.names(), sorted(&[&own, &other, &later]));
+        assert_eq!(
+            stored.get(&later).expect("readable").as_deref(),
+            Some(secret.as_str())
+        );
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    fn sorted(names: &[&String]) -> Vec<String> {
+        let mut names: Vec<String> = names.iter().map(|name| (*name).clone()).collect();
+        names.sort();
+        names
     }
 
     // Connecting
