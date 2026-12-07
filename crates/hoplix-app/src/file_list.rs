@@ -332,7 +332,9 @@ impl Hoplix {
                     );
                 }
             }
-            BookmarkScope::Site(_) => self.save_sites(),
+            BookmarkScope::Site(_) => {
+                self.save_sites();
+            }
         }
     }
 

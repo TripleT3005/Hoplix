@@ -640,6 +640,14 @@ impl Hoplix {
     }
 
     fn forget_saved_flags(&mut self, names: &[String]) -> Vec<String> {
+        let changed = self.clear_saved_flags(names);
+        if !changed.is_empty() {
+            self.save_sites();
+        }
+        changed
+    }
+
+    pub(crate) fn clear_saved_flags(&mut self, names: &[String]) -> Vec<String> {
         let mut changed = Vec::new();
         for name in names {
             let Some((id, slot)) = SecretSlot::parse(name) else {
@@ -669,9 +677,6 @@ impl Hoplix {
                 changed.push(site.name.clone());
                 self.sites.upsert(site);
             }
-        }
-        if !changed.is_empty() {
-            self.save_sites();
         }
         changed
     }
@@ -963,23 +968,27 @@ impl Hoplix {
             .map(|site| self.with_groups(SiteForm::edit(site)))
     }
 
-    pub(crate) fn save_sites(&mut self) {
+    pub(crate) fn save_sites(&mut self) -> bool {
         let Some(directory) = self.config_dir.clone() else {
-            return;
+            return false;
         };
         if self.refuse_unreadable(SITES_FILE) {
-            return;
+            return false;
         }
         let saved = self
             .adopt_stored_sites(&directory)
             .and_then(|()| self.sites.save(&directory));
         match saved {
-            Ok(()) => self.known_sites = self.sites.known(),
+            Ok(()) => {
+                self.known_sites = self.sites.known();
+                true
+            }
             Err(error) => {
                 self.notice = Some(
                     self.strings
                         .format("sites.save_failed", &[("detail", &error.to_string())]),
                 );
+                false
             }
         }
     }
