@@ -1337,3 +1337,186 @@ async fn empty_folders_do_not_decide_about_list_options() {
         ["LIST -a", "LIST", "LIST -a", "LIST"]
     );
 }
+
+// Resuming
+
+// Whether the server resumes everything, refuses `REST` like servers without it, or refuses to
+// resume uploads like ProFTPD without `AllowStoreRestart`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resume {
+    Accepted,
+    RestRefused,
+    UploadsRefused,
+}
+
+const RESUMED_FILE: &[u8] = b"hello there";
+
+fn resume_server(resume: Resume) -> OptionServer {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binding failed");
+    let port = listener.local_addr().expect("no address").port();
+    let commands = Arc::new(StdMutex::new(Vec::new()));
+    let log = Arc::clone(&commands);
+    std::thread::spawn(move || {
+        for socket in listener.incoming().filter_map(std::result::Result::ok) {
+            let log = Arc::clone(&log);
+            std::thread::spawn(move || {
+                let mut writer = socket.try_clone().expect("cloning failed");
+                let mut reader = BufReader::new(socket);
+                let mut passive: Option<TcpListener> = None;
+                let mut restart = 0;
+                let _ = writer.write_all(b"220 ready\r\n");
+                let mut line = Vec::new();
+                while reader
+                    .read_until(b'\n', &mut line)
+                    .is_ok_and(|read| read > 0)
+                {
+                    log.lock().expect("poisoned").push(line.clone());
+                    let text = String::from_utf8_lossy(&line).trim_end().to_string();
+                    let (verb, argument) = text.split_once(' ').unwrap_or((&text, ""));
+                    let verb = verb.to_ascii_uppercase();
+                    let reply = match verb.as_str() {
+                        "USER" => "331 password\r\n".to_string(),
+                        "PASS" => "230 logged in\r\n".to_string(),
+                        "FEAT" => {
+                            "211-Features:\r\n EPSV\r\n REST STREAM\r\n211 End\r\n".to_string()
+                        }
+                        "EPSV" => {
+                            let data = TcpListener::bind("127.0.0.1:0").expect("binding");
+                            let data_port = data.local_addr().expect("address").port();
+                            passive = Some(data);
+                            format!("229 passive (|||{data_port}|)\r\n")
+                        }
+                        "REST" if resume == Resume::RestRefused => {
+                            "502 REST not implemented\r\n".to_string()
+                        }
+                        "REST" => {
+                            restart = argument.parse().unwrap_or(0);
+                            format!("350 Restarting at {argument}\r\n")
+                        }
+                        "RETR" => {
+                            let start = std::mem::take(&mut restart).min(RESUMED_FILE.len());
+                            let _ = writer.write_all(b"150 sending\r\n");
+                            if let Some((mut data, _)) =
+                                passive.take().and_then(|data| data.accept().ok())
+                            {
+                                let _ = data.write_all(&RESUMED_FILE[start..]);
+                            }
+                            "226 done\r\n".to_string()
+                        }
+                        "STOR" | "APPE" => {
+                            let resumed = std::mem::take(&mut restart) > 0 || verb == "APPE";
+                            if resume == Resume::UploadsRefused && resumed {
+                                format!(
+                                    "451 {argument}: Append/Restart not permitted, try again\r\n"
+                                )
+                            } else {
+                                let _ = writer.write_all(b"150 receiving\r\n");
+                                if let Some((mut data, _)) =
+                                    passive.take().and_then(|data| data.accept().ok())
+                                {
+                                    let _ = data.read_to_end(&mut Vec::new());
+                                }
+                                "226 done\r\n".to_string()
+                            }
+                        }
+                        "QUIT" => {
+                            let _ = writer.write_all(b"221 bye\r\n");
+                            break;
+                        }
+                        _ => "200 ok\r\n".to_string(),
+                    };
+                    let _ = writer.write_all(reply.as_bytes());
+                    line.clear();
+                }
+            });
+        }
+    });
+    OptionServer {
+        port,
+        commands,
+        refuses_logins: Arc::new(AtomicBool::new(false)),
+        list_option: Arc::new(StdMutex::new(ListOption::Listed)),
+    }
+}
+
+async fn read_from(file_system: &FtpFileSystem, offset: u64) -> io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+
+    let mut reader = file_system
+        .open_read("/file.bin", offset)
+        .await
+        .expect("opening failed");
+    let mut content = Vec::new();
+    reader.read_to_end(&mut content).await.map(|_| content)
+}
+
+fn count(server: &OptionServer, prefix: &str) -> usize {
+    server
+        .commands()
+        .iter()
+        .filter(|line| line.starts_with(prefix))
+        .count()
+}
+
+#[tokio::test]
+async fn downloads_resume_on_servers_that_refuse_rest() {
+    for resume in [Resume::Accepted, Resume::RestRefused] {
+        let server = resume_server(resume);
+        let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+        let content = read_from(&file_system, 6).await.expect("reading failed");
+        assert_eq!(content, b"there", "{resume:?}");
+        file_system.close().await;
+        assert_eq!(count(&server, "REST 6"), 1, "{resume:?}");
+        assert_eq!(count(&server, "RETR /file.bin"), 1, "{resume:?}");
+    }
+    let server = resume_server(Resume::RestRefused);
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    let error = read_from(&file_system, 20)
+        .await
+        .expect_err("a file shorter than the offset was taken as complete");
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    file_system.close().await;
+}
+
+#[tokio::test]
+async fn uploads_start_over_on_servers_that_do_not_resume_them() {
+    use tokio::io::AsyncWriteExt;
+
+    async fn upload(file_system: &FtpFileSystem, offset: u64) -> Result<()> {
+        let mut writer = file_system.open_write("/upload.bin", offset).await?;
+        writer
+            .write_all(&RESUMED_FILE[usize::try_from(offset).expect("offset")..])
+            .await
+            .expect("writing failed");
+        writer
+            .shutdown()
+            .await
+            .map_err(|error| Error::from_io(&error, "/upload.bin"))
+    }
+
+    let server = resume_server(Resume::Accepted);
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    upload(&file_system, 6).await.expect("resuming failed");
+    assert!(file_system.can_append());
+    file_system.close().await;
+
+    let server = resume_server(Resume::UploadsRefused);
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    assert!(file_system.can_append());
+    let error = upload(&file_system, 6)
+        .await
+        .expect_err("the refused resume was not reported");
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    assert!(
+        error.detail().contains("Append/Restart not permitted"),
+        "{error}"
+    );
+    assert!(!file_system.can_append());
+    upload(&file_system, 0).await.expect("starting over failed");
+    file_system.close().await;
+    assert_eq!(count(&server, "REST 6"), 1);
+    assert_eq!(count(&server, "STOR /upload.bin"), 2);
+}
