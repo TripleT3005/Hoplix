@@ -10,12 +10,13 @@ use crate::preview::DEFAULT_LIMIT_MIB;
 use crate::shortcuts::{self, Keymap};
 use hoplix_core::{
     ChecksumMode, DEFAULT_HISTORY_LIMIT, DEFAULT_PARALLELISM, DEFAULT_RETRIES, DEFAULT_RETRY_DELAY,
-    MAX_HISTORY_LIMIT, RetryPolicy, SpeedLimits, key_value, write_atomically,
+    MAX_HISTORY_LIMIT, PORTABLE_KEYRING_SETTING, RetryPolicy, SpeedLimits, key_value,
+    write_atomically,
 };
 
 // Constants
 
-pub(crate) const FILE_NAME: &str = "settings.conf";
+pub(crate) const FILE_NAME: &str = hoplix_core::SETTINGS_FILE;
 const SAME_AS_TOTAL: &str = "same";
 const ON: &str = "on";
 const OFF: &str = "off";
@@ -354,7 +355,7 @@ impl Settings {
                         settings.show_owner = enabled;
                     }
                 }
-                "portable_keyring" => {
+                PORTABLE_KEYRING_SETTING => {
                     if let Ok(enabled) = value.parse::<bool>() {
                         settings.portable_keyring = enabled;
                     }
@@ -441,7 +442,7 @@ impl Settings {
             ("preview_limit_mib", self.preview_limit.to_string()),
             ("column_permissions", self.show_permissions.to_string()),
             ("column_owner", self.show_owner.to_string()),
-            ("portable_keyring", self.portable_keyring.to_string()),
+            (PORTABLE_KEYRING_SETTING, self.portable_keyring.to_string()),
         ]);
         let shortcuts = self.shortcuts.entries();
         let pairs: Vec<(&str, String)> = shortcuts

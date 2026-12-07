@@ -390,15 +390,15 @@ impl Hoplix {
     }
 
     pub(crate) fn default_secret_backend(&self) -> SecretBackend {
-        if self.vault_file_exists()
-            || (self.config_dir.is_some()
-                && self.services.portable
-                && !self.settings.portable_keyring)
-        {
-            SecretBackend::Vault
-        } else {
-            SecretBackend::Keyring
-        }
+        self.config_dir
+            .as_deref()
+            .map_or(SecretBackend::Keyring, |directory| {
+                SecretBackend::preferred(
+                    directory,
+                    self.services.portable,
+                    self.settings.portable_keyring,
+                )
+            })
     }
 
     pub(crate) fn vault_file_exists(&self) -> bool {

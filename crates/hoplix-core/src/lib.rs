@@ -78,7 +78,7 @@ pub use options::{
     ConnectionOptions, DEFAULT_CONNECT_TIMEOUT, DEFAULT_SSH_KEEPALIVE, FileNameEncoding, FtpMode,
     MAX_TIMEOUT_SECONDS, seconds_from_text, seconds_text,
 };
-pub use paths::{TrustStore, config_dir, is_portable, portable_dir};
+pub use paths::{SETTINGS_FILE, TrustStore, config_dir, is_portable, portable_dir};
 pub use properties::{
     FolderSize, PERMISSION_BITS, PermissionChange, Properties, WindowsAttributes, folder_size,
     mode_text, parse_mode, parse_permission_text, permission_text, set_permissions_with,
@@ -99,9 +99,9 @@ pub use route::{
 };
 pub use search::{NameFilter, Search, SearchBatch, SearchHit};
 pub use secrets::{
-    DEFAULT_ITERATIONS, Keyring, Moved, SecretBackend, SecretSlot, VAULT_FILE, Vault,
-    change_master_password, create_vault_from_keyring, jump_secret_name, move_to_keyring,
-    proxy_secret_name, secret_name, site_id_of, unlock_vault,
+    DEFAULT_ITERATIONS, Keyring, Moved, PORTABLE_KEYRING_SETTING, SecretBackend, SecretSlot,
+    VAULT_FILE, Vault, change_master_password, create_vault_from_keyring, jump_secret_name,
+    move_to_keyring, proxy_secret_name, secret_name, site_id_of, unlock_vault,
 };
 pub use sftp::SftpFileSystem;
 pub use site_export::{
