@@ -14,9 +14,10 @@ use suppaftp::tokio::{
     AsyncRustlsConnector, AsyncRustlsFtpStream, AsyncRustlsStream, TransferStream,
 };
 use suppaftp::types::{FileType, Response};
-use suppaftp::{Encoding, FtpError, Mode, Status};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use suppaftp::{Encoding, FtpError, FtpResult, Mode, Status};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
 use tokio::sync::{Mutex, MutexGuard};
+use tokio::time::Sleep;
 use tokio_rustls::TlsConnector;
 
 use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol};
@@ -34,7 +35,14 @@ use crate::{
 
 const KEEPALIVE_AFTER: Duration = Duration::from_secs(60);
 const MAX_IDLE_CONNECTIONS: usize = 2;
-const LIST_ALL: &str = "-a";
+const MAX_LISTING: usize = 64 * 1024 * 1024;
+const LISTING_CHUNK: usize = 64 * 1024;
+// Servers reply to a finished upload only once the file is written, and to a checksum only once
+// they have read the whole file.
+const SLOW_REPLY_TIMEOUT: Duration = Duration::from_secs(600);
+const MLSD: &str = "MLSD";
+const LIST: &str = "LIST";
+const LIST_ALL: &str = "LIST -a";
 
 // Types
 
@@ -87,6 +95,8 @@ struct Control {
     last_used: Instant,
     broken: bool,
     pending: bool,
+    timeout: Duration,
+    encoding: FileNameEncoding,
 }
 
 pub struct FtpFileSystem {
@@ -116,7 +126,17 @@ struct FtpTransfer {
     idle: Arc<StdMutex<Vec<Client>>>,
     path: String,
     skip: u64,
+    stall: Stall,
 }
+
+struct Stall {
+    limit: Duration,
+    timer: Pin<Box<Sleep>>,
+    waiting: bool,
+}
+
+#[derive(Debug)]
+struct ListingTooLarge;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct UnixDetails {
@@ -186,6 +206,8 @@ impl FtpFileSystem {
             last_used: Instant::now(),
             broken: false,
             pending: false,
+            timeout: session.timeout(),
+            encoding: options.ftp_encoding,
         }));
         if let Some(interval) = options.keepalive() {
             keep_alive(Arc::downgrade(&control), interval, session.timeout());
@@ -543,8 +565,9 @@ impl FtpFileSystem {
             }
             HashCommand::Legacy(verb) => format!("{verb} {path}"),
         };
+        let limit = SLOW_REPLY_TIMEOUT.max(control.timeout);
         let reply = match control
-            .call(async |client| {
+            .call_within(limit, async |client| {
                 client
                     .custom_command(line, &[Status::File, Status::RequestedFileActionOk])
                     .await
@@ -600,17 +623,15 @@ impl FtpFileSystem {
         machine_readable: bool,
     ) -> Result<Vec<String>> {
         if machine_readable {
-            let result = control.call(async |client| client.mlsd(None).await).await;
+            let result = control.listing(MLSD).await;
             return control.check(result, path);
         }
-        let argument = match self.list_all() {
+        let command = match self.list_all() {
             ListAll::Untested => return self.test_list_all(control, path).await,
-            ListAll::Supported => Some(LIST_ALL),
-            ListAll::Unsupported => None,
+            ListAll::Supported => LIST_ALL,
+            ListAll::Unsupported => LIST,
         };
-        let result = control
-            .call(async |client| client.list(argument).await)
-            .await;
+        let result = control.listing(command).await;
         control.check(result, path)
     }
 
@@ -618,9 +639,7 @@ impl FtpFileSystem {
     // asked with `-a`. Servers that take `-a` for a name refuse it or list nothing; for them the
     // plain listing follows and stays in use.
     async fn test_list_all(&self, control: &mut Control, path: &str) -> Result<Vec<String>> {
-        let result = control
-            .call(async |client| client.list(Some(LIST_ALL)).await)
-            .await;
+        let result = control.listing(LIST_ALL).await;
         let refused = match result {
             Ok(lines) if lists_entries(&lines) => {
                 self.set_list_all(ListAll::Supported);
@@ -632,7 +651,7 @@ impl FtpFileSystem {
             }
             Err(error) => return control.check(Err(error), path),
         };
-        let result = control.call(async |client| client.list(None).await).await;
+        let result = control.listing(LIST).await;
         let lines = control.check(result, path)?;
         if refused || lists_entries(&lines) {
             self.set_list_all(ListAll::Unsupported);
@@ -657,12 +676,17 @@ impl FtpFileSystem {
 
 // Returns the download and how many of its bytes to skip: a server that refuses to resume sends
 // the whole file, which costs as much as starting over.
-async fn retrieve(client: &mut Client, path: &str, offset: u64) -> Result<(Transfer, u64)> {
+async fn retrieve(
+    client: &mut Client,
+    path: &str,
+    offset: u64,
+    limit: Duration,
+) -> Result<(Transfer, u64)> {
     if offset > 0 {
         let start = usize::try_from(offset)
             .map_err(|_| Error::new(ErrorKind::Other, format!("{path}: offset")))?;
         let _ = client.resume_transfer(start).await;
-        match client.retr_as_stream(path).await {
+        match within(limit, client.retr_as_stream(path)).await {
             Err(FtpError::UnexpectedResponse(response)) if is_refusal(&response) => {}
             result => {
                 return result
@@ -671,8 +695,7 @@ async fn retrieve(client: &mut Client, path: &str, offset: u64) -> Result<(Trans
             }
         }
     }
-    let stream = client
-        .retr_as_stream(path)
+    let stream = within(limit, client.retr_as_stream(path))
         .await
         .map_err(|error| ftp_error(&error, path))?;
     Ok((stream, offset))
@@ -680,15 +703,16 @@ async fn retrieve(client: &mut Client, path: &str, offset: u64) -> Result<(Trans
 
 impl FtpFileSystem {
     async fn store(&self, client: &mut Client, path: &str, offset: u64) -> Result<Transfer> {
+        let limit = self.session.timeout();
         let result = if offset == 0 {
-            client.put_with_stream(path).await
+            within(limit, client.put_with_stream(path)).await
         } else if self.capabilities.rest_stream {
             let start = usize::try_from(offset)
                 .map_err(|_| Error::new(ErrorKind::Other, format!("{path}: offset")))?;
             let _ = client.resume_transfer(start).await;
-            client.put_with_stream(path).await
+            within(limit, client.put_with_stream(path)).await
         } else {
-            client.append_with_stream(path).await
+            within(limit, client.append_with_stream(path)).await
         };
         match result {
             // Only the rest of the file is at hand here, so the next attempt has to start over.
@@ -872,9 +896,10 @@ impl FileSystem for FtpFileSystem {
         let path = path.to_string();
         Box::pin(async move {
             let mut client = self.transfer_client().await?;
-            let (stream, skip) = retrieve(&mut client, &path, offset).await?;
-            let transfer =
-                FtpTransfer::new(client, stream, Arc::clone(&self.idle), path).skipping(skip);
+            let limit = self.session.timeout();
+            let (stream, skip) = retrieve(&mut client, &path, offset, limit).await?;
+            let transfer = FtpTransfer::new(client, stream, Arc::clone(&self.idle), path, limit)
+                .skipping(skip);
             Ok(Box::new(transfer) as Reader)
         })
     }
@@ -884,7 +909,8 @@ impl FileSystem for FtpFileSystem {
         Box::pin(async move {
             let mut client = self.transfer_client().await?;
             let stream = self.store(&mut client, &path, offset).await?;
-            let transfer = FtpTransfer::new(client, stream, Arc::clone(&self.idle), path);
+            let limit = self.session.timeout();
+            let transfer = FtpTransfer::new(client, stream, Arc::clone(&self.idle), path, limit);
             Ok(Box::new(transfer) as Writer)
         })
     }
@@ -1014,10 +1040,14 @@ impl FileSystem for FtpFileSystem {
                 .lock()
                 .map(|mut idle| idle.drain(..).collect())
                 .unwrap_or_default();
+            let limit = self.session.timeout();
             for mut client in idle {
-                let _ = client.quit().await;
+                let _ = within(limit, client.quit()).await;
             }
-            let _ = self.control.lock().await.client.quit().await;
+            let _ = within(limit, async {
+                self.control.lock().await.client.quit().await
+            })
+            .await;
         })
     }
 
@@ -1076,17 +1106,36 @@ impl Control {
     // example by a stopped search or a timeout, leaves the reply for the next command to read.
     async fn call<T>(
         &mut self,
-        command: impl AsyncFnOnce(&mut Client) -> std::result::Result<T, FtpError>,
-    ) -> std::result::Result<T, FtpError> {
+        command: impl AsyncFnOnce(&mut Client) -> FtpResult<T>,
+    ) -> FtpResult<T> {
+        self.call_within(self.timeout, command).await
+    }
+
+    async fn call_within<T>(
+        &mut self,
+        limit: Duration,
+        command: impl AsyncFnOnce(&mut Client) -> FtpResult<T>,
+    ) -> FtpResult<T> {
         self.pending = true;
-        let result = command(&mut self.client).await;
-        self.pending = false;
+        let result = within(limit, command(&mut self.client)).await;
+        self.pending = is_timeout(&result);
+        result
+    }
+
+    async fn listing(&mut self, command: &str) -> FtpResult<Vec<String>> {
+        let (limit, encoding) = (self.timeout, self.encoding);
+        self.pending = true;
+        let result = read_listing(&mut self.client, command, limit, encoding).await;
+        self.pending = is_timeout(&result);
         result
     }
 
     async fn responds(&mut self, limit: Duration) -> bool {
-        let noop = self.call(async |client| client.noop().await);
-        matches!(tokio::time::timeout(limit, noop).await, Ok(Ok(())))
+        matches!(
+            self.call_within(limit, async |client| client.noop().await)
+                .await,
+            Ok(())
+        )
     }
 
     fn check<T>(&mut self, result: std::result::Result<T, FtpError>, path: &str) -> Result<T> {
@@ -1121,6 +1170,7 @@ impl FtpTransfer {
         stream: Transfer,
         idle: Arc<StdMutex<Vec<Client>>>,
         path: String,
+        limit: Duration,
     ) -> Self {
         Self {
             state: TransferState::Open {
@@ -1130,6 +1180,7 @@ impl FtpTransfer {
             idle,
             path,
             skip: 0,
+            stall: Stall::new(limit),
         }
     }
 
@@ -1142,11 +1193,12 @@ impl FtpTransfer {
         if !matches!(self.state, TransferState::Open { .. }) {
             return;
         }
+        let limit = SLOW_REPLY_TIMEOUT.max(self.stall.limit);
         if let TransferState::Open { client, stream } =
             std::mem::replace(&mut self.state, TransferState::Done)
         {
             self.state = TransferState::Finishing(Box::pin(async move {
-                let result = stream.finish().await;
+                let result = within(limit, stream.finish()).await;
                 (client, result)
             }));
         }
@@ -1187,7 +1239,8 @@ impl AsyncRead for FtpTransfer {
         if let TransferState::Open { stream, .. } = &mut this.state {
             loop {
                 let before = buffer.filled().len();
-                ready!(Pin::new(&mut *stream).poll_read(context, buffer))?;
+                let polled = Pin::new(&mut *stream).poll_read(context, buffer);
+                ready!(this.stall.watch(polled, context, &this.path))?;
                 let read = buffer.filled().len() - before;
                 if read == 0 {
                     break;
@@ -1220,15 +1273,23 @@ impl AsyncWrite for FtpTransfer {
         context: &mut Context<'_>,
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        match &mut self.get_mut().state {
-            TransferState::Open { stream, .. } => Pin::new(stream).poll_write(context, data),
+        let this = self.get_mut();
+        match &mut this.state {
+            TransferState::Open { stream, .. } => {
+                let polled = Pin::new(stream).poll_write(context, data);
+                this.stall.watch(polled, context, &this.path)
+            }
             _ => Poll::Ready(Err(io::Error::from(io::ErrorKind::BrokenPipe))),
         }
     }
 
     fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match &mut self.get_mut().state {
-            TransferState::Open { stream, .. } => Pin::new(stream).poll_flush(context),
+        let this = self.get_mut();
+        match &mut this.state {
+            TransferState::Open { stream, .. } => {
+                let polled = Pin::new(stream).poll_flush(context);
+                this.stall.watch(polled, context, &this.path)
+            }
             _ => Poll::Ready(Ok(())),
         }
     }
@@ -1236,13 +1297,112 @@ impl AsyncWrite for FtpTransfer {
     fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         if let TransferState::Open { stream, .. } = &mut this.state {
-            ready!(Pin::new(stream).poll_flush(context))?;
+            let polled = Pin::new(stream).poll_flush(context);
+            ready!(this.stall.watch(polled, context, &this.path))?;
         }
         this.poll_finish(context)
     }
 }
 
+// Timeouts
+
+async fn within<T>(limit: Duration, operation: impl Future<Output = FtpResult<T>>) -> FtpResult<T> {
+    tokio::time::timeout(limit, operation)
+        .await
+        .unwrap_or_else(|_| {
+            Err(FtpError::ConnectionError(io::Error::from(
+                io::ErrorKind::TimedOut,
+            )))
+        })
+}
+
+fn is_timeout<T>(result: &FtpResult<T>) -> bool {
+    matches!(result, Err(FtpError::ConnectionError(error)) if error.kind() == io::ErrorKind::TimedOut)
+}
+
+// Only the time spent waiting for the server counts, so a slow but steady transfer goes on.
+impl Stall {
+    fn new(limit: Duration) -> Self {
+        Self {
+            limit,
+            timer: Box::pin(tokio::time::sleep(limit)),
+            waiting: false,
+        }
+    }
+
+    fn watch<T>(
+        &mut self,
+        polled: Poll<io::Result<T>>,
+        context: &mut Context<'_>,
+        path: &str,
+    ) -> Poll<io::Result<T>> {
+        if polled.is_ready() {
+            self.waiting = false;
+            return polled;
+        }
+        if !self.waiting {
+            self.waiting = true;
+            self.timer
+                .as_mut()
+                .reset(tokio::time::Instant::now() + self.limit);
+        }
+        match self.timer.as_mut().poll(context) {
+            Poll::Ready(()) => Poll::Ready(Err(io::Error::other(Error::new(
+                ErrorKind::ConnectionFailed,
+                format!("{path}: timed out"),
+            )))),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
 // Listings
+
+// Listings come over a data connection like files, so a server that stops sending, or never
+// stops, is caught the same way.
+async fn read_listing(
+    client: &mut Client,
+    command: &str,
+    limit: Duration,
+    encoding: FileNameEncoding,
+) -> FtpResult<Vec<String>> {
+    let opening = client.custom_data_command(command, &[Status::AboutToSend, Status::AlreadyOpen]);
+    let (_, mut stream) = within(limit, opening).await?;
+    let mut data = Vec::new();
+    let mut chunk = vec![0; LISTING_CHUNK];
+    loop {
+        let read = within(limit, async {
+            stream
+                .read(&mut chunk)
+                .await
+                .map_err(FtpError::ConnectionError)
+        })
+        .await?;
+        if read == 0 {
+            break;
+        }
+        if data.len() + read > MAX_LISTING {
+            return Err(FtpError::ConnectionError(io::Error::new(
+                io::ErrorKind::InvalidData,
+                ListingTooLarge,
+            )));
+        }
+        data.extend_from_slice(&chunk[..read]);
+    }
+    within(limit, stream.finish()).await?;
+    Ok(listing_lines(&data, encoding))
+}
+
+fn listing_lines(data: &[u8], encoding: FileNameEncoding) -> Vec<String> {
+    data.split(|byte| *byte == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .filter(|line| !line.is_empty())
+        .map(|line| match encoding {
+            FileNameEncoding::Utf8 => String::from_utf8_lossy(line).into_owned(),
+            FileNameEncoding::Windows1252 => decode_windows_1252(line),
+        })
+        .collect()
+}
 
 fn lists_entries(lines: &[String]) -> bool {
     lines.iter().any(|line| {
@@ -1415,6 +1575,23 @@ fn refuses_resume(response: &Response) -> bool {
             .is_ok_and(|text| text.to_ascii_lowercase().contains("restart"))
 }
 
+impl fmt::Display for ListingTooLarge {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the folder listing is larger than {} MiB",
+            MAX_LISTING / 1024 / 1024
+        )
+    }
+}
+
+impl std::error::Error for ListingTooLarge {}
+
+fn is_listing_too_large(error: &FtpError) -> bool {
+    matches!(error, FtpError::ConnectionError(source)
+        if source.get_ref().is_some_and(|inner| inner.is::<ListingTooLarge>()))
+}
+
 fn is_unencodable(error: &FtpError) -> bool {
     matches!(error, FtpError::ConnectionError(source) if source.kind() == io::ErrorKind::InvalidInput)
 }
@@ -1425,6 +1602,9 @@ fn ftp_error(error: &FtpError, path: &str) -> Error {
             ErrorKind::Other,
             format!("{path}: the name cannot be written in the file name encoding of this site"),
         );
+    }
+    if is_listing_too_large(error) {
+        return Error::new(ErrorKind::Other, format!("{path}: {ListingTooLarge}"));
     }
     match error {
         FtpError::ConnectionError(_) | FtpError::BadResponse => {
