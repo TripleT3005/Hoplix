@@ -379,6 +379,40 @@ fn copies_onto_themselves_are_refused_and_change_nothing() {
 }
 
 #[test]
+fn unreadable_folders_do_not_keep_the_rest_from_being_copied() {
+    let directory =
+        std::env::temp_dir().join(format!("hoplix-cli-unreadable-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let server = directory.join("server");
+    std::fs::create_dir_all(server.join("docs").join("locked")).expect("creating failed");
+    std::fs::write(server.join("docs").join("a.txt"), b"a").expect("writing failed");
+    let copy = directory.join("copy");
+    std::fs::create_dir_all(&copy).expect("creating failed");
+    let denied = Opened {
+        file_system: Arc::new(Mapped {
+            base: server,
+            denied: Some("/docs/locked"),
+        }),
+        path: "/docs".to_string(),
+        max_transfers: None,
+    };
+
+    let error = block_on(transfer(
+        &denied,
+        &local_target(&copy),
+        true,
+        &Options::default(),
+    ))
+    .expect_err("the locked folder was not reported");
+    assert!(error.contains("permission denied"), "{error}");
+    assert_eq!(
+        std::fs::read(copy.join("docs").join("a.txt")).expect("a.txt was not copied"),
+        b"a"
+    );
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
 fn resume_completes_smaller_files_and_keeps_larger_ones() {
     let directory = std::env::temp_dir().join(format!("hoplix-cli-resume-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);

@@ -14,6 +14,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - A transfer that failed or was retried before it started to write no longer takes the old content of an existing target file for a part of the copy. It could finish without an error and leave a damaged file.
 - The fixed answer *Resume if smaller* and `hoplix-cli --resume` no longer replace an existing file that is larger than the source or whose size is unknown. Hoplix asks instead, and `hoplix-cli` skips the file with a warning.
 - *Verify after transfer* no longer fails for files whose size the folder listing did not show or showed out of date, such as links on an FTP server or a log that grows, and *Retry* no longer fails the same way again. The copy is checked against what was actually copied, Hoplix asks the file itself for a size the listing lacks, and a retry uses the current size, so an upload to WebDAV of a file that grew meanwhile goes through.
+- A file or subfolder that cannot be read or written, for example for lack of permission, no longer stops a whole folder transfer, and *Retry* no longer gets stuck on it. Hoplix copies the other entries, then reports the transfer as failed with the entries concerned, and *Retry* tries only those again, also after a restart. `hoplix-cli get -r`, `put -r` and `cp -r` copy the rest as well and then fail naming them.
 
 ### Deutsch
 
@@ -23,6 +24,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Eine Übertragung, die fehlschlug oder wiederholt wurde, bevor sie zu schreiben begann, hält den alten Inhalt einer vorhandenen Zieldatei nicht mehr für einen Teil der Kopie. Sie konnte ohne Fehler enden und eine beschädigte Datei hinterlassen.
 - Die feste Antwort *Fortsetzen, wenn kleiner* und `hoplix-cli --resume` ersetzen keine vorhandene Datei mehr, die größer als die Quelle ist oder deren Größe unbekannt ist. Hoplix fragt stattdessen nach, `hoplix-cli` überspringt die Datei mit einer Warnung.
 - *Nach der Übertragung prüfen* schlägt nicht mehr bei Dateien fehl, deren Größe die Ordnerliste nicht oder veraltet zeigte, etwa Links auf einem FTP-Server oder eine wachsende Logdatei, und *Wiederholen* scheitert nicht mehr auf dieselbe Weise. Die Kopie wird mit dem verglichen, was tatsächlich kopiert wurde, eine in der Liste fehlende Größe fragt Hoplix bei der Datei selbst ab, und ein neuer Versuch nutzt die aktuelle Größe, sodass ein Upload zu WebDAV einer inzwischen gewachsenen Datei durchgeht.
+- Eine Datei oder ein Unterordner, die sich nicht lesen oder schreiben lassen, etwa mangels Rechten, halten nicht mehr eine ganze Ordnerübertragung auf, und *Wiederholen* bleibt nicht mehr daran hängen. Hoplix kopiert die übrigen Einträge, meldet die Übertragung danach mit den betroffenen Einträgen als fehlgeschlagen, und *Wiederholen* versucht nur diese noch einmal, auch nach einem Neustart. `hoplix-cli get -r`, `put -r` und `cp -r` kopieren ebenfalls den Rest und schlagen danach mit diesen Einträgen fehl.
 
 ## [0.8.0] - 2026-12-07
 
