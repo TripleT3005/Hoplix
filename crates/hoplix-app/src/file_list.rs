@@ -1,4 +1,4 @@
-use hoplix_core::{Bookmark, Bookmarks, Entry, NameFilter};
+use hoplix_core::{BOOKMARKS_FILE, Bookmark, Bookmarks, Entry, NameFilter};
 use iced::widget::operation::{self, RelativeOffset};
 use iced::{Subscription, Task, event, mouse};
 
@@ -322,6 +322,9 @@ impl Hoplix {
     fn save_bookmarks(&mut self, scope: &BookmarkScope) {
         match scope {
             BookmarkScope::Local => {
+                if self.refuse_unreadable(BOOKMARKS_FILE) {
+                    return;
+                }
                 let Some(directory) = &self.config_dir else {
                     return;
                 };

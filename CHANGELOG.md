@@ -4,6 +4,20 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Fixed
+
+- If `bookmarks.conf` could not be read at startup, bookmarking or editing the bookmarks of a local folder replaced the file with only the new bookmarks. Like the other lists, the file now stays untouched until the next start, and Hoplix says so.
+
+### Deutsch
+
+#### Behoben
+
+- Konnte `bookmarks.conf` beim Start nicht gelesen werden, ersetzte ein neues oder bearbeitetes Lesezeichen eines lokalen Ordners die Datei durch die neuen Lesezeichen. Wie die anderen Listen bleibt die Datei jetzt bis zum nächsten Start unverändert, und Hoplix weist darauf hin.
+
 ## [0.8.0] - 2026-12-07
 
 ### English

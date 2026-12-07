@@ -1,4 +1,4 @@
-use hoplix_core::{Bookmarks, SiteExport, SiteList};
+use hoplix_core::{BOOKMARKS_FILE, Bookmarks, SiteExport, SiteList};
 use iced::keyboard::key::Named;
 
 use super::*;
@@ -358,6 +358,23 @@ fn bookmarks_are_added_opened_edited_and_kept() {
     assert_eq!(stored.items.len(), 1);
     assert_eq!(stored.items[0].name, "Documents");
     assert_eq!(stored.items[0].path, docs);
+}
+
+#[test]
+fn unreadable_bookmarks_are_not_overwritten() {
+    let stored = b"bookmark = Caf\xe9\nbookmark.path = /srv\n".to_vec();
+    let mut harness = Harness::start("bookmarks-unreadable", Layout::Modern, |root| {
+        write_files(&root.data(), &["docs/inner.txt"]);
+        fs::write(root.config().join(BOOKMARKS_FILE), &stored).expect("writing failed");
+    });
+    assert!(harness.app.bookmarks.is_empty());
+    harness.double_click(&folder("docs"));
+    harness.shortcut("b", Modifiers::CTRL);
+    assert!(harness.contains("were not saved because “bookmarks.conf” could not be read"));
+    assert_eq!(
+        fs::read(harness.root.config().join(BOOKMARKS_FILE)).expect("readable"),
+        stored
+    );
 }
 
 #[test]
