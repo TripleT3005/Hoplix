@@ -4,6 +4,20 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
+## [Unreleased]
+
+### English
+
+#### Fixed
+
+- Copying a file onto itself no longer empties it. This happened when the target folder was the source folder written differently (with a separator at the end, or with `/` instead of `\` or in another case on Windows), reached through a link or opened over a second connection to the same server, and with `hoplix-cli cp file .`, `get`, `put` and `watch` into the watched folder. Such a copy now stops with *Source and target are the same file*. `hoplix-cli` refuses it before copying, and also a folder copied into itself.
+
+### Deutsch
+
+#### Behoben
+
+- Eine Datei auf sich selbst zu kopieren leert sie nicht mehr. Das passierte, wenn der Zielordner der Quellordner in anderer Schreibweise war (mit Trenner am Ende oder unter Windows mit `/` statt `\` oder in anderer Groß- und Kleinschreibung), über eine Verknüpfung erreicht oder über eine zweite Verbindung zum selben Server geöffnet wurde, sowie bei `hoplix-cli cp datei .`, `get`, `put` und `watch` in den beobachteten Ordner. Eine solche Kopie bricht jetzt mit *Quelle und Ziel sind dieselbe Datei* ab. `hoplix-cli` lehnt sie schon vor dem Kopieren ab, ebenso einen Ordner, der in sich selbst kopiert werden soll.
+
 ## [0.8.0] - 2026-12-07
 
 ### English

@@ -88,6 +88,11 @@ impl FileSystem for TestFileSystem {
         self.remote
     }
 
+    fn url(&self, path: &str) -> Option<String> {
+        self.remote
+            .then(|| format!("sftp://demo@files.example.test/{}", path.replace('\\', "/")))
+    }
+
     fn home(&self) -> BoxFuture<'_, Result<String>> {
         LocalFileSystem.home()
     }
@@ -406,6 +411,99 @@ async fn conflict_policies_apply() {
         "{}",
         done.target_path
     );
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_onto_their_source_fail_and_leave_it_intact() {
+    let directory = temporary_directory("transfer", "onto-itself");
+    let folder = directory.join("folder");
+    std::fs::create_dir_all(&folder).expect("creating failed");
+    let source = folder.join("data.txt");
+    std::fs::write(&source, b"0123456789").expect("writing failed");
+    let linked = directory.join("linked");
+    crate::test_support::link_folder(&folder, &linked);
+    let queue = TransferQueue::default();
+    let mut events = start(&queue);
+
+    let mut folders = vec![
+        text(&folder),
+        format!("{}{}", text(&folder), std::path::MAIN_SEPARATOR),
+        text(&linked),
+    ];
+    if cfg!(windows) {
+        folders.push(text(&folder).to_uppercase().replace('\\', "/"));
+    }
+    for policy in [
+        ConflictPolicy::Ask,
+        ConflictPolicy::Overwrite,
+        ConflictPolicy::Resume,
+    ] {
+        for folder in &folders {
+            let id = queue.add_with_policy(
+                TransferRequest {
+                    source: local(),
+                    source_path: text(&source),
+                    target: local(),
+                    target_directory: folder.clone(),
+                    target_name: None,
+                },
+                policy,
+            );
+            let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+            assert!(
+                matches!(&done.status, JobStatus::Failed(error) if error.kind() == ErrorKind::SameFile),
+                "{policy:?} into {folder}: {:?}",
+                done.status
+            );
+            assert_eq!(
+                std::fs::read(&source).expect("reading failed"),
+                b"0123456789"
+            );
+        }
+    }
+
+    let first: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+        remote: true,
+        ..TestFileSystem::default()
+    });
+    let second: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+        remote: true,
+        ..TestFileSystem::default()
+    });
+    let id = queue.add_with_policy(
+        request(first, &source, second, &folder),
+        ConflictPolicy::Overwrite,
+    );
+    let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    assert!(
+        matches!(&done.status, JobStatus::Failed(error) if error.kind() == ErrorKind::SameFile),
+        "{:?}",
+        done.status
+    );
+    assert_eq!(
+        std::fs::read(&source).expect("reading failed"),
+        b"0123456789"
+    );
+
+    for (policy, skipped) in [(ConflictPolicy::Skip, 1), (ConflictPolicy::Rename, 0)] {
+        let id = queue.add_with_policy(request(local(), &source, local(), &folder), policy);
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert_eq!(done.status, JobStatus::Completed, "{policy:?}");
+        assert_eq!(done.skipped, skipped, "{policy:?}");
+    }
+    assert_eq!(
+        std::fs::read(&source).expect("reading failed"),
+        b"0123456789"
+    );
+    assert_eq!(
+        std::fs::read(folder.join("data (1).txt")).expect("the copy is missing"),
+        b"0123456789"
+    );
+    LocalFileSystem
+        .remove_file(&text(&linked))
+        .await
+        .expect("removing the link failed");
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 

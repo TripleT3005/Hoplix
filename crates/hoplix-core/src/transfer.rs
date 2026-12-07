@@ -9,7 +9,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use crate::rate::RateLimiter;
 use crate::{
     ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, can_resume, fallback_name,
-    is_safe_name, shown_child, verify_copy,
+    is_safe_name, is_same_file, shown_child, verify_copy,
 };
 
 // Constants
@@ -1340,6 +1340,11 @@ impl TransferQueue {
             policy,
             ConflictPolicy::Ask | ConflictPolicy::Overwrite | ConflictPolicy::Resume
         );
+        // Writing the copy would empty the source before it is read.
+        if replaces && is_same_file(request.source.as_ref(), file.source, file_system, target).await
+        {
+            return Err(Error::new(ErrorKind::SameFile, target));
+        }
         let existing_name = match case_check {
             CaseCheck::Clash => Some(
                 self.existing_name(id, file_system, target, file.levels + case_folders)
