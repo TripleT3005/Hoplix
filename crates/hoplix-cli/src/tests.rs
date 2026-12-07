@@ -322,7 +322,7 @@ fn a_missing_target_keeps_the_abilities_of_its_file_system() {
         delete_extra: false,
     }
     .for_endpoints(&local, &missing);
-    assert_eq!(options.target_ignores_modified(), None);
+    assert!(options.targets_ignoring_modified().is_empty());
     assert!(missing.file_system.can_set_modified());
     assert_eq!(
         missing.file_system.check_name("a:b").is_ok(),

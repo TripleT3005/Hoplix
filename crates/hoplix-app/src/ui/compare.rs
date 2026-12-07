@@ -258,7 +258,7 @@ pub fn sync_body<'a>(app: &'a Hoplix, dialog: &'a SyncDialog) -> Element<'a, Mes
         return body.push(text(strings.get("sync.loading")).size(13)).into();
     };
     let options = dialog.options();
-    if let Some(side) = options.target_ignores_modified() {
+    for side in options.targets_ignoring_modified() {
         let name = match side {
             Side::Left => &dialog.left_title,
             Side::Right => &dialog.right_title,

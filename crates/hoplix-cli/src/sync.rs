@@ -146,7 +146,7 @@ pub(crate) async fn synchronise(
         delete_extra: options.delete,
     }
     .for_endpoints(&left, &right);
-    if sync_options.target_ignores_modified().is_some() {
+    if !sync_options.targets_ignoring_modified().is_empty() {
         eprintln!("{}", times_note(&right));
     }
     let plan = hoplix_core::plan(&left, &right, &sync_options)

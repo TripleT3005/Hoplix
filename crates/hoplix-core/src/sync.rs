@@ -724,8 +724,8 @@ impl SyncSummary {
 impl SyncOptions {
     #[must_use]
     pub fn with_modified_support(mut self, left: bool, right: bool) -> Self {
-        let left = left || self.direction != SyncDirection::RightToLeft;
-        let right = right || self.direction != SyncDirection::LeftToRight;
+        let left = left || self.direction == SyncDirection::LeftToRight;
+        let right = right || self.direction == SyncDirection::RightToLeft;
         self.compare = self.compare.with_modified_support(left, right);
         self
     }
@@ -738,13 +738,17 @@ impl SyncOptions {
         )
     }
 
-    pub fn target_ignores_modified(&self) -> Option<Side> {
-        match self.direction {
-            SyncDirection::LeftToRight => Some(Side::Right),
-            SyncDirection::RightToLeft => Some(Side::Left),
-            SyncDirection::Both => None,
-        }
-        .filter(|side| self.compare.ignores_modified(*side))
+    pub fn targets_ignoring_modified(&self) -> Vec<Side> {
+        let targets: &[Side] = match self.direction {
+            SyncDirection::LeftToRight => &[Side::Right],
+            SyncDirection::RightToLeft => &[Side::Left],
+            SyncDirection::Both => &[Side::Left, Side::Right],
+        };
+        targets
+            .iter()
+            .copied()
+            .filter(|side| self.compare.ignores_modified(*side))
+            .collect()
     }
 }
 
