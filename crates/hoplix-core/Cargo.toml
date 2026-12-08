@@ -9,10 +9,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
+russh = { version = "0.66", default-features = false, features = ["ring", "rsa", "flate2"] }
 russh-sftp = "4"
 jiff = { version = "1", default-features = false, features = ["std"] }
-quick-xml = "0.41"
+quick-xml = "0.42"
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
