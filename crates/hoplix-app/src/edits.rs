@@ -9,9 +9,9 @@ use hoplix_core::{
     TransferRequest, is_windows_reserved,
 };
 use iced::futures::channel::oneshot;
-use iced::{Subscription, Task};
+use iced::{Subscription, Task, window};
 
-use crate::app::{Hoplix, Message, TabId};
+use crate::app::{Dialog, Hoplix, Message, TabId};
 use crate::opener;
 use crate::transfers::{Direction, TransferTarget};
 
@@ -73,6 +73,13 @@ pub enum EditMessage {
     Opened(Result<(), Error>),
     EditorEdited(String),
     UploadAutomaticallyToggled(bool),
+    CloseAnyway,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closing {
+    Window(window::Id),
+    Tab(TabId),
 }
 
 // Change detection
@@ -364,6 +371,12 @@ impl Hoplix {
                 self.settings.upload_changes_automatically = value;
                 self.save_settings();
             }
+            EditMessage::CloseAnyway => {
+                if let Some(Dialog::PendingEdits { closing, .. }) = &self.dialog {
+                    let closing = *closing;
+                    return self.finish_closing(closing);
+                }
+            }
         }
         Task::none()
     }
@@ -562,7 +575,10 @@ impl Hoplix {
                         .format("edit.download_failed", &[("name", &file.name)]),
                 );
             }
-            EditState::Uploading if completed => file.state = EditState::Watching,
+            EditState::Uploading if completed => {
+                file.state = EditState::Watching;
+                return self.continue_closing();
+            }
             EditState::Uploading => {
                 file.state = EditState::Changed;
                 let name = file.name.clone();
@@ -570,6 +586,7 @@ impl Hoplix {
                     self.strings
                         .format("edit.upload_failed", &[("name", &name)]),
                 );
+                return self.continue_closing();
             }
             EditState::Watching | EditState::Changed => {}
         }
@@ -599,6 +616,126 @@ impl Hoplix {
         self.stop_edits(|_| true);
         if let Some(root) = self.edits.root.take() {
             let _ = fs::remove_dir_all(root);
+        }
+    }
+
+    // Closing
+
+    pub(crate) fn unsent_edits(&self, closing: Closing) -> impl Iterator<Item = &EditedFile> {
+        self.edits.files.iter().filter(move |file| {
+            closing.covers(file) && matches!(file.state, EditState::Changed | EditState::Uploading)
+        })
+    }
+
+    pub(crate) fn request_close(&mut self, closing: Closing) -> Task<Message> {
+        // A copy saved since the last check would otherwise be dropped unasked.
+        self.poll_edits();
+        if self.unsent_edits(closing).next().is_none() {
+            return self.close(closing);
+        }
+        let previous = match self.dialog.take() {
+            Some(Dialog::PendingEdits {
+                closing: asked,
+                waiting,
+                previous,
+            }) if asked == closing => {
+                self.dialog = Some(Dialog::PendingEdits {
+                    closing,
+                    waiting,
+                    previous,
+                });
+                return Task::none();
+            }
+            Some(Dialog::PendingEdits { previous, .. }) => previous,
+            other => other.map(Box::new),
+        };
+        // Uploads that already run only need to finish.
+        let waiting = self
+            .unsent_edits(closing)
+            .all(|file| file.state == EditState::Uploading);
+        self.dialog = Some(Dialog::PendingEdits {
+            closing,
+            waiting,
+            previous,
+        });
+        self.menu = None;
+        self.palette = None;
+        Task::none()
+    }
+
+    pub(crate) fn upload_and_close(&mut self) -> Task<Message> {
+        let Some(Dialog::PendingEdits {
+            closing, waiting, ..
+        }) = &mut self.dialog
+        else {
+            return Task::none();
+        };
+        *waiting = true;
+        let closing = *closing;
+        let changed: Vec<EditId> = self
+            .unsent_edits(closing)
+            .filter(|file| file.state == EditState::Changed)
+            .map(|file| file.id)
+            .collect();
+        for id in changed {
+            self.upload_edit(id);
+        }
+        self.continue_closing()
+    }
+
+    fn continue_closing(&mut self) -> Task<Message> {
+        let Some(Dialog::PendingEdits {
+            closing,
+            waiting: true,
+            ..
+        }) = &self.dialog
+        else {
+            return Task::none();
+        };
+        let closing = *closing;
+        if self
+            .unsent_edits(closing)
+            .any(|file| file.state == EditState::Uploading)
+        {
+            return Task::none();
+        }
+        if self.unsent_edits(closing).next().is_some() {
+            // An upload failed: the question comes back, and the notice tells which file.
+            if let Some(Dialog::PendingEdits { waiting, .. }) = &mut self.dialog {
+                *waiting = false;
+            }
+            return Task::none();
+        }
+        self.finish_closing(closing)
+    }
+
+    pub(crate) fn dismiss_pending_edits(&mut self) -> bool {
+        let Some(Dialog::PendingEdits { previous, .. }) = &mut self.dialog else {
+            return false;
+        };
+        let previous = previous.take();
+        self.dialog = previous.map(|dialog| *dialog);
+        true
+    }
+
+    fn finish_closing(&mut self, closing: Closing) -> Task<Message> {
+        self.dismiss_pending_edits();
+        self.close(closing)
+    }
+
+    fn close(&mut self, closing: Closing) -> Task<Message> {
+        match closing {
+            Closing::Window(id) => self.close_window(id),
+            Closing::Tab(id) => self.close_tab(id),
+        }
+    }
+}
+
+impl Closing {
+    fn covers(self, file: &EditedFile) -> bool {
+        match self {
+            Self::Window(_) => true,
+            Self::Tab(tab) => file.tab == tab,
         }
     }
 }

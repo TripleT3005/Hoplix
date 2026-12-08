@@ -44,7 +44,7 @@ impl Hoplix {
         })
     }
 
-    pub(super) fn close_tab(&mut self, id: TabId) -> Task<Message> {
+    pub(crate) fn close_tab(&mut self, id: TabId) -> Task<Message> {
         let Some((pane, index)) = self.locate(id) else {
             return Task::none();
         };

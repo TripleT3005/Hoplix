@@ -34,6 +34,7 @@ impl Hoplix {
                 return self.start_search(&search);
             }
             Dialog::Properties(_) => return self.confirm_properties(),
+            Dialog::PendingEdits { .. } => return self.upload_and_close(),
             Dialog::FolderChooser(chooser) => return self.confirm_folder_chooser(&chooser),
             Dialog::KeyGen(_) | Dialog::CopyId(_) => return self.confirm_key_dialog(),
             Dialog::Bookmarks(bookmarks) => {
