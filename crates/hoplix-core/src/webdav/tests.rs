@@ -982,6 +982,150 @@ async fn dropped_writers_abort_the_upload() {
     );
 }
 
+// A source of unknown size, such as a link in an FTP listing, that sends a part of the file and
+// then waits for more.
+#[derive(Debug, Default)]
+struct WaitingSource {
+    waiting: Arc<tokio::sync::Notify>,
+}
+
+struct PartThenWait {
+    part: Option<Vec<u8>>,
+    waiting: Arc<tokio::sync::Notify>,
+}
+
+impl tokio::io::AsyncRead for PartThenWait {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        _context: &mut std::task::Context<'_>,
+        buffer: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if let Some(part) = self.part.take() {
+            buffer.put_slice(&part);
+            return std::task::Poll::Ready(Ok(()));
+        }
+        self.waiting.notify_one();
+        std::task::Poll::Pending
+    }
+}
+
+fn refused<T: Send + 'static>(path: &str) -> BoxFuture<'static, Result<T>> {
+    let error = Error::new(ErrorKind::Unsupported, path);
+    Box::pin(async move { Err(error) })
+}
+
+impl FileSystem for WaitingSource {
+    fn home(&self) -> BoxFuture<'_, Result<String>> {
+        Box::pin(async { Ok("/".to_string()) })
+    }
+
+    fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
+        refused(path)
+    }
+
+    fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
+        let entry = Entry {
+            name: self.file_name(path).to_string(),
+            kind: EntryKind::File,
+            size: None,
+            modified: None,
+            is_link: false,
+            permissions: None,
+            owner: None,
+        };
+        Box::pin(async move { Ok(entry) })
+    }
+
+    fn create_directory(&self, path: &str) -> BoxFuture<'_, Result<()>> {
+        refused(path)
+    }
+
+    fn remove_file(&self, path: &str) -> BoxFuture<'_, Result<()>> {
+        refused(path)
+    }
+
+    fn remove_directory(&self, path: &str) -> BoxFuture<'_, Result<()>> {
+        refused(path)
+    }
+
+    fn rename(&self, from: &str, _to: &str) -> BoxFuture<'_, Result<()>> {
+        refused(from)
+    }
+
+    fn open_read(&self, _path: &str, _offset: u64) -> BoxFuture<'_, Result<Reader>> {
+        let reader: Reader = Box::new(PartThenWait {
+            part: Some(vec![7; 1000]),
+            waiting: Arc::clone(&self.waiting),
+        });
+        Box::pin(async move { Ok(reader) })
+    }
+
+    fn open_write(&self, path: &str, _offset: u64) -> BoxFuture<'_, Result<Writer>> {
+        refused(path)
+    }
+
+    fn join(&self, base: &str, name: &str) -> String {
+        posix_path::join(base, name)
+    }
+
+    fn parent(&self, path: &str) -> Option<String> {
+        posix_path::parent(path)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paused_and_cancelled_uploads_of_unknown_size_store_nothing() {
+    use crate::{JobId, JobStatus, TransferEvent, TransferQueue, TransferRequest};
+
+    let server = mock(
+        |request| match (request.method.as_str(), request.target.as_str()) {
+            ("PROPFIND", "/link.bin") => reply("404 Not Found", "", ""),
+            ("PUT", _) if request.early => Vec::new(),
+            ("PUT", _) => reply("201 Created", "", ""),
+            _ => root("/"),
+        },
+    )
+    .await;
+    let target: Arc<dyn FileSystem> = Arc::new(connect_to(&server, "/").await.expect("connected"));
+    let queue = TransferQueue::default();
+    let mut events = queue.subscribe();
+    tokio::spawn(queue.clone().drive());
+    let stops: [fn(&TransferQueue, JobId); 2] = [TransferQueue::pause, TransferQueue::cancel];
+    for stop in stops {
+        let source = Arc::new(WaitingSource::default());
+        let id = queue.add(TransferRequest {
+            source: Arc::clone(&source) as Arc<dyn FileSystem>,
+            source_path: "/link.bin".to_string(),
+            target: Arc::clone(&target),
+            target_directory: "/".to_string(),
+            target_name: None,
+        });
+        tokio::time::timeout(Duration::from_secs(20), source.waiting.notified())
+            .await
+            .expect("the upload did not start");
+        stop(&queue, id);
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while let Some(event) = events.recv().await {
+                if let TransferEvent::Updated(snapshot) = event
+                    && snapshot.id == id
+                    && matches!(snapshot.status, JobStatus::Paused | JobStatus::Cancelled)
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the upload did not stop");
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !server
+            .requests()
+            .iter()
+            .any(|request| request.method == "PUT")
+    );
+}
+
 async fn vanishing_server() -> Mock {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind failed");
     let address = listener.local_addr().expect("no address");
