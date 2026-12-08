@@ -368,6 +368,40 @@ fn encrypted_exports_carry_passwords_and_check_the_password() {
     assert!(!wiki.save_secrets);
 }
 
+#[test]
+fn imported_paths_to_network_shares_and_devices_are_removed() {
+    let mut harness = with_sites("import-paths", Layout::Modern, vec![site("Mail", HOST)]);
+    let mut shared = site("Shared", HOST);
+    shared.local_path = r"\\files.example.test\share".to_string();
+    shared.key_path = "/dev/zero".to_string();
+    let mut list = SiteList::default();
+    list.upsert(shared);
+    let export = hoplix_core::SiteExport {
+        list,
+        secrets: std::collections::BTreeMap::new(),
+    };
+    let file = harness.root.data().join("shared.hoplix-sites");
+    fs::write(&file, export.to_plain_text()).expect("writing failed");
+
+    harness.click("Sites");
+    harness.click("Import…");
+    fill_id(&mut harness, PATH_INPUT, &text_of(&file));
+    confirm_dialog(&mut harness, "Import");
+    assert!(harness.app.dialog.is_none());
+    assert!(harness.contains("1 site(s) and 0 password(s) imported"));
+    assert!(
+        harness.contains("a device or a parent folder (2) were removed from the imported sites")
+    );
+    let copy = stored(&harness)
+        .sites
+        .into_iter()
+        .find(|candidate| candidate.name == "Shared")
+        .expect("Shared was not imported");
+    assert_eq!(copy.local_path, "");
+    assert_eq!(copy.key_path, "");
+    assert_eq!(copy.host, HOST);
+}
+
 // Tree buttons
 
 const TREE_RIGHT: f32 = 12.0 + 320.0;

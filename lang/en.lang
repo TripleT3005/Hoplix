@@ -336,6 +336,7 @@ sites.import.encrypted = The file is encrypted. Enter the password that was used
 sites.import.confirm = Import
 sites.import.done = {count} site(s) and {passwords} password(s) imported into “{folder}”.
 sites.import.skipped = Sites in the file that use S3 ({count}) were not imported because Hoplix no longer supports S3.
+sites.import.paths_removed = Local folders and key files that point to a network share, a device or a parent folder ({count}) were removed from the imported sites.
 connect.save_as_site = Save as site
 connect.save_password = Save password
 connect.save_passphrase = Save passphrase
