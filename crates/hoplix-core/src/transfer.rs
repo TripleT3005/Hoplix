@@ -1384,6 +1384,9 @@ impl TransferQueue {
                     });
                 }
                 Ok(Outcome::Interrupted(signal)) => return Ok(FileOutcome::Interrupted(signal)),
+                // A side that cannot continue the file after all, such as an FTP server that
+                // refuses `REST` for uploads, gets the whole file.
+                Err(error) if error.kind() == ErrorKind::Unsupported && offset > 0 => offset = 0,
                 Err(error) if is_retryable(&error) && attempt < self.state().retry.attempts => {
                     attempt += 1;
                     let delay = self.state().retry.delay_before(attempt);
@@ -1398,9 +1401,13 @@ impl TransferQueue {
                         }
                     }
                     size = current_size(request, source, size).await;
-                    offset = if !opened {
+                    // The target can stop resuming during the job, such as an FTP server that
+                    // refused `REST` for another upload meanwhile.
+                    offset = if !can_resume(request.source.as_ref(), request.target.as_ref()) {
+                        0
+                    } else if !opened {
                         offset
-                    } else if resumable {
+                    } else {
                         match request.target.metadata(&path).await {
                             Ok(entry) => {
                                 let existing = entry.size.unwrap_or(0);
@@ -1409,8 +1416,6 @@ impl TransferQueue {
                             Err(error) if error.kind() == ErrorKind::NotFound => 0,
                             Err(_) => offset,
                         }
-                    } else {
-                        0
                     };
                 }
                 Err(error) => return Err(error),

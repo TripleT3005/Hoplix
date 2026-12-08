@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -27,6 +27,8 @@ struct TestFileSystem {
     wrong_hashes: Mutex<u32>,
     write_offsets: Mutex<Vec<u64>>,
     no_append: bool,
+    refuses_resume: bool,
+    resume_refused: AtomicBool,
     announced: Mutex<Vec<(u64, Option<SystemTime>)>>,
     stall: Option<&'static str>,
     stalled: Notify,
@@ -247,6 +249,12 @@ impl FileSystem for TestFileSystem {
         if let Ok(mut offsets) = self.write_offsets.lock() {
             offsets.push(offset);
         }
+        // Like an FTP server that refuses `REST` for uploads and from then on offers no resuming.
+        if self.refuses_resume && offset > 0 {
+            self.resume_refused.store(true, Ordering::SeqCst);
+            let error = Error::new(ErrorKind::Unsupported, path);
+            return Box::pin(async move { Err(error) });
+        }
         LocalFileSystem.open_write(path, offset)
     }
 
@@ -272,7 +280,7 @@ impl FileSystem for TestFileSystem {
     }
 
     fn can_append(&self) -> bool {
-        !self.no_append
+        !self.no_append && !self.resume_refused.load(Ordering::SeqCst)
     }
 
     fn checksum_algorithms(&self) -> BoxFuture<'_, Vec<crate::HashAlgorithm>> {
@@ -733,6 +741,69 @@ async fn resume_skips_equal_files_where_appending_is_impossible() {
         assert_eq!(std::fs::read(&existing).expect("reading failed"), after);
     }
     assert_eq!(*server.write_offsets.lock().expect("poisoned"), [0]);
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_start_over_where_the_server_refuses_to_resume_them() {
+    let directory = temporary_directory("transfer", "resume-refused");
+    let source = directory.join("data.bin");
+    std::fs::write(&source, content(1000)).expect("writing failed");
+    let target = directory.join("target");
+    std::fs::create_dir_all(&target).expect("creating failed");
+    let existing = target.join("data.bin");
+    std::fs::write(&existing, &content(1000)[..400]).expect("writing failed");
+    let server = Arc::new(TestFileSystem {
+        refuses_resume: true,
+        ..TestFileSystem::default()
+    });
+    let queue = TransferQueue::default();
+    let mut events = start(&queue);
+    let id = queue.add_with_policy(
+        request(local(), &source, server.clone(), &target),
+        ConflictPolicy::Resume,
+    );
+    let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(done.existing_bytes, 0);
+    assert_eq!(
+        std::fs::read(&existing).expect("reading failed"),
+        content(1000)
+    );
+    assert_eq!(*server.write_offsets.lock().expect("poisoned"), [400, 0]);
+    assert!(!server.can_append());
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retries_start_over_once_the_server_no_longer_resumes_uploads() {
+    let directory = temporary_directory("transfer", "resume-lost");
+    let source = directory.join("data.bin");
+    std::fs::write(&source, content(100 * 1024)).expect("writing failed");
+    let target = directory.join("target");
+    std::fs::create_dir_all(&target).expect("creating failed");
+    let flaky: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+        failures: AtomicU32::new(1),
+        fail_after: 30 * 1024,
+        ..TestFileSystem::default()
+    });
+    let server = Arc::new(TestFileSystem {
+        refuses_resume: true,
+        ..TestFileSystem::default()
+    });
+    let queue = TransferQueue::default();
+    let mut events = start(&queue);
+    let id = queue.add(request(flaky, &source, server.clone(), &target));
+    wait_for_status(&mut events, id, |status| *status == JobStatus::Retrying(1)).await;
+    // Another upload found meanwhile that the server refuses `REST`.
+    server.resume_refused.store(true, Ordering::SeqCst);
+    let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(
+        std::fs::read(target.join("data.bin")).expect("reading failed"),
+        content(100 * 1024)
+    );
+    assert_eq!(*server.write_offsets.lock().expect("poisoned"), [0, 0]);
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
