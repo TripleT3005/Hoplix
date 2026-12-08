@@ -14,6 +14,7 @@ use crate::{Error, ErrorKind, Result, SETTINGS_FILE, key_value, remove_if_presen
 const SITE_PREFIX: &str = "site/";
 const PROXY_PREFIX: &str = "proxy/";
 const JUMP_PREFIX: &str = "jump/";
+const MOVE_ATTEMPTS: usize = 3;
 /// The setting in which the app remembers that a portable copy keeps its passwords in the keyring.
 pub const PORTABLE_KEYRING_SETTING: &str = "portable_keyring";
 
@@ -211,20 +212,31 @@ pub async fn create_vault_from_keyring(
     })
 }
 
-pub async fn move_to_keyring(vault: Vault, keyring: &Keyring) -> Result<Moved<()>> {
-    let names = vault.names();
-    for name in &names {
-        if let Some(secret) = vault.get(name)? {
-            keyring.set(name, &secret).await?;
+/// Copies all secrets of the vault into the keyring and removes the vault. Secrets that another
+/// program or window saves meanwhile are moved as well; if the vault is already gone, whoever
+/// removed it has moved the secrets.
+pub async fn move_to_keyring(mut vault: Vault, keyring: &Keyring) -> Result<Moved<()>> {
+    for _ in 0..MOVE_ATTEMPTS {
+        if vault.reload()? {
+            for name in vault.names() {
+                if let Some(secret) = vault.get(&name)? {
+                    keyring.set(&name, &secret).await?;
+                }
+            }
+        }
+        if vault.remove_if_unchanged()? {
+            return Ok(Moved {
+                target: (),
+                leftovers: Vec::new(),
+                missing: Vec::new(),
+                unreadable: Vec::new(),
+            });
         }
     }
-    vault.destroy()?;
-    Ok(Moved {
-        target: (),
-        leftovers: Vec::new(),
-        missing: Vec::new(),
-        unreadable: Vec::new(),
-    })
+    Err(Error::new(
+        ErrorKind::Other,
+        "the saved passwords kept changing while they were moved",
+    ))
 }
 
 #[cfg(test)]
@@ -400,6 +412,40 @@ mod tests {
             .expect("created");
         assert_eq!(moved.target.names(), ["site/a"]);
         assert!(Vault::exists(&directory));
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test]
+    async fn moving_to_the_keyring_takes_secrets_saved_meanwhile() {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-move-meanwhile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("creating failed");
+        let keyring = Keyring::in_memory();
+        let master = test_password();
+        let first_secret = test_password();
+        let second_secret = test_password();
+        let mut vault = Vault::create_with_iterations(&directory, &master, 1_000).expect("created");
+        vault.set("site/a", &first_secret).expect("stored");
+        let mut other = Vault::unlock(&directory, &master).expect("unlocked");
+        other.set("site/b", &second_secret).expect("stored");
+
+        move_to_keyring(vault, &keyring).await.expect("moved");
+        assert!(!Vault::exists(&directory));
+        for (name, secret) in [("site/a", &first_secret), ("site/b", &second_secret)] {
+            assert_eq!(
+                keyring.get(name).await.expect("read").as_ref(),
+                Some(secret)
+            );
+        }
+
+        // A second window with the old vault finds it moved and leaves the keyring alone.
+        keyring.delete("site/b").await.expect("deleted");
+        move_to_keyring(other, &keyring)
+            .await
+            .expect("already moved");
+        assert_eq!(keyring.get("site/b").await.expect("read"), None);
+        assert!(!Vault::exists(&directory));
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 

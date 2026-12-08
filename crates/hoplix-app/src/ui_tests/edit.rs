@@ -1,8 +1,8 @@
 use iced::keyboard::key::Named;
 
 use super::*;
-use crate::app::{Page, TabId};
-use crate::edits::{EditMessage, EditState};
+use crate::app::{Dialog, Page, TabId};
+use crate::edits::{Closing, EditMessage, EditState};
 
 // Constants
 
@@ -68,6 +68,24 @@ fn edit_with_f4(harness: &mut Harness) {
 
 fn remote_text(harness: &Harness) -> String {
     fs::read_to_string(harness.root.remote().join(FILE)).expect("reading the remote file failed")
+}
+
+fn edit_folder(harness: &Harness) -> PathBuf {
+    harness
+        .app
+        .edits
+        .root()
+        .map(Path::to_path_buf)
+        .expect("no edit folder")
+}
+
+fn asks_before_closing(app: &Hoplix) -> Option<(Closing, bool)> {
+    match &app.dialog {
+        Some(Dialog::PendingEdits {
+            closing, waiting, ..
+        }) => Some((*closing, *waiting)),
+        _ => None,
+    }
 }
 
 // Remote files
@@ -178,6 +196,103 @@ fn automatic_uploads_closing_tabs_and_exiting_clean_up() {
     let window = harness.window;
     harness.send(Message::WindowClosing(window, false));
     assert!(!root.exists());
+}
+
+#[test]
+fn closing_the_window_asks_and_uploads_unsent_edits_first() {
+    let mut harness = connected("edit-close-upload");
+    edit_with_f4(&mut harness);
+    let root = edit_folder(&harness);
+    let window = Closing::Window(harness.window);
+    // Saved right before closing, so only the check on closing sees it.
+    fs::write(local_copy(&harness), "saved just now").expect("writing failed");
+    harness.send(Message::WindowClosing(harness.window, false));
+    assert_eq!(asks_before_closing(&harness.app), Some((window, false)));
+    assert!(harness.has("Edited files are not uploaded"));
+    assert!(harness.has(FILE));
+    assert!(root.is_dir());
+
+    harness.key(Named::Escape);
+    assert!(harness.app.dialog.is_none());
+    assert_eq!(state(&harness.app), Some(EditState::Changed));
+    assert!(root.is_dir());
+
+    harness.send(Message::WindowClosing(harness.window, false));
+    harness.click("Upload and close");
+    assert_eq!(asks_before_closing(&harness.app), Some((window, true)));
+    assert!(harness.has("Hoplix closes as soon as the uploads are finished."));
+    assert!(harness.has("notes.txt (uploading…)"));
+    assert!(root.is_dir());
+    harness.drive_transfers_until(|app| app.dialog.is_none());
+    assert_eq!(remote_text(&harness), "saved just now");
+    assert!(!root.exists());
+}
+
+#[test]
+fn closing_without_uploading_drops_the_changes_and_cancelling_keeps_other_dialogs() {
+    let mut harness = connected("edit-close-discard");
+    edit_with_f4(&mut harness);
+    let root = edit_folder(&harness);
+    fs::write(local_copy(&harness), "not wanted").expect("writing failed");
+    poll(&mut harness);
+    harness.click("New folder");
+    assert!(matches!(harness.app.dialog, Some(Dialog::NewFolder { .. })));
+
+    harness.send(Message::WindowClosing(harness.window, false));
+    assert!(asks_before_closing(&harness.app).is_some());
+    harness.click("Cancel");
+    assert!(matches!(harness.app.dialog, Some(Dialog::NewFolder { .. })));
+
+    harness.send(Message::WindowClosing(harness.window, false));
+    harness.click("Close without uploading");
+    assert!(!root.exists());
+    assert_eq!(remote_text(&harness), FILE);
+    assert_eq!(harness.app.transfers.snapshots().len(), 1);
+}
+
+#[test]
+fn closing_a_tab_waits_for_its_running_upload() {
+    let mut harness = connected("edit-close-tab");
+    edit_with_f4(&mut harness);
+    let tab = remote_tab(&harness);
+    fs::write(local_copy(&harness), "sent before closing").expect("writing failed");
+    poll(&mut harness);
+    harness.click("Upload");
+    assert_eq!(state(&harness.app), Some(EditState::Uploading));
+
+    harness.shortcut("w", Modifiers::CTRL);
+    assert_eq!(
+        asks_before_closing(&harness.app),
+        Some((Closing::Tab(tab), true))
+    );
+    assert!(harness.has("The tab closes as soon as the uploads are finished."));
+    assert!(harness.app.tab_by_id(tab).is_some());
+    harness.drive_transfers_until(|app| app.tab_by_id(tab).is_none());
+    assert!(harness.app.dialog.is_none());
+    assert!(harness.app.edits.files.is_empty());
+    assert_eq!(remote_text(&harness), "sent before closing");
+}
+
+#[test]
+fn a_failed_upload_asks_again_instead_of_closing() {
+    let mut harness = connected("edit-close-failed");
+    edit_with_f4(&mut harness);
+    let root = edit_folder(&harness);
+    let copy = local_copy(&harness);
+    fs::write(&copy, "lost on the way").expect("writing failed");
+    poll(&mut harness);
+    fs::remove_file(&copy).expect("removing failed");
+
+    harness.send(Message::WindowClosing(harness.window, false));
+    harness.click("Upload and close");
+    harness.drive_transfers_until(|app| state(app) == Some(EditState::Changed));
+    assert_eq!(
+        asks_before_closing(&harness.app),
+        Some((Closing::Window(harness.window), false))
+    );
+    assert!(harness.contains("could not be uploaded"));
+    assert!(root.is_dir());
+    assert_eq!(remote_text(&harness), FILE);
 }
 
 #[test]

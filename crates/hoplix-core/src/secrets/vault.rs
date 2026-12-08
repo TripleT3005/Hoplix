@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -10,13 +10,14 @@ use ring::pbkdf2;
 use ring::rand::{self, SystemRandom};
 
 use crate::key_value::{self, from_hex, to_hex};
-use crate::storage::write_atomically;
+use crate::storage::{read_if_present, remove_if_present, write_atomically};
 use crate::{Error, ErrorKind, Result};
 
 // Constants
 
 pub const VAULT_FILE: &str = "secrets.vault";
 pub const DEFAULT_ITERATIONS: u32 = 600_000;
+const LOCK_FILE: &str = "secrets.vault.lock";
 const FORMAT: &str = "hoplix-vault-1";
 pub(crate) const KDF: &str = "pbkdf2-hmac-sha256";
 pub(crate) const CIPHER: &str = "aes-256-gcm";
@@ -28,6 +29,8 @@ const ENTRY_PREFIX: &str = "entry.";
 
 // Types
 
+type Entries = BTreeMap<String, Vec<u8>>;
+
 #[derive(Clone)]
 pub struct Vault {
     path: PathBuf,
@@ -35,14 +38,22 @@ pub struct Vault {
     salt: Vec<u8>,
     key: [u8; KEY_LENGTH],
     check: Vec<u8>,
-    entries: BTreeMap<String, Vec<u8>>,
+    entries: Entries,
 }
 
 struct VaultFile {
     iterations: NonZeroU32,
     salt: Vec<u8>,
     check: Vec<u8>,
-    entries: BTreeMap<String, Vec<u8>>,
+    entries: Entries,
+}
+
+/// Keeps programs and windows from reading or saving the vault while another one saves it. The
+/// lock is taken on a file of its own, because saving replaces the vault file and a lock on it
+/// would stay with the replaced copy. Where locking is impossible, such as in a read-only folder,
+/// the vault still works without it; the error of the actual read or write is the one that counts.
+struct FileLock {
+    _file: Option<File>,
 }
 
 // Lifecycle
@@ -83,21 +94,37 @@ impl Vault {
             salt,
             key,
             check,
-            entries: BTreeMap::new(),
+            entries: Entries::new(),
         };
-        vault.save()?;
+        fs::create_dir_all(directory)
+            .map_err(|error| Error::from_io(&error, &directory.to_string_lossy()))?;
+        let _lock = FileLock::creating(&vault.path);
+        // Another program may have created the vault while the key was derived.
+        if vault.path.exists() {
+            return Err(Error::new(
+                ErrorKind::AlreadyExists,
+                vault.path.to_string_lossy(),
+            ));
+        }
+        vault.write(&vault.entries)?;
         Ok(vault)
     }
 
     pub fn unlock(directory: &Path, password: &str) -> Result<Self> {
         let path = Self::path_in(directory);
-        let text = fs::read_to_string(&path)
-            .map_err(|error| Error::from_io(&error, &path.to_string_lossy()))?;
-        let file = VaultFile::parse(&text).ok_or_else(|| damaged(&path))?;
+        let file = {
+            let _lock = FileLock::shared(&path);
+            VaultFile::read(&path)?
+        }
+        .ok_or_else(|| {
+            Error::from_io(
+                &io::Error::from(io::ErrorKind::NotFound),
+                &path.to_string_lossy(),
+            )
+        })?;
         let key = derive_key(password, &file.salt, file.iterations);
-        match open(&key, CHECK_NAME, &file.check) {
-            Some(text) if text == CHECK_TEXT => {}
-            _ => return Err(Error::new(ErrorKind::WrongMasterPassword, "")),
+        if !opens_check(&key, &file.check) {
+            return Err(Error::new(ErrorKind::WrongMasterPassword, ""));
         }
         Ok(Self {
             path,
@@ -109,18 +136,6 @@ impl Vault {
         })
     }
 
-    pub fn destroy(self) -> Result<()> {
-        fs::remove_file(&self.path)
-            .or_else(|error| {
-                if error.kind() == io::ErrorKind::NotFound {
-                    Ok(())
-                } else {
-                    Err(error)
-                }
-            })
-            .map_err(|error| Error::from_io(&error, &self.path.to_string_lossy()))
-    }
-
     // Entries
 
     pub fn names(&self) -> Vec<String> {
@@ -128,7 +143,10 @@ impl Vault {
     }
 
     pub fn get(&self, name: &str) -> Result<Option<String>> {
-        let Some(sealed) = self.entries.get(name) else {
+        // The file also has the secrets that other programs or windows saved since unlocking. If
+        // it is gone or has another master password, the entries read when unlocking still apply.
+        let stored = self.read_stored().ok().flatten();
+        let Some(sealed) = stored.as_ref().unwrap_or(&self.entries).get(name) else {
             return Ok(None);
         };
         let plain = open(&self.key, name, sealed).ok_or_else(|| damaged(&self.path))?;
@@ -145,66 +163,121 @@ impl Vault {
             ));
         }
         let sealed = seal(&self.key, name, secret.as_bytes())?;
-        self.entries.insert(name.to_string(), sealed);
-        self.save()
+        self.change(|entries| {
+            entries.insert(name.to_string(), sealed);
+            true
+        })
+        .map(|_| ())
     }
 
     pub fn delete(&mut self, name: &str) -> Result<bool> {
-        if self.entries.remove(name).is_none() {
-            return Ok(false);
-        }
-        self.save()?;
-        Ok(true)
+        self.change(|entries| entries.remove(name).is_some())
     }
 
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) -> Result<usize> {
-        let before = self.entries.len();
-        self.entries.retain(|name, _| keep(name));
-        let removed = before - self.entries.len();
-        if removed > 0 {
-            self.save()?;
-        }
+        let mut removed = 0;
+        self.change(|entries| {
+            let before = entries.len();
+            entries.retain(|name, _| keep(name));
+            removed = before - entries.len();
+            removed > 0
+        })?;
         Ok(removed)
+    }
+
+    /// Reads the entries again from the file; `false` if the file is gone.
+    pub(crate) fn reload(&mut self) -> Result<bool> {
+        let Some(entries) = self.read_stored()? else {
+            return Ok(false);
+        };
+        self.entries = entries;
+        Ok(true)
     }
 
     pub fn change_password(&mut self, password: &str) -> Result<()> {
         if password.is_empty() {
             return Err(Error::new(ErrorKind::WrongMasterPassword, "empty"));
         }
-        let mut plain = Vec::with_capacity(self.entries.len());
-        for name in self.names() {
-            let secret = self.get(&name)?.unwrap_or_default();
-            plain.push((name, secret));
-        }
         let salt = random_bytes::<SALT_LENGTH>()?.to_vec();
         let key = derive_key(password, &salt, self.iterations);
-        let mut entries = BTreeMap::new();
-        for (name, secret) in plain {
-            entries.insert(name.clone(), seal(&key, &name, secret.as_bytes())?);
+        let check = seal(&key, CHECK_NAME, CHECK_TEXT)?;
+        let _lock = FileLock::exclusive(&self.path);
+        let stored = self.stored()?.ok_or_else(|| replaced(&self.path))?;
+        let mut entries = Entries::new();
+        for (name, sealed) in &stored {
+            let plain = open(&self.key, name, sealed).ok_or_else(|| damaged(&self.path))?;
+            entries.insert(name.clone(), seal(&key, name, &plain)?);
         }
         let changed = Self {
             path: self.path.clone(),
             iterations: self.iterations,
-            check: seal(&key, CHECK_NAME, CHECK_TEXT)?,
             salt,
             key,
+            check,
             entries,
         };
-        changed.save()?;
+        changed.write(&changed.entries)?;
         *self = changed;
         Ok(())
     }
 
+    /// Removes the vault file unless another program or window saved secrets in it since they
+    /// were read; returns whether the file is gone.
+    pub(crate) fn remove_if_unchanged(&self) -> Result<bool> {
+        let _lock = FileLock::exclusive(&self.path);
+        if self
+            .stored()?
+            .is_some_and(|entries| entries != self.entries)
+        {
+            return Ok(false);
+        }
+        remove_if_present(&self.path)
+            .map_err(|error| Error::from_io(&error, &self.path.to_string_lossy()))?;
+        // Whoever waits for the lock meanwhile finds no vault and changes nothing.
+        let _ = remove_if_present(&lock_path(&self.path));
+        Ok(true)
+    }
+
     // Storage
 
-    fn save(&self) -> Result<()> {
-        let file = VaultFile {
-            iterations: self.iterations,
-            salt: self.salt.clone(),
-            check: self.check.clone(),
-            entries: self.entries.clone(),
+    /// Applies a change to the entries in the file instead of the copy in memory, so that secrets
+    /// that other programs or windows saved meanwhile are kept.
+    fn change(&mut self, edit: impl FnOnce(&mut Entries) -> bool) -> Result<bool> {
+        let _lock = FileLock::exclusive(&self.path);
+        let stored = self.stored()?.ok_or_else(|| replaced(&self.path))?;
+        let mut entries = stored.clone();
+        if !edit(&mut entries) {
+            self.entries = stored;
+            return Ok(false);
+        }
+        let written = self.write(&entries);
+        self.entries = if written.is_ok() { entries } else { stored };
+        written.map(|()| true)
+    }
+
+    fn read_stored(&self) -> Result<Option<Entries>> {
+        let _lock = FileLock::shared(&self.path);
+        self.stored()
+    }
+
+    /// The entries in the file, `None` if there is none. A file with another master password, set
+    /// by another program or window, is refused: this vault can neither read nor extend it.
+    fn stored(&self) -> Result<Option<Entries>> {
+        let Some(file) = VaultFile::read(&self.path)? else {
+            return Ok(None);
         };
-        write_atomically(&self.path, file.to_text().as_bytes())
+        if file.iterations != self.iterations
+            || file.salt != self.salt
+            || !opens_check(&self.key, &file.check)
+        {
+            return Err(replaced(&self.path));
+        }
+        Ok(Some(file.entries))
+    }
+
+    fn write(&self, entries: &Entries) -> Result<()> {
+        let text = VaultFile::text(self.iterations, &self.salt, &self.check, entries);
+        write_atomically(&self.path, text.as_bytes())
             .map_err(|error| Error::from_io(&error, &self.path.to_string_lossy()))
     }
 }
@@ -219,9 +292,56 @@ impl fmt::Debug for Vault {
     }
 }
 
+// Locking
+
+impl FileLock {
+    fn shared(vault: &Path) -> Self {
+        Self::existing(vault, File::lock_shared)
+    }
+
+    fn exclusive(vault: &Path) -> Self {
+        Self::existing(vault, File::lock)
+    }
+
+    fn creating(vault: &Path) -> Self {
+        Self::acquire(vault, File::lock)
+    }
+
+    fn existing(vault: &Path, lock: fn(&File) -> io::Result<()>) -> Self {
+        // Without a vault there is nothing to protect, and no lock file is left behind.
+        if !vault.is_file() {
+            return Self { _file: None };
+        }
+        Self::acquire(vault, lock)
+    }
+
+    fn acquire(vault: &Path, lock: fn(&File) -> io::Result<()>) -> Self {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path(vault))
+            .and_then(|file| lock(&file).map(|()| file));
+        Self { _file: file.ok() }
+    }
+}
+
+fn lock_path(vault: &Path) -> PathBuf {
+    vault.with_file_name(LOCK_FILE)
+}
+
 // File format
 
 impl VaultFile {
+    /// The saved vault, `None` if there is none.
+    fn read(path: &Path) -> Result<Option<Self>> {
+        let text = read_if_present(path)
+            .map_err(|error| Error::from_io(&error, &path.to_string_lossy()))?;
+        text.map(|text| Self::parse(&text).ok_or_else(|| damaged(path)))
+            .transpose()
+    }
+
     fn parse(text: &str) -> Option<Self> {
         let pairs = key_value::parse(text);
         let value = |key: &str| {
@@ -236,7 +356,7 @@ impl VaultFile {
         let iterations = NonZeroU32::new(value("iterations")?.parse().ok()?)?;
         let salt = from_hex(value("salt")?).filter(|salt| !salt.is_empty())?;
         let check = from_hex(value("check")?)?;
-        let mut entries = BTreeMap::new();
+        let mut entries = Entries::new();
         for (key, value) in &pairs {
             if let Some(name) = key.strip_prefix(ENTRY_PREFIX) {
                 entries.insert(name.to_string(), from_hex(value)?);
@@ -250,17 +370,16 @@ impl VaultFile {
         })
     }
 
-    fn to_text(&self) -> String {
+    fn text(iterations: NonZeroU32, salt: &[u8], check: &[u8], entries: &Entries) -> String {
         let mut pairs = vec![
             ("format", FORMAT.to_string()),
             ("kdf", KDF.to_string()),
             ("cipher", CIPHER.to_string()),
-            ("iterations", self.iterations.to_string()),
-            ("salt", to_hex(&self.salt)),
-            ("check", to_hex(&self.check)),
+            ("iterations", iterations.to_string()),
+            ("salt", to_hex(salt)),
+            ("check", to_hex(check)),
         ];
-        let entries: Vec<(String, String)> = self
-            .entries
+        let entries: Vec<(String, String)> = entries
             .iter()
             .map(|(name, sealed)| (format!("{ENTRY_PREFIX}{name}"), to_hex(sealed)))
             .collect();
@@ -340,6 +459,19 @@ fn is_valid_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+}
+
+fn opens_check(key: &[u8; KEY_LENGTH], check: &[u8]) -> bool {
+    open(key, CHECK_NAME, check).is_some_and(|text| text == CHECK_TEXT)
+}
+
+/// The vault file was removed or got another master password in another program or window, so
+/// this vault has to be unlocked again.
+fn replaced(path: &Path) -> Error {
+    Error::new(
+        ErrorKind::VaultLocked,
+        format!("{}: changed by another program", path.to_string_lossy()),
+    )
 }
 
 fn damaged(path: &Path) -> Error {
@@ -519,7 +651,7 @@ mod tests {
 
         let debug = format!("{vault:?}");
         assert!(!debug.contains("beta"));
-        vault.destroy().expect("removed");
+        assert!(vault.remove_if_unchanged().expect("removed"));
         assert!(!Vault::exists(&directory));
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
@@ -546,6 +678,135 @@ mod tests {
             vault.get("site/b").expect("readable").as_deref(),
             Some("beta")
         );
+        fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    // Other programs and windows
+
+    #[test]
+    fn changes_keep_what_other_programs_saved() {
+        let directory = temporary_directory("vault", "shared");
+        let password = test_password();
+        let first_secret = test_password();
+        let second_secret = test_password();
+        let mut first =
+            Vault::create_with_iterations(&directory, &password, FAST).expect("created");
+        first.set("site/a", &first_secret).expect("stored");
+        let mut second = Vault::unlock(&directory, &password).expect("unlocked");
+
+        first.set("site/b", &first_secret).expect("stored");
+        second.set("site/c", &second_secret).expect("stored");
+        assert_eq!(
+            second.get("site/b").expect("readable").as_deref(),
+            Some(first_secret.as_str())
+        );
+        assert_eq!(second.names(), ["site/a", "site/b", "site/c"]);
+
+        assert!(first.delete("site/a").expect("deleted"));
+        assert!(!second.delete("site/a").expect("deleted twice"));
+        second.set("site/d", &second_secret).expect("stored");
+        assert_eq!(first.retain(|name| name != "site/c").expect("pruned"), 1);
+        let unlocked = Vault::unlock(&directory, &password).expect("unlocked");
+        assert_eq!(unlocked.names(), ["site/b", "site/d"]);
+        assert_eq!(
+            unlocked.get("site/d").expect("readable").as_deref(),
+            Some(second_secret.as_str())
+        );
+        fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn a_password_changed_elsewhere_is_not_undone() {
+        let directory = temporary_directory("vault", "changed-elsewhere");
+        let old = test_password();
+        let new = test_password();
+        let secret = test_password();
+        let mut first = Vault::create_with_iterations(&directory, &old, FAST).expect("created");
+        first.set("site/a", &secret).expect("stored");
+        let mut second = Vault::unlock(&directory, &old).expect("unlocked");
+
+        first.change_password(&new).expect("changed");
+        let changed = fs::read(Vault::path_in(&directory)).expect("readable");
+        for result in [
+            second.set("site/b", &secret),
+            second.delete("site/a").map(|_| ()),
+            second.retain(|_| false).map(|_| ()),
+            second.change_password(&test_password()),
+        ] {
+            assert_eq!(
+                result.map_err(|error| error.kind()),
+                Err(ErrorKind::VaultLocked)
+            );
+        }
+        assert_eq!(
+            fs::read(Vault::path_in(&directory)).expect("readable"),
+            changed
+        );
+        assert_eq!(
+            second.get("site/a").expect("readable").as_deref(),
+            Some(secret.as_str())
+        );
+        let unlocked = Vault::unlock(&directory, &new).expect("new works");
+        assert_eq!(unlocked.names(), ["site/a"]);
+        fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn a_removed_vault_is_not_brought_back() {
+        let directory = temporary_directory("vault", "removed-elsewhere");
+        let password = test_password();
+        let secret = test_password();
+        let mut first =
+            Vault::create_with_iterations(&directory, &password, FAST).expect("created");
+        let mut second = Vault::unlock(&directory, &password).expect("unlocked");
+
+        second.set("site/a", &secret).expect("stored");
+        assert!(!first.remove_if_unchanged().expect("checked"));
+        assert!(first.reload().expect("reloaded"));
+        assert!(first.remove_if_unchanged().expect("removed"));
+        assert!(!Vault::exists(&directory));
+        assert!(!directory.join(LOCK_FILE).exists());
+
+        assert_eq!(
+            second.set("site/b", &secret).map_err(|error| error.kind()),
+            Err(ErrorKind::VaultLocked)
+        );
+        assert!(!Vault::exists(&directory));
+        assert!(!second.reload().expect("reloaded"));
+        assert_eq!(
+            second.get("site/a").expect("readable").as_deref(),
+            Some(secret.as_str())
+        );
+        fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn simultaneous_changes_are_all_kept() {
+        const WRITERS: usize = 6;
+        const SECRETS: usize = 8;
+        let directory = temporary_directory("vault", "simultaneous");
+        let password = test_password();
+        let secret = test_password();
+        Vault::create_with_iterations(&directory, &password, FAST).expect("created");
+
+        std::thread::scope(|scope| {
+            for writer in 0..WRITERS {
+                let directory = &directory;
+                let password = &password;
+                let secret = &secret;
+                scope.spawn(move || {
+                    let mut vault = Vault::unlock(directory, password).expect("unlocked");
+                    for number in 0..SECRETS {
+                        vault
+                            .set(&format!("site/w{writer}-{number}"), secret)
+                            .expect("stored");
+                    }
+                });
+            }
+        });
+
+        let unlocked = Vault::unlock(&directory, &password).expect("unlocked");
+        assert_eq!(unlocked.names().len(), WRITERS * SECRETS);
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 }

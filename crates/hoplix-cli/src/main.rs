@@ -203,6 +203,7 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
             format!("the file does not fit: it is too large or there is not enough space: {detail}")
         }
         ErrorKind::InvalidName => format!("skipped, the name is not allowed here: {detail}"),
+        ErrorKind::SameFile => format!("source and target are the same file: {detail}"),
         ErrorKind::Unsupported => format!("not supported here: {detail}"),
         ErrorKind::Other => detail.to_string(),
     }

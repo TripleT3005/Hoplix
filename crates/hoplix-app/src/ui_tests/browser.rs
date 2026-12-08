@@ -4,7 +4,8 @@ use hoplix_core::{SortKey, SortOrder};
 use iced::keyboard::key::Named;
 
 use super::*;
-use crate::app::{Dialog, LoadState, Page};
+use crate::app::{Dialog, LoadState, Page, TabMessage};
+use crate::commands::Action;
 
 // Helpers
 
@@ -401,6 +402,89 @@ fn enter_confirms_the_delete_dialog() {
     harness.key(Named::Enter);
     assert!(harness.app.dialog.is_none());
     assert_eq!(harness.names(), ["a.txt"]);
+}
+
+#[test]
+fn file_dialogs_act_in_the_folder_they_were_opened_in() {
+    let mut harness = with_files("dialog-folder", &["a.txt", "old/a.txt", "old/b.txt"]);
+    let id = harness.tab().id;
+    let root = harness.root.data();
+    let old = root.join("old");
+
+    // Each time, a listing that arrives while the dialog is open moves the tab to the parent.
+    harness.double_click(&folder("old"));
+    harness.click("a.txt");
+    harness.key(Named::Delete);
+    assert!(harness.has("Delete “a.txt”?"));
+    harness.send(Message::Tab(id, TabMessage::Up));
+    assert_eq!(harness.tab().path, text_of(&root));
+    harness.key(Named::Enter);
+    assert!(harness.app.dialog.is_none());
+    assert!(!old.join("a.txt").exists());
+    assert!(root.join("a.txt").is_file());
+
+    harness.double_click(&folder("old"));
+    harness.click("b.txt");
+    harness.key(Named::F2);
+    harness.shortcut("a", Modifiers::CTRL);
+    harness.type_text("a.txt");
+    harness.send(Message::Tab(id, TabMessage::Up));
+    harness.key(Named::Enter);
+    assert!(harness.app.dialog.is_none());
+    assert!(old.join("a.txt").is_file());
+    assert!(!old.join("b.txt").exists());
+    assert!(!root.join("b.txt").exists());
+
+    harness.double_click(&folder("old"));
+    harness.click("New folder");
+    harness.type_text("new");
+    harness.send(Message::Tab(id, TabMessage::Up));
+    harness.key(Named::Enter);
+    assert!(harness.app.dialog.is_none());
+    assert!(old.join("new").is_dir());
+    assert!(!root.join("new").exists());
+}
+
+#[test]
+fn mouse_side_buttons_wait_while_a_dialog_is_open() {
+    let mut harness = with_files("dialog-mouse-back", &["a.txt", "docs/a.txt"]);
+    let docs = text_of(&harness.root.data().join("docs"));
+    let back = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back));
+    harness.double_click(&folder("docs"));
+    harness.click("a.txt");
+    harness.key(Named::Delete);
+    harness.event(back.clone());
+    assert_eq!(harness.tab().path, docs);
+    assert!(harness.has("Delete “a.txt”?"));
+
+    harness.key(Named::Escape);
+    harness.event(back);
+    assert_eq!(harness.tab().path, text_of(&harness.root.data()));
+}
+
+#[test]
+fn entry_actions_wait_until_the_next_folder_is_listed() {
+    let mut harness = with_files("dialog-loading", &["a.txt", "docs/a.txt"]);
+    let id = harness.tab().id;
+    harness.click("a.txt");
+    // The listing is held back, as on a slow server, so the old rows stay selectable.
+    let _listing = harness.app.update(Message::Tab(id, TabMessage::Open(0)));
+    assert_eq!(harness.tab().state, LoadState::Loading);
+    assert_eq!(harness.selected(), ["a.txt"]);
+    for key in [Named::Delete, Named::F2, Named::F4] {
+        harness.key(key);
+        assert!(harness.app.dialog.is_none(), "{key:?} opened a dialog");
+    }
+    harness.send(Message::RunAction(Action::NewFolder));
+    assert!(harness.app.dialog.is_none());
+    assert!(
+        harness
+            .opened
+            .lock()
+            .expect("the opener list is poisoned")
+            .is_empty()
+    );
+    assert!(harness.root.data().join("a.txt").is_file());
 }
 
 // Sorting

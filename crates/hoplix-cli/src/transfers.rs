@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use hoplix_core::{
     ChecksumMode, Conflict, ConflictDecision, ConflictPolicy, ErrorKind, ExistingName, JobId,
     JobOptions, JobSnapshot, JobStatus, RetryPolicy, SpeedLimits, TransferEvent, TransferQueue,
-    TransferRequest, Verification, can_resume, create_directory_all, shown_name,
+    TransferRequest, Verification, can_resume, create_directory_all, is_same_file,
+    is_same_or_inside, shown_name,
 };
 
 use crate::arguments::Options;
@@ -16,6 +17,14 @@ use crate::{Opened, describe};
 // Constants
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+
+// Types
+
+struct Destination<'a> {
+    directory: &'a str,
+    name: Option<&'a str>,
+    is_directory: bool,
+}
 
 // Transfers
 
@@ -36,24 +45,35 @@ pub(crate) async fn transfer(
             shown_name(&source.path)
         ));
     }
-    let (directory, name) = match target.file_system.metadata(&target.path).await {
-        Ok(existing) if existing.is_directory() => (target.path.clone(), None),
+    let (directory, name, missing) = match target.file_system.metadata(&target.path).await {
+        Ok(existing) if existing.is_directory() => (target.path.clone(), None, false),
         Ok(_) if entry.is_directory() => {
             return Err(format!(
                 "{} is a file, not a folder",
                 shown_name(&target.path)
             ));
         }
-        Ok(_) => split(target),
+        Ok(_) => {
+            let (directory, name) = split(target);
+            (directory, name, false)
+        }
         Err(error) if error.kind() == ErrorKind::NotFound => {
             let (directory, name) = split(target);
-            create_directory_all(target.file_system.as_ref(), &directory)
-                .await
-                .map_err(describe)?;
-            (directory, name)
+            (directory, name, true)
         }
         Err(error) => return Err(describe(error)),
     };
+    let destination = Destination {
+        directory: &directory,
+        name: name.as_deref(),
+        is_directory: entry.is_directory(),
+    };
+    refuse_copy_onto_itself(source, target, &destination, options).await?;
+    if missing {
+        create_directory_all(target.file_system.as_ref(), &directory)
+            .await
+            .map_err(describe)?;
+    }
     if options.resume && !can_resume(source.file_system.as_ref(), target.file_system.as_ref()) {
         eprintln!(
             "this connection cannot resume: existing smaller files are copied again from the start"
@@ -152,6 +172,35 @@ pub(crate) async fn transfer(
     };
     driver.abort();
     result
+}
+
+// A copy onto the source would empty the file before it is read, and a folder copied into
+// itself would also copy its own copy.
+async fn refuse_copy_onto_itself(
+    source: &Opened,
+    target: &Opened,
+    destination: &Destination<'_>,
+    options: &Options,
+) -> Result<(), String> {
+    let (from, to) = (source.file_system.as_ref(), target.file_system.as_ref());
+    let name = destination
+        .name
+        .map_or_else(|| from.file_name(&source.path).to_string(), str::to_string);
+    let path = to.join(destination.directory, &name);
+    if destination.is_directory {
+        if is_same_or_inside(from, &source.path, to, &path).await {
+            return Err(format!(
+                "{} cannot be copied into itself",
+                shown_name(&source.path)
+            ));
+        }
+    } else if !options.keep_both && is_same_file(from, &source.path, to, &path).await {
+        return Err(format!(
+            "source and target are the same file: {}",
+            shown_name(&source.path)
+        ));
+    }
+    Ok(())
 }
 
 // Jobs

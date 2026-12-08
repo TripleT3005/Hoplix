@@ -34,6 +34,7 @@ impl Hoplix {
                 return self.start_search(&search);
             }
             Dialog::Properties(_) => return self.confirm_properties(),
+            Dialog::PendingEdits { .. } => return self.upload_and_close(),
             Dialog::FolderChooser(chooser) => return self.confirm_folder_chooser(&chooser),
             Dialog::KeyGen(_) | Dialog::CopyId(_) => return self.confirm_key_dialog(),
             Dialog::Bookmarks(bookmarks) => {
@@ -48,21 +49,30 @@ impl Hoplix {
             Dialog::NewFolder { .. } | Dialog::Rename { .. } | Dialog::Delete { .. } => {}
         }
         self.dialog = None;
-        let (id, operation) = match dialog {
-            Dialog::NewFolder { tab, name } => (tab, Operation::CreateDirectory(name)),
+        let (id, directory, operation) = match dialog {
+            Dialog::NewFolder {
+                tab,
+                directory,
+                name,
+            } => (tab, directory, Operation::CreateDirectory(name)),
             Dialog::Rename {
                 tab,
+                directory,
                 original,
                 name,
-            } => (tab, Operation::Rename(original, name)),
-            Dialog::Delete { tab, names, .. } => (tab, Operation::Delete(names)),
+            } => (tab, directory, Operation::Rename(original, name)),
+            Dialog::Delete {
+                tab,
+                directory,
+                names,
+                ..
+            } => (tab, directory, Operation::Delete(names)),
             _ => return Task::none(),
         };
         let Some(tab) = self.tab_mut(id) else {
             return Task::none();
         };
         let file_system = Arc::clone(&tab.file_system);
-        let directory = tab.path.clone();
         tab.state = LoadState::Loading;
         Task::perform(
             async move { operation.run(file_system.as_ref(), &directory).await },

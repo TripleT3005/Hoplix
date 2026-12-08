@@ -309,6 +309,143 @@ fn copies_into_missing_parent_folders_create_them() {
 }
 
 #[test]
+fn copies_onto_themselves_are_refused_and_change_nothing() {
+    let directory =
+        std::env::temp_dir().join(format!("hoplix-cli-onto-itself-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let folder = directory.join("folder");
+    std::fs::create_dir_all(folder.join("sub")).expect("creating failed");
+    let notes = folder.join("notes.txt");
+    std::fs::write(&notes, b"keep me").expect("writing failed");
+    let options = Options::default();
+
+    for target in [folder.clone(), notes.clone()] {
+        let error = block_on(transfer(
+            &local_target(&notes),
+            &local_target(&target),
+            false,
+            &options,
+        ))
+        .expect_err("copied onto itself");
+        assert!(error.contains("the same file"), "{error}");
+    }
+    for target in [directory.clone(), folder.join("sub").join("new")] {
+        let error = block_on(transfer(
+            &local_target(&folder),
+            &local_target(&target),
+            true,
+            &options,
+        ))
+        .expect_err("copied into itself");
+        assert!(error.contains("cannot be copied into itself"), "{error}");
+    }
+    assert!(!folder.join("sub").join("new").exists());
+    assert_eq!(std::fs::read(&notes).expect("reading failed"), b"keep me");
+
+    let keep_both = Options {
+        keep_both: true,
+        ..Options::default()
+    };
+    assert_eq!(
+        block_on(transfer(
+            &local_target(&notes),
+            &local_target(&folder),
+            false,
+            &keep_both
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        std::fs::read(folder.join("notes (1).txt")).expect("the copy is missing"),
+        b"keep me"
+    );
+
+    for (target, recursive) in [(folder.clone(), false), (folder.join("sub"), true)] {
+        let local = folder.to_string_lossy().into_owned();
+        let result = block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                watch(&local, &local_target(&target), recursive, &options),
+            )
+            .await
+        });
+        let error = result
+            .expect("the watch started")
+            .expect_err("watched into itself");
+        assert!(error.contains("the watched folder or inside it"), "{error}");
+    }
+    assert_eq!(std::fs::read(&notes).expect("reading failed"), b"keep me");
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
+fn unreadable_folders_do_not_keep_the_rest_from_being_copied() {
+    let directory =
+        std::env::temp_dir().join(format!("hoplix-cli-unreadable-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let server = directory.join("server");
+    std::fs::create_dir_all(server.join("docs").join("locked")).expect("creating failed");
+    std::fs::write(server.join("docs").join("a.txt"), b"a").expect("writing failed");
+    let copy = directory.join("copy");
+    std::fs::create_dir_all(&copy).expect("creating failed");
+    let denied = Opened {
+        file_system: Arc::new(Mapped {
+            base: server,
+            denied: Some("/docs/locked"),
+        }),
+        path: "/docs".to_string(),
+        max_transfers: None,
+    };
+
+    let error = block_on(transfer(
+        &denied,
+        &local_target(&copy),
+        true,
+        &Options::default(),
+    ))
+    .expect_err("the locked folder was not reported");
+    assert!(error.contains("permission denied"), "{error}");
+    assert_eq!(
+        std::fs::read(copy.join("docs").join("a.txt")).expect("a.txt was not copied"),
+        b"a"
+    );
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
+fn resume_completes_smaller_files_and_keeps_larger_ones() {
+    let directory = std::env::temp_dir().join(format!("hoplix-cli-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let target = directory.join("target");
+    std::fs::create_dir_all(&target).expect("creating failed");
+    let source = directory.join("data.txt");
+    std::fs::write(&source, b"0123456789").expect("writing failed");
+    let existing = target.join("data.txt");
+    let options = Options {
+        resume: true,
+        ..Options::default()
+    };
+
+    for (before, after) in [
+        (&b"edited locally"[..], &b"edited locally"[..]),
+        (b"0123", b"0123456789"),
+    ] {
+        std::fs::write(&existing, before).expect("writing failed");
+        assert_eq!(
+            block_on(transfer(
+                &local_target(&source),
+                &local_target(&target),
+                false,
+                &options
+            )),
+            Ok(())
+        );
+        assert_eq!(std::fs::read(&existing).expect("reading failed"), after);
+    }
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
 fn a_missing_target_keeps_the_abilities_of_its_file_system() {
     let local = SyncEndpoint::new(Arc::new(LocalFileSystem), "source");
     let missing = SyncEndpoint::new(
@@ -322,7 +459,7 @@ fn a_missing_target_keeps_the_abilities_of_its_file_system() {
         delete_extra: false,
     }
     .for_endpoints(&local, &missing);
-    assert_eq!(options.target_ignores_modified(), None);
+    assert!(options.targets_ignoring_modified().is_empty());
     assert!(missing.file_system.can_set_modified());
     assert_eq!(
         missing.file_system.check_name("a:b").is_ok(),
@@ -631,6 +768,35 @@ fn a_dry_run_into_a_missing_folder_plans_everything_and_creates_nothing() {
     });
     assert!(!target.exists());
     assert!(missing_folder_line("backup").contains("does not exist yet"));
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
+fn folders_inside_each_other_are_never_synchronised() {
+    let directory = std::env::temp_dir().join(format!("hoplix-cli-nested-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let site = directory.join("site");
+    std::fs::create_dir_all(site.join("public")).expect("creating failed");
+    std::fs::write(site.join("index.html"), b"index").expect("writing failed");
+    std::fs::write(site.join("public").join("app.js"), b"app").expect("writing failed");
+    let mirror = Options {
+        delete: true,
+        ..Options::default()
+    };
+    let refusal = |source: &Path, target: &Path| {
+        block_on(synchronise(
+            &local_target(source),
+            &local_target(target),
+            true,
+            &mirror,
+        ))
+        .expect_err("synchronised")
+    };
+    assert!(refusal(&site.join("public"), &site).contains("lies inside"));
+    assert!(refusal(&site, &site.join("backup")).contains("lies inside"));
+    assert!(!site.join("backup").exists());
+    assert!(site.join("index.html").is_file());
+    assert!(site.join("public").join("app.js").is_file());
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 

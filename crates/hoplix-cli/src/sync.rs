@@ -119,6 +119,9 @@ pub(crate) async fn synchronise(
     options: &Options,
 ) -> Result<(), String> {
     let left = folder(source).await?;
+    // Checked before a missing target is created, which planning would only refuse afterwards.
+    let planned = SyncEndpoint::new(Arc::clone(&target.file_system), target.path.clone());
+    hoplix_core::check_separate_folders(&left, &planned).map_err(describe)?;
     let right = match target.file_system.metadata(&target.path).await {
         Err(error) if error.kind() == ErrorKind::NotFound && options.dry_run => {
             println!("{}", missing_folder_line(&target.path));
@@ -146,7 +149,7 @@ pub(crate) async fn synchronise(
         delete_extra: options.delete,
     }
     .for_endpoints(&left, &right);
-    if sync_options.target_ignores_modified().is_some() {
+    if !sync_options.targets_ignoring_modified().is_empty() {
         eprintln!("{}", times_note(&right));
     }
     let plan = hoplix_core::plan(&left, &right, &sync_options)

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -9,7 +9,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use crate::rate::RateLimiter;
 use crate::{
     ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, can_resume, fallback_name,
-    is_safe_name, shown_child, verify_copy,
+    is_safe_name, is_same_file, shown_child, verify_copy,
 };
 
 // Constants
@@ -180,6 +180,7 @@ pub struct ResumePoint {
     pub checkpoint: Option<String>,
     pub partial: Vec<(String, String)>,
     pub fresh: Vec<String>,
+    pub failed: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -209,7 +210,7 @@ enum Item {
     File {
         source: String,
         target: String,
-        size: u64,
+        size: Option<u64>,
         modified: Option<SystemTime>,
         levels: usize,
     },
@@ -219,6 +220,21 @@ enum Item {
 enum Outcome {
     Completed,
     Interrupted(Control),
+}
+
+// What became of an entry: the bytes a file holds now, or the signal that stopped it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileOutcome {
+    Done { bytes: u64, skipped: bool },
+    Interrupted(Control),
+}
+
+// A source folder that is listed during the job, with its place in the target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Folder {
+    source: String,
+    target: String,
+    depth: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +270,8 @@ struct Job {
     completed_bytes: u64,
     partial: HashMap<String, String>,
     fresh: HashSet<String>,
+    failed: BTreeMap<usize, Error>,
+    unlisted: Vec<(Folder, Error)>,
     restore: Option<ResumePoint>,
     started: Option<Instant>,
     pending: Option<oneshot::Sender<ConflictDecision>>,
@@ -292,7 +310,7 @@ struct Stream<'a> {
     source: &'a str,
     target: &'a str,
     offset: u64,
-    size: u64,
+    size: Option<u64>,
     modified: Option<SystemTime>,
     limiters: &'a [&'a RateLimiter],
 }
@@ -301,7 +319,7 @@ struct Stream<'a> {
 struct FileItem<'a> {
     source: &'a str,
     target: &'a str,
-    size: u64,
+    size: Option<u64>,
     modified: Option<SystemTime>,
     levels: usize,
 }
@@ -409,6 +427,12 @@ impl Job {
                 checkpoint,
                 partial: sorted_pairs(&self.partial),
                 fresh: sorted(&self.fresh),
+                failed: self
+                    .failed
+                    .keys()
+                    .filter_map(|index| self.plan.as_ref()?.get(*index))
+                    .map(|item| item.target().to_string())
+                    .collect(),
             },
         };
         JobState {
@@ -421,6 +445,38 @@ impl Job {
             status: self.snapshot.status.clone(),
             resume,
         }
+    }
+
+    // What kept entries from being copied, as one error: entries that failed, folders that
+    // could not be listed and names the target does not allow.
+    fn problem(&self) -> Option<Error> {
+        let mut seen = HashSet::new();
+        // The entries of a folder that could not be created share its error.
+        let mut errors: Vec<Error> = self
+            .unlisted
+            .iter()
+            .map(|(_, error)| error)
+            .chain(self.failed.values())
+            .filter(|error| seen.insert(error.detail()))
+            .cloned()
+            .collect();
+        if !self.snapshot.rejected.is_empty() {
+            errors.push(Error::new(
+                ErrorKind::InvalidName,
+                self.snapshot.rejected.join(", "),
+            ));
+        }
+        if errors.len() < 2 {
+            return errors.pop();
+        }
+        let kind = errors[0].kind();
+        let kind = if errors.iter().all(|error| error.kind() == kind) {
+            kind
+        } else {
+            ErrorKind::Other
+        };
+        let details: Vec<&str> = errors.iter().map(Error::detail).collect();
+        Some(Error::new(kind, details.join(", ")))
     }
 
     fn sites(&self) -> Vec<&str> {
@@ -660,6 +716,8 @@ impl TransferQueue {
             completed_bytes: 0,
             partial,
             fresh,
+            failed: BTreeMap::new(),
+            unlisted: Vec::new(),
             restore: restore.filter(|point| point.next_item > 0),
             started: None,
             pending: None,
@@ -1023,29 +1081,33 @@ impl TransferQueue {
                 plan,
                 is_directory,
                 rejected,
+                unlisted,
             }) = scan(&request, &target_root, &control).await?
             else {
                 return Ok(Outcome::Interrupted(*control.borrow()));
             };
-            let total = plan
-                .iter()
-                .map(|item| match item {
-                    Item::File { size, .. } => *size,
-                    Item::Directory { .. } => 0,
-                })
-                .sum();
-            let files = plan
-                .iter()
-                .filter(|item| matches!(item, Item::File { .. }))
-                .count();
+            let (files, total) = plan_size(&plan);
             self.change(id, |job| {
                 if let Some(point) = job.restore.take() {
                     let reached = point.next_item.min(plan.len());
                     let matches = reached > 0
                         && point.checkpoint.as_deref() == plan.get(reached - 1).map(Item::target);
                     if matches {
-                        let done = plan[..reached].iter().filter_map(|item| match item {
-                            Item::File { size, .. } => Some(*size),
+                        let failed: HashSet<&str> =
+                            point.failed.iter().map(String::as_str).collect();
+                        let (failed, done): (Vec<_>, Vec<_>) = plan[..reached]
+                            .iter()
+                            .enumerate()
+                            .partition(|(_, item)| failed.contains(item.target()));
+                        // Each run tries failed entries first, which replaces this error.
+                        job.failed = failed
+                            .into_iter()
+                            .map(|(index, item)| {
+                                (index, Error::new(ErrorKind::Other, item.target()))
+                            })
+                            .collect();
+                        let done = done.into_iter().filter_map(|(_, item)| match item {
+                            Item::File { size, .. } => Some(size.unwrap_or(0)),
                             Item::Directory { .. } => None,
                         });
                         job.next_item = reached;
@@ -1056,82 +1118,162 @@ impl TransferQueue {
                     }
                 }
                 job.plan = Some(plan);
+                job.unlisted = unlisted;
                 job.snapshot.is_directory = is_directory;
                 job.snapshot.total = Some(total);
                 job.snapshot.files_total = Some(files);
                 job.snapshot.rejected = rejected;
                 job.snapshot.status = JobStatus::Running;
             });
+        } else if !self.relist(id, &request, &control).await? {
+            return Ok(Outcome::Interrupted(*control.borrow()));
         }
+        // Entries that failed before are tried again first, the job then goes on where it was.
+        let mut retrying: VecDeque<usize> = self
+            .with_job(id, |job| job.failed.keys().copied().collect())
+            .unwrap_or_default();
+        let mut failed_folders: HashMap<String, Error> = HashMap::new();
         loop {
             let current = *control.borrow();
             if current != Control::Run {
                 return Ok(Outcome::Interrupted(current));
             }
-            let Some(item) = self
+            let again = retrying.pop_front();
+            let Some((index, item)) = self
                 .with_job(id, |job| {
-                    job.plan
-                        .as_ref()
-                        .and_then(|plan| plan.get(job.next_item).cloned())
+                    let index = again.unwrap_or(job.next_item);
+                    Some((index, job.plan.as_ref()?.get(index)?.clone()))
                 })
                 .flatten()
             else {
-                let rejected = self
-                    .with_job(id, |job| job.snapshot.rejected.clone())
-                    .unwrap_or_default();
-                if rejected.is_empty() {
-                    return Ok(Outcome::Completed);
-                }
-                return Err(Error::new(ErrorKind::InvalidName, rejected.join(", ")));
+                return match self.with_job(id, |job| job.problem()).flatten() {
+                    Some(error) => Err(error),
+                    None => Ok(Outcome::Completed),
+                };
             };
-            let mut skipped = false;
-            match &item {
-                Item::Directory { target } => {
-                    if request.target.ensure_directory(target).await? {
-                        self.remember_created(id, request.target.as_ref(), target);
-                    }
+            // The entries of a folder that could not be created fail with it.
+            let folder_failure = request
+                .target
+                .parent(item.target())
+                .and_then(|parent| failed_folders.get(&parent).cloned());
+            let result = match folder_failure {
+                Some(error) => Err(error),
+                None => {
+                    self.run_item(id, &request, &item, direction, &mut control)
+                        .await
                 }
-                Item::File {
+            };
+            match result {
+                Ok(FileOutcome::Interrupted(signal)) => return Ok(Outcome::Interrupted(signal)),
+                Ok(FileOutcome::Done { bytes, skipped }) => self.progress(id, |job| {
+                    if again.is_some() {
+                        job.failed.remove(&index);
+                    } else {
+                        job.next_item += 1;
+                    }
+                    if let Item::File { target, size, .. } = &item {
+                        job.partial.remove(target);
+                        job.completed_bytes += bytes;
+                        // The listing may have known no size or an older one.
+                        if let Some(total) = job.snapshot.total.as_mut() {
+                            *total = (*total + bytes).saturating_sub(size.unwrap_or(0));
+                        }
+                        job.snapshot.transferred = job.completed_bytes;
+                        job.snapshot.files_done += 1;
+                        if skipped {
+                            job.snapshot.skipped += 1;
+                            job.snapshot.existing_bytes += bytes;
+                        }
+                    }
+                }),
+                Err(error) if concerns_entry(&error) => {
+                    if let Item::Directory { target } = &item {
+                        failed_folders.insert(target.clone(), error.clone());
+                    }
+                    self.progress(id, |job| {
+                        job.failed.insert(index, error);
+                        if again.is_none() {
+                            job.next_item += 1;
+                        }
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    // Lists the folders that could not be listed before and adds what they hold to the plan;
+    // `false` when the job stopped meanwhile.
+    async fn relist(
+        &self,
+        id: JobId,
+        request: &TransferRequest,
+        control: &watch::Receiver<Control>,
+    ) -> Result<bool> {
+        let folders: Vec<Folder> = self
+            .with_job(id, |job| {
+                job.unlisted
+                    .iter()
+                    .map(|(folder, _)| folder.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if folders.is_empty() {
+            return Ok(true);
+        }
+        let Some(found) = walk(request, folders, control).await? else {
+            return Ok(false);
+        };
+        let (files, bytes) = plan_size(&found.plan);
+        self.change(id, |job| {
+            job.unlisted = found.unlisted;
+            job.snapshot.files_total = Some(job.snapshot.files_total.unwrap_or(0) + files);
+            job.snapshot.total = Some(job.snapshot.total.unwrap_or(0) + bytes);
+            job.snapshot.rejected.extend(found.rejected);
+            if let Some(plan) = job.plan.as_mut() {
+                plan.extend(found.plan);
+            }
+        });
+        Ok(true)
+    }
+
+    async fn run_item(
+        &self,
+        id: JobId,
+        request: &TransferRequest,
+        item: &Item,
+        direction: TransferDirection,
+        control: &mut watch::Receiver<Control>,
+    ) -> Result<FileOutcome> {
+        match item {
+            Item::Directory { target } => {
+                if request.target.ensure_directory(target).await? {
+                    self.remember_created(id, request.target.as_ref(), target);
+                }
+                Ok(FileOutcome::Done {
+                    bytes: 0,
+                    skipped: false,
+                })
+            }
+            Item::File {
+                source,
+                target,
+                size,
+                modified,
+                levels,
+            } => {
+                let file = request.source.file_name(source).to_string();
+                self.progress(id, |job| job.snapshot.current_file = Some(file));
+                let file = FileItem {
                     source,
                     target,
-                    size,
-                    modified,
-                    levels,
-                } => {
-                    let file = request.source.file_name(source).to_string();
-                    self.progress(id, |job| job.snapshot.current_file = Some(file));
-                    let file = FileItem {
-                        source,
-                        target,
-                        size: *size,
-                        modified: *modified,
-                        levels: *levels,
-                    };
-                    match self
-                        .transfer_file(id, &request, &file, direction, &mut control)
-                        .await?
-                    {
-                        Some(Outcome::Interrupted(signal)) => {
-                            return Ok(Outcome::Interrupted(signal));
-                        }
-                        Some(Outcome::Completed) => {}
-                        None => skipped = true,
-                    }
-                }
+                    size: *size,
+                    modified: *modified,
+                    levels: *levels,
+                };
+                self.transfer_file(id, request, &file, direction, control)
+                    .await
             }
-            self.progress(id, |job| {
-                job.next_item += 1;
-                if let Item::File { target, size, .. } = &item {
-                    job.partial.remove(target);
-                    job.completed_bytes += size;
-                    job.snapshot.transferred = job.completed_bytes;
-                    job.snapshot.files_done += 1;
-                    if skipped {
-                        job.snapshot.skipped += 1;
-                        job.snapshot.existing_bytes += size;
-                    }
-                }
-            });
         }
     }
 
@@ -1142,17 +1284,32 @@ impl TransferQueue {
         file: &FileItem<'_>,
         direction: TransferDirection,
         control: &mut watch::Receiver<Control>,
-    ) -> Result<Option<Outcome>> {
+    ) -> Result<FileOutcome> {
         let FileItem {
             source,
-            size,
+            size: listed,
             modified,
             ..
         } = *file;
+        // A file copied before may have changed since the listing.
+        let again = self
+            .with_job(id, |job| job.partial.contains_key(file.target))
+            .unwrap_or(false);
+        let mut size = if listed.is_none() || again {
+            current_size(request, source, listed).await
+        } else {
+            listed
+        };
+        let file = &FileItem { size, ..*file };
         let resumable = can_resume(request.source.as_ref(), request.target.as_ref());
         let (path, mut offset) = match self.resolve(id, request, file, resumable, control).await? {
-            Resolution::Skip => return Ok(None),
-            Resolution::Interrupted(signal) => return Ok(Some(Outcome::Interrupted(signal))),
+            Resolution::Skip => {
+                return Ok(FileOutcome::Done {
+                    bytes: size.unwrap_or(0),
+                    skipped: true,
+                });
+            }
+            Resolution::Interrupted(signal) => return Ok(FileOutcome::Interrupted(signal)),
             Resolution::Created(path) => {
                 self.remember_created(id, request.target.as_ref(), &path);
                 (path, 0)
@@ -1160,15 +1317,9 @@ impl TransferQueue {
             Resolution::Copy { path, offset } => (path, if resumable { offset } else { 0 }),
         };
         let target = file.target;
-        self.progress(id, |job| {
-            if !job.partial.contains_key(target) {
-                job.snapshot.existing_bytes += offset;
-            }
-            job.partial.insert(target.to_string(), path.clone());
-            if !job.snapshot.is_directory {
-                job.snapshot.target_path.clone_from(&path);
-            }
-        });
+        // Until the target is opened for writing it still holds what it held before, so neither
+        // a retry nor a later run may take its size for a part of the copy.
+        let mut opened = false;
         let base = self.with_job(id, |job| job.completed_bytes).unwrap_or(0);
         let options = self
             .with_job(id, |job| job.options.clone())
@@ -1179,9 +1330,11 @@ impl TransferQueue {
         let limiters = self.limiters(direction);
         let mut progress = Progress::new();
         let mut attempt = 0;
+        let mut copied = 0;
         loop {
             let result = {
                 let mut report = |position: u64| {
+                    copied = position;
                     let now = Instant::now();
                     let speed = progress.record(now, position);
                     if progress.should_emit(now) {
@@ -1192,6 +1345,21 @@ impl TransferQueue {
                         });
                     }
                 };
+                let mut open = || {
+                    if opened {
+                        return;
+                    }
+                    opened = true;
+                    self.progress(id, |job| {
+                        if !job.partial.contains_key(target) {
+                            job.snapshot.existing_bytes += offset;
+                        }
+                        job.partial.insert(target.to_string(), path.clone());
+                        if !job.snapshot.is_directory {
+                            job.snapshot.target_path.clone_from(&path);
+                        }
+                    });
+                };
                 let stream = Stream {
                     source,
                     target: &path,
@@ -1200,7 +1368,7 @@ impl TransferQueue {
                     modified: stamp,
                     limiters: &limiters,
                 };
-                copy_stream(request, &stream, control, &mut report).await
+                copy_stream(request, &stream, control, &mut open, &mut report).await
             };
             match result {
                 Ok(Outcome::Completed) => {
@@ -1208,11 +1376,14 @@ impl TransferQueue {
                         let _ = request.target.set_modified(&path, time).await;
                     }
                     if self.state().checksum != ChecksumMode::Off {
-                        self.verify(id, request, file, &path).await?;
+                        self.verify(id, request, file, &path, copied).await?;
                     }
-                    return Ok(Some(Outcome::Completed));
+                    return Ok(FileOutcome::Done {
+                        bytes: copied,
+                        skipped: false,
+                    });
                 }
-                Ok(outcome) => return Ok(Some(outcome)),
+                Ok(Outcome::Interrupted(signal)) => return Ok(FileOutcome::Interrupted(signal)),
                 Err(error) if is_retryable(&error) && attempt < self.state().retry.attempts => {
                     attempt += 1;
                     let delay = self.state().retry.delay_before(attempt);
@@ -1223,12 +1394,18 @@ impl TransferQueue {
                     tokio::select! {
                         () = tokio::time::sleep(delay) => {}
                         signal = wait_for_stop(control) => {
-                            return Ok(Some(Outcome::Interrupted(signal)));
+                            return Ok(FileOutcome::Interrupted(signal));
                         }
                     }
-                    offset = if resumable {
+                    size = current_size(request, source, size).await;
+                    offset = if !opened {
+                        offset
+                    } else if resumable {
                         match request.target.metadata(&path).await {
-                            Ok(entry) => entry.size.unwrap_or(0).min(size),
+                            Ok(entry) => {
+                                let existing = entry.size.unwrap_or(0);
+                                size.map_or(existing, |size| existing.min(size))
+                            }
                             Err(error) if error.kind() == ErrorKind::NotFound => 0,
                             Err(_) => offset,
                         }
@@ -1247,6 +1424,7 @@ impl TransferQueue {
         request: &TransferRequest,
         file: &FileItem<'_>,
         path: &str,
+        copied: u64,
     ) -> Result<()> {
         self.change(id, |job| {
             job.snapshot.status = JobStatus::Verifying;
@@ -1257,7 +1435,7 @@ impl TransferQueue {
             file.source,
             request.target.as_ref(),
             path,
-            file.size,
+            copied,
         )
         .await?;
         self.change(id, |job| {
@@ -1311,7 +1489,11 @@ impl TransferQueue {
                 Err(error) if error.kind() == ErrorKind::NotFound => 0,
                 Err(error) => return Err(error),
             };
-            let offset = if offset > size { 0 } else { offset };
+            let offset = if size.is_some_and(|size| offset > size) {
+                0
+            } else {
+                offset
+            };
             return Ok(Resolution::Copy { path, offset });
         }
         let existing = match file_system.metadata(target).await {
@@ -1324,7 +1506,7 @@ impl TransferQueue {
         if existing.is_directory() {
             return Err(Error::new(ErrorKind::AlreadyExists, target));
         }
-        let target_size = existing.size.unwrap_or(0);
+        let target_size = existing.size;
         let (policy, case_check, case_folders, run) = self
             .with_job(id, |job| {
                 (
@@ -1340,6 +1522,11 @@ impl TransferQueue {
             policy,
             ConflictPolicy::Ask | ConflictPolicy::Overwrite | ConflictPolicy::Resume
         );
+        // Writing the copy would empty the source before it is read.
+        if replaces && is_same_file(request.source.as_ref(), file.source, file_system, target).await
+        {
+            return Err(Error::new(ErrorKind::SameFile, target));
+        }
         let existing_name = match case_check {
             CaseCheck::Clash => Some(
                 self.existing_name(id, file_system, target, file.levels + case_folders)
@@ -1366,47 +1553,45 @@ impl TransferQueue {
             .then(|| self.with_job(id, |job| job.case_answer).flatten())
             .flatten()
             .filter(|answer| !(differs_in_case && *answer == ConflictDecision::Resume));
-        let decision = match (policy, case_answer) {
-            (ConflictPolicy::Ask, Some(answer)) => answer,
-            (ConflictPolicy::Ask, None) => {
-                let (sender, receiver) = oneshot::channel();
-                let pending_case = existing_name.is_some();
-                let conflict = Conflict {
-                    job: id,
-                    target_path: target.to_string(),
-                    source_size: size,
-                    target_size,
-                    can_resume: resumable,
-                    existing_name,
-                    run,
-                };
-                self.change(id, |job| {
-                    job.pending = Some(sender);
-                    job.pending_case = pending_case;
-                    job.snapshot.status = JobStatus::WaitingForDecision;
-                });
-                emit(&self.state(), TransferEvent::Conflict(conflict));
-                let mut stop = control.clone();
-                let decision = tokio::select! {
-                    decision = receiver => decision.ok(),
-                    signal = wait_for_cancel(&mut stop) => {
-                        return Ok(Resolution::Interrupted(signal));
-                    }
-                };
-                self.change(id, |job| job.snapshot.status = JobStatus::Running);
-                match decision {
-                    Some(decision) => decision,
-                    None => return Ok(Resolution::Interrupted(Control::Cancel)),
-                }
-            }
-            (ConflictPolicy::Overwrite, _) => ConflictDecision::Overwrite,
-            (ConflictPolicy::Skip, _) => ConflictDecision::Skip,
-            (ConflictPolicy::Resume, _) => ConflictDecision::Resume,
-            (ConflictPolicy::Rename, _) => ConflictDecision::Rename,
+        // Resuming continues a shorter copy of the source, so only a file known to be smaller
+        // can be resumed.
+        let shorter =
+            matches!((target_size, size), (Some(existing), Some(size)) if existing < size);
+        let equal = target_size.is_some() && target_size == size;
+        let conflict = Conflict {
+            job: id,
+            target_path: target.to_string(),
+            source_size: size.unwrap_or(0),
+            target_size: target_size.unwrap_or(0),
+            can_resume: resumable && shorter,
+            existing_name,
+            run,
+        };
+        let (decision, asked) = match (policy, case_answer) {
+            (ConflictPolicy::Ask, Some(answer)) => (answer, false),
+            (ConflictPolicy::Ask, None) => match self.ask(id, conflict.clone(), control).await {
+                Ok(decision) => (decision, true),
+                Err(signal) => return Ok(Resolution::Interrupted(signal)),
+            },
+            (ConflictPolicy::Overwrite, _) => (ConflictDecision::Overwrite, false),
+            (ConflictPolicy::Skip, _) => (ConflictDecision::Skip, false),
+            (ConflictPolicy::Resume, _) => (ConflictDecision::Resume, false),
+            (ConflictPolicy::Rename, _) => (ConflictDecision::Rename, false),
         };
         // The existing file is another file, so resuming would append to it.
         let decision = match decision {
             ConflictDecision::Resume if differs_in_case => ConflictDecision::Overwrite,
+            decision => decision,
+        };
+        // A remembered answer to resume asks before it would replace a file that is larger or
+        // of unknown size. An answer to resume this very file never replaces it either.
+        let decision = match decision {
+            ConflictDecision::Resume if !shorter && !equal && !asked => {
+                match self.ask(id, conflict, control).await {
+                    Ok(decision) => decision,
+                    Err(signal) => return Ok(Resolution::Interrupted(signal)),
+                }
+            }
             decision => decision,
         };
         Ok(match decision {
@@ -1415,17 +1600,43 @@ impl TransferQueue {
                 offset: 0,
             },
             ConflictDecision::Skip => Resolution::Skip,
-            ConflictDecision::Resume if target_size == size => Resolution::Skip,
+            ConflictDecision::Resume if !shorter => Resolution::Skip,
+            // A smaller file is a copy that stopped early, so it is copied again where the
+            // target cannot append.
             ConflictDecision::Resume if !resumable => Resolution::Copy {
                 path: target.to_string(),
                 offset: 0,
             },
             ConflictDecision::Resume => Resolution::Copy {
                 path: target.to_string(),
-                offset: if target_size < size { target_size } else { 0 },
+                offset: target_size.unwrap_or(0),
             },
             ConflictDecision::Rename => Resolution::Created(free_name(file_system, target).await?),
         })
+    }
+
+    // Waits for the answer to the conflict; `Err` holds the signal that stopped the job meanwhile.
+    async fn ask(
+        &self,
+        id: JobId,
+        conflict: Conflict,
+        control: &watch::Receiver<Control>,
+    ) -> std::result::Result<ConflictDecision, Control> {
+        let (sender, receiver) = oneshot::channel();
+        let pending_case = conflict.existing_name.is_some();
+        self.change(id, |job| {
+            job.pending = Some(sender);
+            job.pending_case = pending_case;
+            job.snapshot.status = JobStatus::WaitingForDecision;
+        });
+        emit(&self.state(), TransferEvent::Conflict(conflict));
+        let mut stop = control.clone();
+        let decision = tokio::select! {
+            decision = receiver => decision.ok(),
+            signal = wait_for_cancel(&mut stop) => return Err(signal),
+        };
+        self.change(id, |job| job.snapshot.status = JobStatus::Running);
+        decision.ok_or(Control::Cancel)
     }
 
     // Spelling
@@ -1704,6 +1915,29 @@ fn is_retryable(error: &Error) -> bool {
     matches!(error.kind(), ErrorKind::ConnectionFailed | ErrorKind::Other)
 }
 
+// Errors that concern one entry only, so the job goes on with the others and tries the entry
+// again on the next run.
+fn concerns_entry(error: &Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::NotFound
+            | ErrorKind::PermissionDenied
+            | ErrorKind::NotADirectory
+            | ErrorKind::AlreadyExists
+            | ErrorKind::InvalidName
+            | ErrorKind::SameFile
+            | ErrorKind::ChecksumMismatch
+    )
+}
+
+// The number of files in the plan and their known size.
+fn plan_size(plan: &[Item]) -> (usize, u64) {
+    plan.iter().fold((0, 0), |(files, bytes), item| match item {
+        Item::File { size, .. } => (files + 1, bytes + size.unwrap_or(0)),
+        Item::Directory { .. } => (files, bytes),
+    })
+}
+
 async fn wait_for_stop(control: &mut watch::Receiver<Control>) -> Control {
     loop {
         let current = *control.borrow_and_update();
@@ -1742,10 +1976,12 @@ fn job_name(request: &TransferRequest) -> String {
     name.to_string()
 }
 
+#[derive(Default)]
 struct Scan {
     plan: Vec<Item>,
     is_directory: bool,
     rejected: Vec<String>,
+    unlisted: Vec<(Folder, Error)>,
 }
 
 async fn scan(
@@ -1753,33 +1989,63 @@ async fn scan(
     target_root: &str,
     control: &watch::Receiver<Control>,
 ) -> Result<Option<Scan>> {
-    let source = request.source.as_ref();
-    let target = request.target.as_ref();
-    let root = source.metadata(&request.source_path).await?;
+    let root = request.source.metadata(&request.source_path).await?;
     if !root.is_directory() {
         let item = Item::File {
             source: request.source_path.clone(),
             target: target_root.to_string(),
-            size: root.size.unwrap_or(0),
+            size: root.size,
             modified: root.modified,
             levels: 1,
         };
         return Ok(Some(Scan {
             plan: vec![item],
-            is_directory: false,
-            rejected: Vec::new(),
+            ..Scan::default()
         }));
     }
-    let mut plan = vec![Item::Directory {
+    let folder = Folder {
+        source: request.source_path.clone(),
         target: target_root.to_string(),
-    }];
-    let mut rejected = Vec::new();
-    let mut pending = VecDeque::from([(request.source_path.clone(), target_root.to_string(), 0)]);
-    while let Some((source_directory, target_directory, depth)) = pending.pop_front() {
+        depth: 0,
+    };
+    let Some(mut found) = walk(request, vec![folder], control).await? else {
+        return Ok(None);
+    };
+    found.plan.insert(
+        0,
+        Item::Directory {
+            target: target_root.to_string(),
+        },
+    );
+    Ok(Some(found))
+}
+
+// Lists the folders and the folders below them, level by level.
+async fn walk(
+    request: &TransferRequest,
+    folders: Vec<Folder>,
+    control: &watch::Receiver<Control>,
+) -> Result<Option<Scan>> {
+    let source = request.source.as_ref();
+    let target = request.target.as_ref();
+    let mut found = Scan {
+        is_directory: true,
+        ..Scan::default()
+    };
+    let mut pending = VecDeque::from(folders);
+    while let Some(folder) = pending.pop_front() {
         if *control.borrow() != Control::Run {
             return Ok(None);
         }
-        let mut entries = source.list(&source_directory).await?;
+        let mut entries = match source.list(&folder.source).await {
+            Ok(entries) => entries,
+            // Only the folder of the job must be readable, any other is listed again later.
+            Err(error) if folder.depth > 0 && concerns_entry(&error) => {
+                found.unlisted.push((folder, error));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         crate::sort_entries(
             &mut entries,
             crate::SortKey::Name,
@@ -1787,47 +2053,60 @@ async fn scan(
         );
         for entry in entries {
             let paths = source
-                .child(&source_directory, &entry.name)
+                .child(&folder.source, &entry.name)
                 .and_then(|source_path| {
                     target
-                        .child(&target_directory, &entry.name)
+                        .child(&folder.target, &entry.name)
                         .map(|target_path| (source_path, target_path))
                 });
             let Ok((source_path, target_path)) = paths else {
-                rejected.push(shown_child(source, &source_directory, &entry.name));
+                found
+                    .rejected
+                    .push(shown_child(source, &folder.source, &entry.name));
                 continue;
             };
             if entry.is_directory() {
-                if depth >= MAX_DEPTH || entry.is_link {
+                if folder.depth >= MAX_DEPTH || entry.is_link {
                     continue;
                 }
-                plan.push(Item::Directory {
+                found.plan.push(Item::Directory {
                     target: target_path.clone(),
                 });
-                pending.push_back((source_path, target_path, depth + 1));
-            } else {
-                plan.push(Item::File {
+                pending.push_back(Folder {
                     source: source_path,
                     target: target_path,
-                    size: entry.size.unwrap_or(0),
+                    depth: folder.depth + 1,
+                });
+            } else {
+                found.plan.push(Item::File {
+                    source: source_path,
+                    target: target_path,
+                    size: entry.size,
                     modified: entry.modified,
                     // The folder of the job, the folders below it and the file.
-                    levels: depth + 2,
+                    levels: folder.depth + 2,
                 });
             }
         }
     }
-    Ok(Some(Scan {
-        plan,
-        is_directory: true,
-        rejected,
-    }))
+    Ok(Some(found))
 }
 
+// A listing can lack the size, such as for a link on an FTP server, or hold an older one, such
+// as for a log that grows, while the file itself knows it.
+async fn current_size(request: &TransferRequest, source: &str, known: Option<u64>) -> Option<u64> {
+    match request.source.metadata(source).await {
+        Ok(entry) => entry.size.or(known),
+        Err(_) => known,
+    }
+}
+
+// `opened` runs once the target is open for writing, which is when it starts to change.
 async fn copy_stream(
     request: &TransferRequest,
     stream: &Stream<'_>,
     control: &mut watch::Receiver<Control>,
+    opened: &mut impl FnMut(),
     report: &mut impl FnMut(u64),
 ) -> Result<Outcome> {
     let Stream {
@@ -1841,8 +2120,14 @@ async fn copy_stream(
     let mut reader = request.source.open_read(source, offset).await?;
     let mut writer = request
         .target
-        .open_write_sized(target, offset, size.saturating_sub(offset), modified)
+        .open_write_sized(
+            target,
+            offset,
+            size.map_or(0, |size| size.saturating_sub(offset)),
+            modified,
+        )
         .await?;
+    opened();
     let mut buffer = vec![0; BUFFER_SIZE];
     let mut position = offset;
     report(position);

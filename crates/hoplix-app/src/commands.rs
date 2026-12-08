@@ -5,9 +5,10 @@ use iced::widget::operation;
 use iced::widget::scrollable::Viewport;
 use iced::{Task, widget};
 
-use crate::app::{Hoplix, LoadState, MenuId, Message, Page, SiteSelection, Tab, TabMessage};
+use crate::app::{Hoplix, LoadState, MenuId, Message, Page, SiteSelection, Tab, TabId, TabMessage};
 use crate::batch_rename::BatchRenameMessage;
 use crate::compare::CompareMessage;
+use crate::copy_path;
 use crate::file_list::{BookmarkChoice, ListMessage};
 use crate::preview::PreviewMessage;
 use crate::properties::PropertiesMessage;
@@ -284,8 +285,10 @@ impl Hoplix {
 
     fn palette_offers(&self, action: &Action) -> bool {
         let tab = self.focused_tab();
-        let selected = tab.is_some_and(|tab| !tab.selection.is_empty());
+        let searching = tab.is_some_and(|tab| tab.search.is_some());
+        let selected = tab.is_some_and(Tab::has_transfer_sources);
         match action {
+            _ if searching && acts_on_entries(action) => false,
             Action::Open | Action::ContextMenu => selected,
             Action::CopyToOtherSide => {
                 selected && tab.is_some_and(|tab| self.other_side_target(tab.id).is_some())
@@ -406,6 +409,14 @@ impl Hoplix {
     // Actions
 
     pub(crate) fn run_action(&mut self, action: Action) -> Task<Message> {
+        if let Some(id) = self
+            .focused_tab()
+            .filter(|tab| tab.search.is_some())
+            .map(|tab| tab.id)
+            && let Some(task) = self.run_result_action(id, &action)
+        {
+            return task;
+        }
         let focused = self.focused_tab().map(|tab| tab.id);
         let on_tab = |message: TabMessage| match focused {
             Some(id) => Message::Tab(id, message),
@@ -628,9 +639,88 @@ impl Hoplix {
         let pane = self.panes.get_mut(self.focused_pane)?;
         pane.tabs.get_mut(pane.active)
     }
+
+    // Search results
+
+    // The results hide the rows of the folder, so commands for the selection act on the chosen
+    // result instead, or not at all.
+    fn run_result_action(&mut self, id: TabId, action: &Action) -> Option<Task<Message>> {
+        let results = self.tab_by_id(id)?.search.as_ref()?;
+        let chosen = results.selected.filter(|index| *index < results.hits.len());
+        Some(match action {
+            Action::MoveSelection { delta, .. } => self.move_result(id, *delta),
+            Action::SelectEdge { last, .. } => {
+                self.move_result(id, if *last { isize::MAX } else { isize::MIN })
+            }
+            Action::Open => match chosen {
+                Some(index) => self.update(Message::Search(SearchMessage::Reveal(id, index))),
+                None => Task::none(),
+            },
+            Action::CopyPath => self.copy_result_path(id),
+            _ if acts_on_entries(action) => Task::none(),
+            _ => return None,
+        })
+    }
+
+    fn move_result(&mut self, id: TabId, delta: isize) -> Task<Message> {
+        let Some(results) = self.tab_mut(id).and_then(|tab| tab.search.as_mut()) else {
+            return Task::none();
+        };
+        let count = results.hits.len();
+        let Some(last) = count.checked_sub(1) else {
+            return Task::none();
+        };
+        let index = match results.selected {
+            None if delta < 0 => last,
+            None => 0,
+            Some(current) => current.saturating_add_signed(delta).min(last),
+        };
+        results.selected = Some(index);
+        match results
+            .viewport
+            .and_then(|viewport| reveal_offset(&viewport, index, count))
+        {
+            Some(offset) => operation::scroll_to(
+                ui::results_list_id(id),
+                operation::AbsoluteOffset {
+                    x: None,
+                    y: Some(offset),
+                },
+            ),
+            None => Task::none(),
+        }
+    }
+
+    fn copy_result_path(&mut self, id: TabId) -> Task<Message> {
+        let Some(path) = self.tab_by_id(id).and_then(|tab| {
+            let results = tab.search.as_ref()?;
+            let path = results
+                .selected
+                .and_then(|index| results.hits.get(index))
+                .map_or(&results.root, |hit| &hit.path);
+            Some(copy_path::location(tab.file_system.as_ref(), path))
+        }) else {
+            return Task::none();
+        };
+        self.notice = Some(self.strings.get("copy_path.copied.one").to_string());
+        iced::clipboard::write(path)
+    }
 }
 
 // Helpers
+
+fn acts_on_entries(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Rename
+            | Action::BatchRename
+            | Action::Edit
+            | Action::Delete
+            | Action::SelectAll
+            | Action::Properties
+            | Action::ContextMenu
+    )
+}
 
 pub(crate) fn reveal_offset(viewport: &Viewport, index: usize, count: usize) -> Option<f32> {
     if count == 0 {
