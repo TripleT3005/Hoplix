@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Fixed
-
-- The question about an existing file no longer gets lost when it arrives while another dialog is open: it appears once that dialog is closed. Before, the transfer waited for a decision forever. The question about an unknown server key also waits instead of replacing an open dialog, and a dialog that appears by itself closes open menus and the command palette, so a menu entry can no longer replace it.
-
-### Deutsch
-
-#### Behoben
-
-- Die Rückfrage zu einer vorhandenen Datei geht nicht mehr verloren, wenn sie bei offenem Dialog eintrifft: Sie erscheint, sobald dieser Dialog geschlossen ist. Bisher wartete die Übertragung dann für immer auf eine Entscheidung. Auch die Frage nach einem unbekannten Serverschlüssel wartet, statt einen offenen Dialog zu ersetzen, und ein Dialog, der von selbst erscheint, schließt offene Menüs und die Befehlspalette, sodass ein Menüeintrag ihn nicht mehr ersetzen kann.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
