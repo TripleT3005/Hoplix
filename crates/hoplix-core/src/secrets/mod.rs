@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 pub use keyring::Keyring;
 pub use vault::{DEFAULT_ITERATIONS, VAULT_FILE, Vault};
 
-use crate::{Error, ErrorKind, Result, remove_if_present};
+use crate::storage::read_if_present;
+use crate::{Error, ErrorKind, Result, SETTINGS_FILE, key_value, remove_if_present};
 
 // Constants
 
@@ -14,6 +15,8 @@ const SITE_PREFIX: &str = "site/";
 const PROXY_PREFIX: &str = "proxy/";
 const JUMP_PREFIX: &str = "jump/";
 const MOVE_ATTEMPTS: usize = 3;
+/// The setting in which the app remembers that a portable copy keeps its passwords in the keyring.
+pub const PORTABLE_KEYRING_SETTING: &str = "portable_keyring";
 
 // Types
 
@@ -51,6 +54,33 @@ impl SecretBackend {
             Self::Keyring
         }
     }
+
+    /// Where saved passwords go: an existing vault always wins. In portable mode the vault is the
+    /// default, because entries in the keyring would stay on the computer, unless the keyring was
+    /// chosen for this portable copy.
+    pub fn preferred(directory: &Path, portable: bool, portable_keyring: bool) -> Self {
+        if Vault::exists(directory) || (portable && !portable_keyring) {
+            Self::Vault
+        } else {
+            Self::Keyring
+        }
+    }
+
+    /// Like `preferred`, with the choice for portable mode read from the settings of the app.
+    pub fn configured(directory: &Path, portable: bool) -> Self {
+        Self::preferred(directory, portable, portable_keyring_chosen(directory))
+    }
+}
+
+fn portable_keyring_chosen(directory: &Path) -> bool {
+    let Ok(Some(text)) = read_if_present(&directory.join(SETTINGS_FILE)) else {
+        return false;
+    };
+    key_value::parse(&text)
+        .into_iter()
+        .rev()
+        .find(|(key, _)| key == PORTABLE_KEYRING_SETTING)
+        .is_some_and(|(_, value)| value.parse() == Ok(true))
 }
 
 // Names
@@ -248,6 +278,66 @@ mod tests {
         assert_eq!(SecretBackend::detect(&directory), SecretBackend::Keyring);
         Vault::create_with_iterations(&directory, &test_password(), 1_000).expect("created");
         assert_eq!(SecretBackend::detect(&directory), SecretBackend::Vault);
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn portable_copies_keep_passwords_off_the_computer() {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-preferred-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("creating failed");
+        for (portable, keyring, expected) in [
+            (false, false, SecretBackend::Keyring),
+            (false, true, SecretBackend::Keyring),
+            (true, false, SecretBackend::Vault),
+            (true, true, SecretBackend::Keyring),
+        ] {
+            assert_eq!(
+                SecretBackend::preferred(&directory, portable, keyring),
+                expected,
+                "portable {portable}, keyring {keyring}"
+            );
+        }
+        assert_eq!(
+            SecretBackend::configured(&directory, true),
+            SecretBackend::Vault
+        );
+        assert_eq!(
+            SecretBackend::configured(&directory, false),
+            SecretBackend::Keyring
+        );
+
+        let settings = directory.join(SETTINGS_FILE);
+        for (text, expected) in [
+            ("portable_keyring = true\n", SecretBackend::Keyring),
+            (
+                "portable_keyring = true\nportable_keyring = false\n",
+                SecretBackend::Vault,
+            ),
+            ("portable_keyring = yes\n", SecretBackend::Vault),
+        ] {
+            std::fs::write(&settings, text).expect("writing failed");
+            assert_eq!(
+                SecretBackend::configured(&directory, true),
+                expected,
+                "{text}"
+            );
+        }
+        std::fs::write(&settings, [0xff]).expect("writing failed");
+        assert_eq!(
+            SecretBackend::configured(&directory, true),
+            SecretBackend::Vault
+        );
+
+        Vault::create_with_iterations(&directory, &test_password(), 1_000).expect("created");
+        std::fs::write(&settings, "portable_keyring = true\n").expect("writing failed");
+        for portable in [false, true] {
+            assert_eq!(
+                SecretBackend::configured(&directory, portable),
+                SecretBackend::Vault
+            );
+        }
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
 
