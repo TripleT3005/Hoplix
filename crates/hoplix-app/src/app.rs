@@ -346,6 +346,8 @@ pub struct Hoplix {
     pub recent: RecentList,
     pub dialog: Option<Dialog>,
     pub(crate) parked_dialog: Option<Dialog>,
+    // Questions that arrive while another dialog is open wait here instead of replacing it.
+    pub(crate) waiting_dialogs: VecDeque<Dialog>,
     pub sites: SiteList,
     pub(crate) known_sites: KnownSites,
     pub(crate) unreadable_files: HashSet<&'static str>,
@@ -690,6 +692,7 @@ impl Hoplix {
             recent: RecentList::default(),
             dialog: None,
             parked_dialog: None,
+            waiting_dialogs: VecDeque::new(),
             sites: SiteList::default(),
             known_sites: KnownSites::default(),
             unreadable_files: HashSet::new(),
@@ -790,6 +793,7 @@ impl Hoplix {
         let page = self.page;
         let notice = self.notice.clone();
         let overlay_was_open = self.has_overlay();
+        let dialog_was_open = self.dialog.is_some();
         let task = self.handle(message);
         if page == Page::Settings && self.page != page {
             self.save_pending_settings();
@@ -807,6 +811,16 @@ impl Hoplix {
         } else {
             task
         };
+        if self.dialog.is_none() {
+            self.dialog = self.waiting_dialogs.pop_front();
+        }
+        self.show_next_conflict();
+        if !dialog_was_open && self.dialog.is_some() {
+            // Menus are drawn above dialogs and would still replace one that appeared on its
+            // own, and the palette behind it would keep the keys meant for it.
+            self.menu = None;
+            self.palette = None;
+        }
         let task = match self.sync_preview() {
             Some(preview) => Task::batch([task, preview]),
             None => task,
@@ -932,7 +946,9 @@ impl Hoplix {
                     return self.answer_prompt(false);
                 }
                 if let Some(Dialog::Conflict { conflict, .. }) = &self.dialog {
-                    self.transfers.cancel(conflict.job);
+                    let job = conflict.job;
+                    self.transfers.cancel(job);
+                    self.forget_conflict(job);
                     self.dialog = None;
                     self.show_next_conflict();
                     return Task::none();
