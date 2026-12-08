@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Fixed
-
-- Deleting, renaming and creating a folder always act in the folder in which the dialog was opened. Before, a folder listing that arrived while the dialog was open, or the back button of the mouse, could make them delete or rename an entry with the same name in another folder. While a dialog is open, the back and forward buttons of the mouse no longer change the folder, and Del, F2 and F4 do nothing while a folder is still loading, like the buttons.
-
-### Deutsch
-
-#### Behoben
-
-- Löschen, Umbenennen und Neuer Ordner wirken immer in dem Ordner, in dem der Dialog geöffnet wurde. Bisher konnte eine Ordnerliste, die bei offenem Dialog ankam, oder die Zurück-Taste der Maus dazu führen, dass ein gleichnamiger Eintrag in einem anderen Ordner gelöscht oder umbenannt wurde. Bei offenem Dialog wechseln die Zurück- und Vor-Tasten der Maus den Ordner nicht mehr, und Entf, F2 und F4 bewirken wie die Schaltflächen nichts, solange ein Ordner noch lädt.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
