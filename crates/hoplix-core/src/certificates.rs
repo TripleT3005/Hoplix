@@ -47,6 +47,15 @@ pub fn certificate_fingerprint(der: &[u8]) -> String {
 
 // Configuration
 
+/// The TLS crypto provider for every connection: FTPS, WebDAV and the update check.
+#[expect(
+    deprecated,
+    reason = "rustls deprecated its ring provider because ring has no post-quantum key exchange; \n              Hoplix keeps ring until switching the provider is decided"
+)]
+pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 pub(crate) fn client_config(
     host: &str,
     port: u16,
@@ -54,7 +63,7 @@ pub(crate) fn client_config(
     trust: Option<HostKeyTrust>,
     rejection: Arc<Mutex<Option<Error>>>,
 ) -> Result<Arc<ClientConfig>> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crypto_provider();
     // On Linux the platform verifier fails without any system CA certificates (no
     // ca-certificates package); certificates the user trusted must still work then.
     let platform = Verifier::new(Arc::clone(&provider)).ok();
@@ -322,7 +331,7 @@ mod tests {
 
     fn check_without_platform(trust: Option<HostKeyTrust>, store: PathBuf) -> CertificateCheck {
         CertificateCheck {
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: crypto_provider(),
             platform: None,
             host: HOST.to_string(),
             port: PORT,

@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use quick_xml::NsReader;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -80,10 +78,8 @@ fn parse_limited(text: &str, max_elements: usize) -> Result<Element> {
                 let element = stack.pop().ok_or_else(|| invalid("unexpected end tag"))?;
                 attach(&mut stack, &mut root, element)?;
             }
-            Event::Text(content) => {
-                add_text(&mut stack, &content.xml10_content().map_err(malformed)?)?
-            }
-            Event::CData(content) => add_text(&mut stack, &content.decode().map_err(malformed)?)?,
+            Event::Text(content) => add_text(&mut stack, &content.xml10_content())?,
+            Event::CData(content) => add_text(&mut stack, &content.xml10_content())?,
             Event::GeneralRef(reference) => add_text(&mut stack, &resolve(&reference)?)?,
             Event::DocType(_) => return Err(invalid("document type declarations are not allowed")),
             Event::Decl(_) | Event::PI(_) | Event::Comment(_) => {}
@@ -101,14 +97,12 @@ fn element(namespace: &ResolveResult, start: &BytesStart) -> Result<Element> {
         attribute.map_err(malformed)?;
     }
     let namespace = match namespace {
-        ResolveResult::Bound(namespace) => String::from_utf8_lossy(namespace.into_inner()),
-        ResolveResult::Unbound | ResolveResult::Unknown(_) => Cow::Borrowed(""),
+        ResolveResult::Bound(namespace) => namespace.into_inner(),
+        ResolveResult::Unbound | ResolveResult::Unknown(_) => "",
     };
-    let name = start.local_name();
-    let name = std::str::from_utf8(name.into_inner()).map_err(|_| invalid("element name"))?;
     Ok(Element {
-        namespace: namespace.into_owned(),
-        name: name.to_string(),
+        namespace: namespace.to_string(),
+        name: start.local_name().into_inner().to_string(),
         ..Element::default()
     })
 }
@@ -117,8 +111,7 @@ fn resolve(reference: &BytesRef) -> Result<String> {
     if let Some(character) = reference.resolve_char_ref().map_err(malformed)? {
         return Ok(character.to_string());
     }
-    let name = reference.decode().map_err(malformed)?;
-    resolve_predefined_entity(&name)
+    resolve_predefined_entity(reference)
         .map(str::to_string)
         .ok_or_else(|| invalid("unknown entity"))
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use hoplix_core::{
     Conflict, ConflictDecision, ConflictPolicy, ExistingName, FileSystem, JobId, JobOptions,
-    JobSnapshot, JobStatus, SiteLimit, TransferEvent, TransferQueue, TransferRequest,
+    JobSnapshot, JobStatus, SiteLimit, TransferEvent, TransferQueue, TransferRequest, shown_name,
 };
 use iced::futures::SinkExt;
 use iced::keyboard::Modifiers;
@@ -412,7 +412,7 @@ impl Hoplix {
                 .iter()
                 .any(|other| other.path != tab.path && crate::ui::tab_title(other) == title);
             let label = if ambiguous {
-                format!("{title} ({})", tab.path)
+                format!("{title} ({})", shown_name(&tab.path))
             } else {
                 title
             };

@@ -341,7 +341,7 @@ fn encrypted_exports_carry_passwords_and_check_the_password() {
     fill_id(&mut harness, PATH_INPUT, &file);
     confirm_dialog(&mut harness, "Import");
     assert!(harness.has("The file is encrypted. Enter the password that was used for the export."));
-    fill_id(&mut harness, PASSWORD_INPUT, "wrong");
+    fill_id(&mut harness, PASSWORD_INPUT, &test_password());
     confirm_dialog(&mut harness, "Import");
     assert!(harness.has("The password is wrong."));
     assert!(matches!(&harness.app.dialog, Some(Dialog::ImportSites(_))));

@@ -1,4 +1,4 @@
-use hoplix_core::Site;
+use hoplix_core::{Site, shown_name};
 use iced::widget::{button, row, text};
 use iced::{Alignment, Element};
 
@@ -74,7 +74,7 @@ fn entries(app: &Hoplix) -> Vec<Element<'_, Message>> {
                 if !items.is_empty() {
                     items.push(menu::separator());
                 }
-                items.push(menu::heading(site.folder.as_str()));
+                items.push(menu::heading(shown_name(&site.folder)));
             }
         }
         items.push(entry(site));
@@ -84,8 +84,8 @@ fn entries(app: &Hoplix) -> Vec<Element<'_, Message>> {
 
 fn entry(site: &Site) -> Element<'_, Message> {
     menu::detail_item(
-        site.name.as_str(),
-        format!("{}://{}", site.protocol.scheme(), site.host),
+        shown_name(&site.name),
+        format!("{}://{}", site.protocol.scheme(), shown_name(&site.host)),
         Message::SiteConnect(site.id.clone()),
     )
 }
