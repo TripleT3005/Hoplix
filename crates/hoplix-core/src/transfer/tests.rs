@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll};
 
-use tokio::io::{AsyncRead, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{Sleep, timeout};
 
 use super::*;
@@ -14,11 +14,13 @@ use crate::{BoxFuture, Entry, LocalFileSystem, Reader, Writer};
 // Fakes
 
 type Pair = (Arc<dyn FileSystem>, Arc<dyn FileSystem>);
+type ListedSize = fn(u64) -> Option<u64>;
 
 #[derive(Debug, Default)]
 struct TestFileSystem {
     delay: Option<Duration>,
     failures: AtomicU32,
+    refused_opens: Mutex<u32>,
     fail_after: u64,
     remote: bool,
     hashes: bool,
@@ -28,9 +30,58 @@ struct TestFileSystem {
     announced: Mutex<Vec<(u64, Option<SystemTime>)>>,
     stall: Option<&'static str>,
     stalled: Notify,
+    listed_size: Option<ListedSize>,
+    unknown_size: bool,
+    strict_size: bool,
+    denied: Mutex<Vec<&'static str>>,
+}
+
+impl TestFileSystem {
+    fn denies(&self, path: &str) -> bool {
+        self.denied
+            .lock()
+            .is_ok_and(|denied| denied.iter().any(|name| path.ends_with(name)))
+    }
 }
 
 struct StalledReader;
+
+// Refuses more bytes than were announced, like an upload with a fixed length.
+struct StrictWriter {
+    inner: Writer,
+    left: u64,
+}
+
+impl AsyncWrite for StrictWriter {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        if buffer.len() as u64 > self.left {
+            return Poll::Ready(Err(std::io::Error::other("more than announced")));
+        }
+        let written = Pin::new(&mut self.inner).poll_write(context, buffer);
+        if let Poll::Ready(Ok(written)) = written {
+            self.left -= written as u64;
+        }
+        written
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(context)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(context)
+    }
+}
 
 struct TestReader {
     inner: Reader,
@@ -88,16 +139,44 @@ impl FileSystem for TestFileSystem {
         self.remote
     }
 
+    fn url(&self, path: &str) -> Option<String> {
+        self.remote
+            .then(|| format!("sftp://demo@files.example.test/{}", path.replace('\\', "/")))
+    }
+
     fn home(&self) -> BoxFuture<'_, Result<String>> {
         LocalFileSystem.home()
     }
 
     fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
-        LocalFileSystem.list(path)
+        if self.denies(path) {
+            let error = Error::new(ErrorKind::PermissionDenied, path);
+            return Box::pin(async move { Err(error) });
+        }
+        let listing = LocalFileSystem.list(path);
+        Box::pin(async move {
+            let mut entries = listing.await?;
+            for entry in entries.iter_mut().filter(|entry| !entry.is_directory()) {
+                if let Some(listed_size) = self.listed_size {
+                    entry.size = entry.size.and_then(listed_size);
+                }
+                if self.unknown_size {
+                    entry.size = None;
+                }
+            }
+            Ok(entries)
+        })
     }
 
     fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
-        LocalFileSystem.metadata(path)
+        let metadata = LocalFileSystem.metadata(path);
+        Box::pin(async move {
+            let mut entry = metadata.await?;
+            if self.unknown_size && !entry.is_directory() {
+                entry.size = None;
+            }
+            Ok(entry)
+        })
     }
 
     fn create_directory(&self, path: &str) -> BoxFuture<'_, Result<()>> {
@@ -126,6 +205,17 @@ impl FileSystem for TestFileSystem {
         }
         let path = path.to_string();
         Box::pin(async move {
+            if self.denies(&path) {
+                return Err(Error::new(ErrorKind::PermissionDenied, path));
+            }
+            let refused = self.refused_opens.lock().is_ok_and(|mut left| {
+                let refused = *left > 0;
+                *left = left.saturating_sub(1);
+                refused
+            });
+            if refused {
+                return Err(Error::new(ErrorKind::ConnectionFailed, path));
+            }
             let inner = LocalFileSystem.open_read(&path, offset).await?;
             let mut left = self.failures.load(Ordering::SeqCst);
             let failing = loop {
@@ -170,7 +260,15 @@ impl FileSystem for TestFileSystem {
         if let Ok(mut announced) = self.announced.lock() {
             announced.push((size, modified));
         }
-        self.open_write(path, offset)
+        let writer = self.open_write(path, offset);
+        Box::pin(async move {
+            let inner = writer.await?;
+            if !self.strict_size || size == 0 {
+                return Ok(inner);
+            }
+            let strict: Writer = Box::new(StrictWriter { inner, left: size });
+            Ok(strict)
+        })
     }
 
     fn can_append(&self) -> bool {
@@ -376,7 +474,6 @@ async fn conflict_policies_apply() {
         (ConflictPolicy::Skip, &b"old"[..], &b"old"[..], 10),
         (ConflictPolicy::Overwrite, b"old", b"0123456789", 0),
         (ConflictPolicy::Resume, b"0123", b"0123456789", 4),
-        (ConflictPolicy::Resume, b"ABCDEFGHIJKL", b"0123456789", 0),
     ] {
         std::fs::write(&existing, before).expect("writing failed");
         queue.set_policy(policy);
@@ -406,6 +503,206 @@ async fn conflict_policies_apply() {
         "{}",
         done.target_path
     );
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_onto_their_source_fail_and_leave_it_intact() {
+    let directory = temporary_directory("transfer", "onto-itself");
+    let folder = directory.join("folder");
+    std::fs::create_dir_all(&folder).expect("creating failed");
+    let source = folder.join("data.txt");
+    std::fs::write(&source, b"0123456789").expect("writing failed");
+    let linked = directory.join("linked");
+    crate::test_support::link_folder(&folder, &linked);
+    let queue = TransferQueue::default();
+    let mut events = start(&queue);
+
+    let mut folders = vec![
+        text(&folder),
+        format!("{}{}", text(&folder), std::path::MAIN_SEPARATOR),
+        text(&linked),
+    ];
+    if cfg!(windows) {
+        folders.push(text(&folder).to_uppercase().replace('\\', "/"));
+    }
+    for policy in [
+        ConflictPolicy::Ask,
+        ConflictPolicy::Overwrite,
+        ConflictPolicy::Resume,
+    ] {
+        for folder in &folders {
+            let id = queue.add_with_policy(
+                TransferRequest {
+                    source: local(),
+                    source_path: text(&source),
+                    target: local(),
+                    target_directory: folder.clone(),
+                    target_name: None,
+                },
+                policy,
+            );
+            let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+            assert!(
+                matches!(&done.status, JobStatus::Failed(error) if error.kind() == ErrorKind::SameFile),
+                "{policy:?} into {folder}: {:?}",
+                done.status
+            );
+            assert_eq!(
+                std::fs::read(&source).expect("reading failed"),
+                b"0123456789"
+            );
+        }
+    }
+
+    let first: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+        remote: true,
+        ..TestFileSystem::default()
+    });
+    let second: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+        remote: true,
+        ..TestFileSystem::default()
+    });
+    let id = queue.add_with_policy(
+        request(first, &source, second, &folder),
+        ConflictPolicy::Overwrite,
+    );
+    let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    assert!(
+        matches!(&done.status, JobStatus::Failed(error) if error.kind() == ErrorKind::SameFile),
+        "{:?}",
+        done.status
+    );
+    assert_eq!(
+        std::fs::read(&source).expect("reading failed"),
+        b"0123456789"
+    );
+
+    for (policy, skipped) in [(ConflictPolicy::Skip, 1), (ConflictPolicy::Rename, 0)] {
+        let id = queue.add_with_policy(request(local(), &source, local(), &folder), policy);
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert_eq!(done.status, JobStatus::Completed, "{policy:?}");
+        assert_eq!(done.skipped, skipped, "{policy:?}");
+    }
+    assert_eq!(
+        std::fs::read(&source).expect("reading failed"),
+        b"0123456789"
+    );
+    assert_eq!(
+        std::fs::read(folder.join("data (1).txt")).expect("the copy is missing"),
+        b"0123456789"
+    );
+    LocalFileSystem
+        .remove_file(&text(&linked))
+        .await
+        .expect("removing the link failed");
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+async fn next_conflict(events: &mut mpsc::UnboundedReceiver<TransferEvent>) -> Conflict {
+    match wait_until(events, |event| matches!(event, TransferEvent::Conflict(_))).await {
+        TransferEvent::Conflict(conflict) => conflict,
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resuming_asks_before_it_would_replace_a_larger_file() {
+    let directory = temporary_directory("transfer", "resume-larger");
+    let source = directory.join("data.txt");
+    std::fs::write(&source, b"0123456789").expect("writing failed");
+    let target = directory.join("target");
+    std::fs::create_dir_all(&target).expect("creating failed");
+    let existing = target.join("data.txt");
+    std::fs::write(&existing, b"edited locally").expect("writing failed");
+    let no_append: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+        no_append: true,
+        ..TestFileSystem::default()
+    });
+    let queue = TransferQueue::default();
+    queue.set_policy(ConflictPolicy::Resume);
+    let mut events = start(&queue);
+
+    // An answer to resume that reaches the file anyway, such as one for all, skips it.
+    for writer in [local(), Arc::clone(&no_append)] {
+        let id = queue.add(request(local(), &source, writer, &target));
+        let conflict = next_conflict(&mut events).await;
+        assert_eq!(conflict.job, id);
+        assert_eq!((conflict.source_size, conflict.target_size), (10, 14));
+        assert!(!conflict.can_resume);
+        queue.decide(id, ConflictDecision::Resume, false);
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert_eq!(done.status, JobStatus::Completed);
+        assert_eq!(done.skipped, 1);
+        assert_eq!(
+            std::fs::read(&existing).expect("reading failed"),
+            b"edited locally"
+        );
+    }
+
+    let id = queue.add(request(local(), &source, local(), &target));
+    next_conflict(&mut events).await;
+    queue.decide(id, ConflictDecision::Overwrite, false);
+    let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(
+        std::fs::read(&existing).expect("reading failed"),
+        b"0123456789"
+    );
+    assert_eq!(queue.policy(), ConflictPolicy::Resume);
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_attempts_before_writing_never_count_the_old_file_as_copied() {
+    let directory = temporary_directory("transfer", "retry-before-writing");
+    let source = directory.join("data.bin");
+    std::fs::write(&source, content(1000)).expect("writing failed");
+    let queue = TransferQueue::default();
+    queue.set_retry_policy(RetryPolicy {
+        delay: Duration::from_millis(10),
+        ..RetryPolicy::default()
+    });
+    let mut events = start(&queue);
+
+    for (old, refused) in [(3000, 1), (400, 1), (3000, DEFAULT_RETRIES + 1)] {
+        let target = directory.join(format!("target-{old}-{refused}"));
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let existing = target.join("data.bin");
+        std::fs::write(&existing, vec![b'x'; old]).expect("writing failed");
+        let flaky: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+            refused_opens: Mutex::new(refused),
+            ..TestFileSystem::default()
+        });
+        let id = queue.add_with_policy(
+            request(flaky, &source, local(), &target),
+            ConflictPolicy::Overwrite,
+        );
+        let mut done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        if refused > DEFAULT_RETRIES {
+            assert!(
+                matches!(done.status, JobStatus::Failed(_)),
+                "{:?}",
+                done.status
+            );
+            assert_eq!(
+                std::fs::read(&existing).expect("reading failed"),
+                vec![b'x'; old]
+            );
+            let states = queue.job_states();
+            let state = states.iter().find(|state| state.id == id).expect("state");
+            assert!(state.resume.partial.is_empty(), "{:?}", state.resume);
+            queue.retry(id);
+            done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        }
+        assert_eq!(done.status, JobStatus::Completed, "{old} bytes before");
+        assert_eq!(done.existing_bytes, 0, "{old} bytes before");
+        assert_eq!(
+            std::fs::read(&existing).expect("reading failed"),
+            content(1000),
+            "{old} bytes before"
+        );
+    }
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
@@ -1498,6 +1795,79 @@ async fn verification_hashes_local_copies_and_checks_sizes_otherwise() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn copies_are_verified_by_what_was_copied_not_by_the_listed_size() {
+    let directory = temporary_directory("transfer", "listed-size");
+    let source = directory.join("source");
+    std::fs::create_dir_all(&source).expect("creating failed");
+    std::fs::write(source.join("data.bin"), content(3000)).expect("writing failed");
+    std::fs::write(source.join("notes.txt"), b"hello").expect("writing failed");
+    let queue = TransferQueue::default();
+    queue.set_checksum_mode(ChecksumMode::WhenSupported);
+    queue.set_retry_policy(RetryPolicy {
+        delay: Duration::from_millis(10),
+        ..RetryPolicy::default()
+    });
+    let mut events = start(&queue);
+
+    // The listing knows no size, as for a link on an FTP server, or a smaller one, as for a
+    // file that grew since; the last server cannot tell the size at all. A target with a fixed
+    // length refuses a copy announced too short, and the retry announces the size the file has.
+    let cases: [(ListedSize, bool, &[u64]); 3] = [
+        (|_| None, false, &[3000, 5]),
+        (|size| Some(size / 2), false, &[1500, 3000, 2, 5]),
+        (|_| None, true, &[0, 0]),
+    ];
+    for (index, (listed_size, unknown_size, announced)) in cases.into_iter().enumerate() {
+        let server: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+            remote: true,
+            hashes: true,
+            listed_size: Some(listed_size),
+            unknown_size,
+            ..TestFileSystem::default()
+        });
+        let writer = Arc::new(TestFileSystem {
+            hashes: true,
+            no_append: true,
+            strict_size: true,
+            ..TestFileSystem::default()
+        });
+        let target = directory.join(format!("target-{index}"));
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let id = queue.add(request(
+            server,
+            &source,
+            Arc::clone(&writer) as Arc<dyn FileSystem>,
+            &target,
+        ));
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert_eq!(done.status, JobStatus::Completed, "case {index}");
+        assert_eq!(
+            done.checksum,
+            Some(Verification::Matched(crate::HashAlgorithm::Sha256)),
+            "case {index}"
+        );
+        assert_eq!(
+            (done.transferred, done.total),
+            (3005, Some(3005)),
+            "case {index}"
+        );
+        assert_eq!(
+            std::fs::read(target.join("source").join("data.bin")).expect("reading failed"),
+            content(3000)
+        );
+        let sizes: Vec<u64> = writer
+            .announced
+            .lock()
+            .expect("poisoned")
+            .iter()
+            .map(|(size, _)| *size)
+            .collect();
+        assert_eq!(sizes, announced, "case {index}");
+    }
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn checksum_mismatches_fail_and_retry_from_scratch() {
     let directory = temporary_directory("transfer", "mismatch");
     let source = directory.join("data.bin");
@@ -1537,6 +1907,164 @@ async fn checksum_mismatches_fail_and_retry_from_scratch() {
         std::fs::read(target.join("data.bin")).expect("reading failed"),
         content(50_000)
     );
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+// Failures
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unreadable_entries_leave_the_others_and_are_tried_again_alone() {
+    let directory = temporary_directory("transfer", "unreadable");
+    let source = directory.join("source");
+    std::fs::create_dir_all(source.join("locked")).expect("creating failed");
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(source.join(name), name).expect("writing failed");
+    }
+    std::fs::write(source.join("locked").join("d.txt"), b"d.txt").expect("writing failed");
+    let server = Arc::new(TestFileSystem::default());
+    let writer = Arc::new(TestFileSystem::default());
+    let job = |target: &Path| {
+        request(
+            Arc::clone(&server) as Arc<dyn FileSystem>,
+            &source,
+            Arc::clone(&writer) as Arc<dyn FileSystem>,
+            target,
+        )
+    };
+    let queue = TransferQueue::default();
+    let mut events = start(&queue);
+
+    // Retried in the same session, and restored after a restart.
+    for restart in [false, true] {
+        *server.denied.lock().expect("poisoned") = vec!["b.txt", "locked"];
+        writer.write_offsets.lock().expect("poisoned").clear();
+        let target = directory.join(format!("target-{restart}"));
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let copied = target.join("source");
+        let id = queue.add_with_policy(job(&target), ConflictPolicy::Overwrite);
+        let failed = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        let JobStatus::Failed(error) = &failed.status else {
+            panic!("the job did not fail: {:?}", failed.status);
+        };
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(
+            error.detail(),
+            format!(
+                "{}, {}",
+                text(&source.join("locked")),
+                text(&source.join("b.txt"))
+            )
+        );
+        assert_eq!((failed.files_done, failed.files_total), (2, Some(3)));
+        for name in ["a.txt", "c.txt"] {
+            assert_eq!(
+                std::fs::read(copied.join(name)).expect("reading failed"),
+                name.as_bytes()
+            );
+        }
+        assert!(!copied.join("b.txt").exists());
+        assert!(copied.join("locked").is_dir());
+        let states = queue.job_states();
+        let state = states.iter().find(|state| state.id == id).expect("state");
+        assert_eq!(state.resume.failed, [text(&copied.join("b.txt"))]);
+
+        server.denied.lock().expect("poisoned").clear();
+        let done = if restart {
+            let restarted = TransferQueue::default();
+            let mut restarted_events = start(&restarted);
+            let restored = restarted.add_paused(
+                job(&target),
+                JobOptions {
+                    policy: Some(ConflictPolicy::Overwrite),
+                    ..JobOptions::default()
+                },
+                state.resume.clone(),
+            );
+            restarted.resume(restored);
+            wait_for_status(&mut restarted_events, restored, JobStatus::is_finished).await
+        } else {
+            queue.retry(id);
+            wait_for_status(&mut events, id, JobStatus::is_finished).await
+        };
+        assert_eq!(done.status, JobStatus::Completed, "restart {restart}");
+        assert_eq!((done.files_done, done.files_total), (4, Some(4)));
+        assert_eq!((done.transferred, done.total), (20, Some(20)));
+        assert_eq!(
+            std::fs::read(copied.join("b.txt")).expect("reading failed"),
+            b"b.txt"
+        );
+        assert_eq!(
+            std::fs::read(copied.join("locked").join("d.txt")).expect("reading failed"),
+            b"d.txt"
+        );
+        // The first run wrote a.txt and c.txt, the second only b.txt and d.txt.
+        assert_eq!(writer.write_offsets.lock().expect("poisoned").len(), 4);
+    }
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn entries_of_a_folder_that_cannot_be_created_fail_with_it() {
+    let directory = temporary_directory("transfer", "folder-blocked");
+    let source = directory.join("source");
+    std::fs::create_dir_all(source.join("sub").join("deeper")).expect("creating failed");
+    std::fs::write(source.join("sub").join("x.txt"), b"x").expect("writing failed");
+    std::fs::write(source.join("sub").join("deeper").join("y.txt"), b"y").expect("writing failed");
+    std::fs::write(source.join("w.txt"), b"w").expect("writing failed");
+    std::fs::write(source.join("z.txt"), b"z").expect("writing failed");
+    let target = directory.join("target");
+    let copied = target.join("source");
+    std::fs::create_dir_all(&copied).expect("creating failed");
+    std::fs::write(copied.join("sub"), b"a file in the way").expect("writing failed");
+    let server = Arc::new(TestFileSystem {
+        denied: Mutex::new(vec!["w.txt"]),
+        ..TestFileSystem::default()
+    });
+    let writer = Arc::new(TestFileSystem::default());
+    let queue = TransferQueue::default();
+    let mut events = start(&queue);
+
+    let id = queue.add_with_policy(
+        request(
+            Arc::clone(&server) as Arc<dyn FileSystem>,
+            &source,
+            Arc::clone(&writer) as Arc<dyn FileSystem>,
+            &target,
+        ),
+        ConflictPolicy::Overwrite,
+    );
+    let failed = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    let JobStatus::Failed(error) = &failed.status else {
+        panic!("the job did not fail: {:?}", failed.status);
+    };
+    // The folder is named once for all its entries; errors of different kinds name no kind.
+    assert_eq!(error.kind(), ErrorKind::Other);
+    assert_eq!(
+        error.detail(),
+        format!(
+            "{}, {}",
+            text(&copied.join("sub")),
+            text(&source.join("w.txt"))
+        )
+    );
+    assert_eq!(failed.files_done, 1);
+    assert_eq!(
+        std::fs::read(copied.join("z.txt")).expect("reading failed"),
+        b"z"
+    );
+    assert_eq!(writer.write_offsets.lock().expect("poisoned").len(), 1);
+
+    std::fs::remove_file(copied.join("sub")).expect("removing failed");
+    server.denied.lock().expect("poisoned").clear();
+    queue.retry(id);
+    let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(done.files_done, 4);
+    assert_eq!(
+        std::fs::read(copied.join("sub").join("deeper").join("y.txt")).expect("reading failed"),
+        b"y"
+    );
+    assert_eq!(writer.write_offsets.lock().expect("poisoned").len(), 4);
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 

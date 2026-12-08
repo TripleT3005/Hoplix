@@ -4,7 +4,7 @@ use hoplix_core::{
 };
 use iced::widget::{combo_box, text_editor};
 
-use crate::connect_form::{ConnectForm, Field, FormError};
+use crate::connect_form::{AuthMethod, ConnectForm, Field, FormError};
 use crate::format::clean_path;
 use crate::secret_text::SecretText;
 
@@ -75,6 +75,8 @@ pub struct SiteForm {
     pub had_secret: bool,
     pub had_jump_secret: bool,
     pub had_proxy_secret: bool,
+    saved_method: AuthMethod,
+    saved_jump_method: AuthMethod,
     pub options: OptionsForm,
     pub invalid: Option<SiteFormError>,
 }
@@ -168,6 +170,8 @@ impl SiteForm {
     pub fn edit(site: &Site) -> Self {
         let mut connection = ConnectForm::default();
         connection.fill_from_site(site);
+        let saved_method = connection.effective_method();
+        let saved_jump_method = connection.jump.method;
         Self {
             id: site.id.clone(),
             is_new: false,
@@ -181,6 +185,8 @@ impl SiteForm {
             had_secret: site.save_secrets,
             had_jump_secret: site.jump.as_ref().is_some_and(|jump| jump.save_secret),
             had_proxy_secret: site.proxy.as_ref().is_some_and(|proxy| proxy.save_secret),
+            saved_method,
+            saved_jump_method,
             options: OptionsForm::from_options(&site.options, site.max_transfers),
             invalid: None,
         }
@@ -264,6 +270,35 @@ impl SiteForm {
         self.invalid = Some(invalid);
     }
 
+    // Saved secrets
+
+    pub fn keeps_saved_secret(&self) -> bool {
+        self.had_secret && self.connection.save_password && !self.switched_secret()
+    }
+
+    pub fn keeps_saved_jump_secret(&self) -> bool {
+        self.had_jump_secret
+            && self.connection.jump.save_password
+            && self.connection.uses_jump()
+            && !self.switched_jump_secret()
+    }
+
+    pub fn keeps_saved_proxy_secret(&self) -> bool {
+        self.had_proxy_secret
+            && self.connection.proxy.save_password
+            && self.connection.proxy.uses_secret()
+    }
+
+    // Password and key passphrase share one stored secret, so a secret saved for one
+    // sign-in method must never be offered or sent for the other.
+    fn switched_secret(&self) -> bool {
+        self.had_secret && self.connection.effective_method() != self.saved_method
+    }
+
+    fn switched_jump_secret(&self) -> bool {
+        self.had_jump_secret && self.connection.jump.method != self.saved_jump_method
+    }
+
     // Validation
 
     pub fn to_site(&self) -> Result<(Site, SiteSecrets), SiteFormError> {
@@ -289,7 +324,7 @@ impl SiteForm {
             return Err(SiteFormError::ActiveModeWithProxy);
         }
         let notes = self.notes.text();
-        let site = Site {
+        let mut site = Site {
             id: self.id.clone(),
             name: name.to_string(),
             folder: normalize_folder(&self.folder),
@@ -323,6 +358,17 @@ impl SiteForm {
                 .filter(|proxy| proxy.uses_secret())
                 .and_then(|_| filled(&self.connection.proxy.password)),
         };
+        // Without a new secret the old one is forgotten: it stays in a locked vault until
+        // the next unlock, so only an unsaved name keeps it from being loaded.
+        if self.switched_secret() && secrets.main.is_none() {
+            site.save_secrets = false;
+        }
+        if self.switched_jump_secret()
+            && secrets.jump.is_none()
+            && let Some(jump) = &mut site.jump
+        {
+            jump.save_secret = false;
+        }
         Ok((site, secrets))
     }
 }
@@ -330,7 +376,6 @@ impl SiteForm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connect_form::AuthMethod;
     use crate::ui_tests::test_password;
     use hoplix_core::{FileNameEncoding, FtpMode};
     use hoplix_core::{Protocol, SiteAuth};
@@ -388,6 +433,96 @@ mod tests {
         assert_eq!(saved.auth, SiteAuth::KeyFile);
         assert_eq!(saved.key_path, "C:\\id");
         assert_eq!(secret.main, Some(passphrase.into()));
+    }
+
+    #[test]
+    fn switching_the_sign_in_method_forgets_the_saved_secret() {
+        let key_site = Site {
+            auth: SiteAuth::KeyFile,
+            key_path: "C:\\id".to_string(),
+            ..site()
+        };
+        let mut form = SiteForm::edit(&key_site);
+        assert!(form.keeps_saved_secret());
+        form.apply(SiteField::Connection(Field::Method(AuthMethod::Password)));
+        assert!(!form.keeps_saved_secret());
+        let (saved, secrets) = form.to_site().expect("valid");
+        assert!(!saved.save_secrets);
+        assert!(saved.saved_secret_names().is_empty());
+        assert_eq!(secrets.main, None);
+
+        form.apply(SiteField::Connection(Field::Method(AuthMethod::KeyFile)));
+        assert!(form.keeps_saved_secret());
+        assert!(form.to_site().expect("valid").0.save_secrets);
+
+        form.apply(SiteField::Connection(Field::Protocol(Protocol::Ftp)));
+        assert!(!form.keeps_saved_secret());
+        assert!(!form.to_site().expect("valid").0.save_secrets);
+        let password = test_password();
+        form.apply(SiteField::Connection(Field::Password(
+            password.clone().into(),
+        )));
+        let (saved, secrets) = form.to_site().expect("valid");
+        assert!(saved.save_secrets);
+        assert_eq!(secrets.main, Some(password.into()));
+
+        let mut form = SiteForm::edit(&site());
+        form.apply(SiteField::Connection(Field::Protocol(Protocol::WebDavs)));
+        assert!(form.keeps_saved_secret());
+        form.apply(SiteField::Connection(Field::SavePassword(false)));
+        assert!(!form.keeps_saved_secret());
+    }
+
+    #[test]
+    fn switching_the_jump_sign_in_forgets_its_saved_secret() {
+        use crate::route_form::{JumpField, ProxyField};
+        use hoplix_core::{ProxyKind, SiteJump, SiteProxy};
+
+        let routed = Site {
+            jump: Some(SiteJump {
+                host: "bastion.test".to_string(),
+                port: 22,
+                username: "hop".to_string(),
+                save_secret: true,
+                ..SiteJump::default()
+            }),
+            proxy: Some(SiteProxy {
+                kind: ProxyKind::Http,
+                host: "proxy.test".to_string(),
+                port: 8080,
+                username: "me".to_string(),
+                save_secret: true,
+            }),
+            ..site()
+        };
+        let mut form = SiteForm::edit(&routed);
+        assert!(form.keeps_saved_jump_secret() && form.keeps_saved_proxy_secret());
+        form.apply(SiteField::Connection(Field::Jump(JumpField::Method(
+            AuthMethod::KeyFile,
+        ))));
+        form.apply(SiteField::Connection(Field::Jump(JumpField::KeyPath(
+            "C:\\hop".to_string(),
+        ))));
+        assert!(!form.keeps_saved_jump_secret());
+        let (saved, _) = form.to_site().expect("valid");
+        assert!(!saved.jump.as_ref().expect("jump").save_secret);
+        assert!(saved.proxy.as_ref().expect("proxy").save_secret);
+        assert!(saved.save_secrets);
+
+        let passphrase = test_password();
+        form.apply(SiteField::Connection(Field::Jump(JumpField::Passphrase(
+            passphrase.clone().into(),
+        ))));
+        let (saved, secrets) = form.to_site().expect("valid");
+        assert!(saved.jump.expect("jump").save_secret);
+        assert_eq!(secrets.jump, Some(passphrase.into()));
+
+        form.apply(SiteField::Connection(Field::Proxy(
+            ProxyField::SavePassword(false),
+        )));
+        assert!(!form.keeps_saved_proxy_secret());
+        form.apply(SiteField::Connection(Field::Protocol(Protocol::Ftp)));
+        assert!(!form.keeps_saved_jump_secret());
     }
 
     #[test]

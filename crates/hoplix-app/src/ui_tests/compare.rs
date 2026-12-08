@@ -1,11 +1,12 @@
 use std::time::{Duration, SystemTime};
 
-use hoplix_core::{Side, SyncAction, SyncDirection, SyncMode};
+use hoplix_core::{JobId, Side, SyncAction, SyncDirection, SyncMode};
 use iced::keyboard::key::Named;
 
 use super::*;
 use crate::app::{Dialog, TabId};
 use crate::compare::{CompareMessage, Mark};
+use crate::transfers::TransferAction;
 
 // Helpers
 
@@ -391,6 +392,33 @@ fn the_status_bar_follows_the_sync_and_the_page() {
     harness.send(Message::ShowPage(Page::Sites));
     assert!(!harness.has(&notice));
     assert!(harness.app.notice.is_none());
+}
+
+#[test]
+fn removing_finished_jobs_keeps_track_of_the_sync() {
+    let mut harness = classic("sync-removed");
+    harness.click_nth("same.txt", 0);
+    harness.shortcut("d", Modifiers::CTRL | Modifiers::SHIFT);
+    harness.click("Start");
+    let jobs: Vec<JobId> = harness.app.transfer_jobs.iter().map(|job| job.id).collect();
+    assert!(jobs.len() >= 2, "{jobs:?}");
+    let last = jobs[jobs.len() - 1];
+    harness.send(Message::Transfer(TransferAction::Pause(last)));
+    harness.drive_transfers_until(|app| {
+        app.transfer_jobs
+            .iter()
+            .filter(|job| job.status.is_finished())
+            .count()
+            == jobs.len() - 1
+    });
+
+    harness.send(Message::Transfer(TransferAction::ClearFinished));
+    assert_eq!(harness.app.transfer_jobs.len(), 1);
+    let progress = format!("{} of {}", jobs.len() - 1, jobs.len());
+    assert!(harness.contains(&progress), "{:?}", harness.texts());
+    harness.send(Message::Transfer(TransferAction::Resume(last)));
+    harness.drive_transfers_until(|app| app.sync_status().is_none());
+    assert!(harness.has("Synchronisation finished."));
 }
 
 #[test]

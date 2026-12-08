@@ -8,7 +8,7 @@ use super::*;
 use crate::test_support::{CaseFileSystem, link_folder, temporary_directory};
 use crate::{
     BoxFuture, Conflict, ConflictDecision, EntryKind, Error, ExistingName, JobStatus,
-    LocalFileSystem, Reader, TransferEvent, Writer,
+    LocalFileSystem, Reader, TransferEvent, Writer, encode_url_path,
 };
 
 // Fakes
@@ -18,6 +18,7 @@ struct MemoryFileSystem {
     folders: HashMap<String, Vec<Entry>>,
     locked: Vec<String>,
     upload_times: bool,
+    server: Option<String>,
 }
 
 impl MemoryFileSystem {
@@ -35,6 +36,11 @@ impl MemoryFileSystem {
         self.locked.push(folder.to_string());
         self
     }
+
+    fn on(mut self, server: &str) -> Self {
+        self.server = Some(server.to_string());
+        self
+    }
 }
 
 fn unsupported<T: Send + 'static>(path: &str) -> BoxFuture<'static, Result<T>> {
@@ -43,6 +49,15 @@ fn unsupported<T: Send + 'static>(path: &str) -> BoxFuture<'static, Result<T>> {
 }
 
 impl FileSystem for MemoryFileSystem {
+    fn label(&self) -> Option<String> {
+        self.server.clone()
+    }
+
+    fn url(&self, path: &str) -> Option<String> {
+        let server = self.server.as_ref()?;
+        Some(format!("sftp://{server}{}", encode_url_path(path)))
+    }
+
     fn home(&self) -> BoxFuture<'_, Result<String>> {
         Box::pin(async { Ok("/".to_string()) })
     }
@@ -353,13 +368,78 @@ fn only_sync_targets_without_modification_times_ignore_newer_times() {
     let to_right = mirror(SyncDirection::LeftToRight).with_modified_support(false, false);
     assert!(to_right.compare.left_keeps_modified);
     assert!(!to_right.compare.right_keeps_modified);
-    assert_eq!(to_right.target_ignores_modified(), Some(Side::Right));
+    assert_eq!(to_right.targets_ignoring_modified(), [Side::Right]);
     let to_left = mirror(SyncDirection::RightToLeft).with_modified_support(true, false);
     assert!(to_left.compare.right_keeps_modified);
-    assert_eq!(to_left.target_ignores_modified(), None);
-    let both = mirror(SyncDirection::Both).with_modified_support(false, false);
-    assert_eq!(both.compare, mirror(SyncDirection::Both).compare);
-    assert_eq!(both.target_ignores_modified(), None);
+    assert!(to_left.targets_ignoring_modified().is_empty());
+    let both = mirror(SyncDirection::Both).with_modified_support(true, false);
+    assert!(both.compare.left_keeps_modified);
+    assert!(!both.compare.right_keeps_modified);
+    assert_eq!(both.targets_ignoring_modified(), [Side::Right]);
+    let neither = mirror(SyncDirection::Both).with_modified_support(false, false);
+    assert_eq!(
+        neither.targets_ignoring_modified(),
+        [Side::Left, Side::Right]
+    );
+}
+
+#[tokio::test]
+async fn syncing_both_ways_with_targets_without_modification_times_is_repeatable() {
+    let left = MemoryFileSystem::default().with(
+        "/l",
+        vec![
+            file("edited.txt", 4, 900),
+            file("grown.txt", 4, 0),
+            file("same.txt", 4, 0),
+        ],
+    );
+    let right = MemoryFileSystem::default().with_upload_times().with(
+        "/r",
+        vec![
+            file("edited.txt", 4, 500),
+            file("grown.txt", 5, 500),
+            file("same.txt", 4, 500),
+        ],
+    );
+    let left = SyncEndpoint::new(Arc::new(left), "/l");
+    let right = SyncEndpoint::new(Arc::new(right), "/r");
+    let both = options(SyncDirection::Both, SyncMode::Update, false);
+    let planned = plan(&left, &right, &both).await.expect("planning failed");
+    assert_eq!(
+        planned.actions,
+        [
+            SyncAction::Copy {
+                from: Side::Left,
+                path: "edited.txt".to_string(),
+                size: 4,
+                modified: Some(at(900)),
+                case_clash: false
+            },
+            SyncAction::Copy {
+                from: Side::Right,
+                path: "grown.txt".to_string(),
+                size: 5,
+                modified: Some(at(500)),
+                case_clash: false
+            }
+        ]
+    );
+    // Between two such servers each run would otherwise copy the files back the other way.
+    let uploaded = |folder: &str, seconds: [u64; 2]| {
+        let entries = ["a.txt", "b.txt"]
+            .into_iter()
+            .zip(seconds)
+            .map(|(name, seconds)| file(name, 4, seconds))
+            .collect();
+        let file_system = MemoryFileSystem::default()
+            .with_upload_times()
+            .with(folder, entries);
+        SyncEndpoint::new(Arc::new(file_system), folder)
+    };
+    let left = uploaded("/l", [500, 900]);
+    let right = uploaded("/r", [900, 500]);
+    let planned = plan(&left, &right, &both).await.expect("planning failed");
+    assert!(planned.is_empty(), "{:?}", planned.actions);
 }
 
 #[tokio::test]
@@ -1184,5 +1264,108 @@ async fn mirroring_removes_links_to_folders_but_not_their_targets() {
         .await
         .expect("comparing failed");
     assert!(again.iter().all(|entry| !entry.status.is_difference()));
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+// Folders inside each other
+
+fn separate(a: &SyncEndpoint, b: &SyncEndpoint) -> bool {
+    match check_separate_folders(a, b) {
+        Ok(()) => true,
+        Err(error) => {
+            assert_eq!(error.kind(), ErrorKind::Other);
+            assert!(error.detail().contains(&a.path), "{error:?}");
+            assert!(error.detail().contains(&b.path), "{error:?}");
+            false
+        }
+    }
+}
+
+#[test]
+fn local_folders_must_not_lie_inside_each_other() {
+    let base = std::env::temp_dir().join("hoplix-sync-separate");
+    let site = local(&base.join("site"));
+    assert!(!separate(&site, &local(&base.join("site").join("public"))));
+    assert!(!separate(&local(&base.join("site").join("public")), &site));
+    assert!(!separate(&site, &local(&base)));
+    assert!(!separate(
+        &site,
+        &local(&base.join("site").join("public").join(".."))
+    ));
+    assert!(!separate(&site, &local(&base.join("site").join("."))));
+    assert!(separate(&site, &local(&base.join("site2"))));
+    assert!(separate(&site, &local(&base.join("other").join("site"))));
+    assert_eq!(
+        separate(&site, &local(&base.join("SITE").join("public"))),
+        !cfg!(any(windows, target_os = "macos"))
+    );
+    let current = std::env::current_dir().expect("no current folder");
+    let relative = SyncEndpoint::new(Arc::new(LocalFileSystem), ".");
+    assert!(!separate(&relative, &local(&current.join("sub"))));
+}
+
+#[test]
+fn folders_on_one_server_must_not_lie_inside_each_other() {
+    let on = |server: &str, path: &str| {
+        SyncEndpoint::new(Arc::new(MemoryFileSystem::default().on(server)), path)
+    };
+    let site = on("demo@files.example.test", "/var/www");
+    // Separate connections to one server reach the same folders.
+    assert!(!separate(
+        &site,
+        &on("demo@files.example.test", "/var/www/public")
+    ));
+    assert!(!separate(
+        &on("demo@files.example.test", "/var/www/public/"),
+        &site
+    ));
+    assert!(!separate(&site, &on("demo@files.example.test", "/")));
+    assert!(!separate(
+        &site,
+        &on("Demo@Files.Example.Test", "/Var/WWW/./public/..")
+    ));
+    assert!(!separate(
+        &on("demo@files.example.test", "/Dateien/Übersicht"),
+        &on("demo@files.example.test", "/dateien/übersicht/alt")
+    ));
+    assert!(separate(&site, &on("demo@files.example.test", "/var/www2")));
+    assert!(separate(&site, &on("demo@files.example.test", "/var/web")));
+    assert!(separate(
+        &site,
+        &on("demo@other.example.test", "/var/www/public")
+    ));
+    let local_folder = SyncEndpoint::new(Arc::new(MemoryFileSystem::default()), "/var/www/public");
+    assert!(separate(&site, &local_folder));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mirroring_into_a_folder_around_the_source_deletes_nothing() {
+    let directory = temporary_directory("sync", "nested");
+    let site = directory.join("site");
+    write(&site.join("index.html"), b"index", 0);
+    write(&site.join("public/app.js"), b"app", 0);
+    let (outer, inner) = (local(&site), local(&site.join("public")));
+    let mirror = options(SyncDirection::LeftToRight, SyncMode::Mirror, true);
+    // Comparing only reads, but the plan from it would delete the source with the rest.
+    let entries = compare(&inner, &outer, &mirror.compare)
+        .await
+        .expect("comparing failed");
+    let dangerous = build_plan(&entries, &mirror);
+    assert!(dangerous.actions.iter().any(|action| matches!(
+        action,
+        SyncAction::Delete { path, .. } if path == "public"
+    )));
+
+    for (left, right) in [(&inner, &outer), (&outer, &inner), (&outer, &outer)] {
+        let error = plan(left, right, &mirror).await.expect_err("planned");
+        assert_eq!(error.kind(), ErrorKind::Other);
+    }
+    let queue = TransferQueue::default();
+    let error = execute_plan(&dangerous, &inner, &outer, &queue)
+        .await
+        .expect_err("ran");
+    assert_eq!(error.kind(), ErrorKind::Other);
+    assert!(site.join("index.html").is_file());
+    assert!(site.join("public/app.js").is_file());
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }

@@ -119,7 +119,6 @@ impl JumpForm {
             AuthMethod::KeyFile => self.passphrase = secret.into(),
             AuthMethod::Agent | AuthMethod::Anonymous => {}
         }
-        self.secret_from_store = true;
     }
 
     pub fn uses_secret(&self) -> bool {
@@ -203,7 +202,6 @@ impl ProxyForm {
 
     pub fn set_secret(&mut self, secret: String) {
         self.password = secret.into();
-        self.secret_from_store = true;
     }
 
     pub fn uses_secret(&self) -> bool {
@@ -311,7 +309,8 @@ mod tests {
         let password = test_password();
         form.set_secret(password.clone());
         assert_eq!(form.secret(), password);
-        assert!(form.secret_from_store);
+        assert!(!form.secret_from_store);
+        form.secret_from_store = true;
         form.apply(JumpField::Password(test_password().into()));
         assert!(!form.secret_from_store);
         form.apply(JumpField::Method(AuthMethod::Agent));

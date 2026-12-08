@@ -1,11 +1,15 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
+use std::path::{Component, Path};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use percent_encoding::percent_decode_str;
+
 use crate::{
-    CaseCheck, ConflictPolicy, Entry, ErrorKind, FileSystem, JobId, JobOptions, Result, SiteLimit,
-    TransferQueue, TransferRequest, compare_names, is_safe_name, wildcard,
+    CaseCheck, ConflictPolicy, Entry, Error, ErrorKind, FileSystem, JobId, JobOptions, Result,
+    SiteLimit, TransferQueue, TransferRequest, compare_names, is_safe_name, wildcard,
 };
 
 // Constants
@@ -724,8 +728,8 @@ impl SyncSummary {
 impl SyncOptions {
     #[must_use]
     pub fn with_modified_support(mut self, left: bool, right: bool) -> Self {
-        let left = left || self.direction != SyncDirection::RightToLeft;
-        let right = right || self.direction != SyncDirection::LeftToRight;
+        let left = left || self.direction == SyncDirection::LeftToRight;
+        let right = right || self.direction == SyncDirection::RightToLeft;
         self.compare = self.compare.with_modified_support(left, right);
         self
     }
@@ -738,13 +742,17 @@ impl SyncOptions {
         )
     }
 
-    pub fn target_ignores_modified(&self) -> Option<Side> {
-        match self.direction {
-            SyncDirection::LeftToRight => Some(Side::Right),
-            SyncDirection::RightToLeft => Some(Side::Left),
-            SyncDirection::Both => None,
-        }
-        .filter(|side| self.compare.ignores_modified(*side))
+    pub fn targets_ignoring_modified(&self) -> Vec<Side> {
+        let targets: &[Side] = match self.direction {
+            SyncDirection::LeftToRight => &[Side::Right],
+            SyncDirection::RightToLeft => &[Side::Left],
+            SyncDirection::Both => &[Side::Left, Side::Right],
+        };
+        targets
+            .iter()
+            .copied()
+            .filter(|side| self.compare.ignores_modified(*side))
+            .collect()
     }
 }
 
@@ -766,6 +774,30 @@ impl SyncEndpoint {
                 self.file_system.child(&base, part)
             })
     }
+
+    fn location(&self) -> Location {
+        if !self.file_system.is_remote() {
+            return Location {
+                server: None,
+                segments: local_segments(&self.path),
+            };
+        }
+        let url = self.file_system.url(&self.path);
+        let (server, path) = match url.as_deref().and_then(split_url) {
+            Some((origin, path)) => (
+                origin.to_string(),
+                percent_decode_str(path).decode_utf8_lossy(),
+            ),
+            None => (
+                self.file_system.label().unwrap_or_default(),
+                self.path.as_str().into(),
+            ),
+        };
+        Location {
+            server: Some(server.to_lowercase()),
+            segments: remote_segments(&path),
+        }
+    }
 }
 
 pub async fn plan(
@@ -773,6 +805,7 @@ pub async fn plan(
     right: &SyncEndpoint,
     options: &SyncOptions,
 ) -> Result<SyncPlan> {
+    check_separate_folders(left, right)?;
     let options = options.clone().for_endpoints(left, right);
     let entries = compare(left, right, &options.compare).await?;
     Ok(build_plan(&entries, &options))
@@ -794,6 +827,7 @@ pub async fn execute_plan_with(
     queue: &TransferQueue,
     site_limits: &[SiteLimit],
 ) -> Result<Vec<JobId>> {
+    check_separate_folders(left, right)?;
     let endpoint = |side: Side| match side {
         Side::Left => left,
         Side::Right => right,
@@ -899,6 +933,93 @@ pub(crate) fn copy_request(
         target_directory: directory,
         target_name: Some(name.to_string()),
     })
+}
+
+// Separate folders
+
+struct Location {
+    server: Option<String>,
+    segments: Vec<String>,
+}
+
+/// Refuses to synchronise a folder with itself or with a folder inside it: the outer folder lists
+/// the inner one as an entry of its own, so mirroring with deletions would delete the source.
+pub fn check_separate_folders(left: &SyncEndpoint, right: &SyncEndpoint) -> Result<()> {
+    let (left_location, right_location) = (left.location(), right.location());
+    if left_location.server != right_location.server {
+        return Ok(());
+    }
+    let (left_segments, right_segments) = (&left_location.segments, &right_location.segments);
+    let detail = if left_segments == right_segments {
+        format!("{} and {} are the same folder", left.path, right.path)
+    } else if right_segments.starts_with(left_segments) {
+        format!("{} lies inside {}", right.path, left.path)
+    } else if left_segments.starts_with(right_segments) {
+        format!("{} lies inside {}", left.path, right.path)
+    } else {
+        return Ok(());
+    };
+    Err(Error::new(
+        ErrorKind::Other,
+        format!("cannot synchronise a folder with itself or with a folder inside it: {detail}"),
+    ))
+}
+
+fn split_url(url: &str) -> Option<(&str, &str)> {
+    let start = url.find("://")? + 3;
+    let path = url[start..]
+        .find('/')
+        .map_or(url.len(), |index| start + index);
+    Some(url.split_at(path))
+}
+
+fn local_segments(path: &str) -> Vec<String> {
+    let path = Path::new(path);
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut segments = Vec::new();
+    let mut root = 0;
+    for component in absolute.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => {
+                segments.push(local_name(component.as_os_str()));
+                root = segments.len();
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if segments.len() > root {
+                    segments.pop();
+                }
+            }
+            Component::Normal(name) => segments.push(local_name(name)),
+        }
+    }
+    segments
+}
+
+// Windows and macOS ignore case by default.
+fn local_name(name: &OsStr) -> String {
+    let name = name.to_string_lossy();
+    if cfg!(any(windows, target_os = "macos")) {
+        name.to_lowercase()
+    } else {
+        name.into_owned()
+    }
+}
+
+// Whether a server ignores case is unknown, and refusing two folders that only differ in case is
+// better than deleting the source on a server that ignores it.
+fn remote_segments(path: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            part => segments.push(part.to_lowercase()),
+        }
+    }
+    segments
 }
 
 #[cfg(test)]
