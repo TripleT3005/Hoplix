@@ -258,7 +258,7 @@ impl Updates {
 }
 
 pub fn release_page(version: &str) -> String {
-    format!("https://github.com/TripleT3005/Hoplix/releases/tag/v{version}")
+    format!("{}/releases/tag/v{version}", env!("CARGO_PKG_REPOSITORY"))
 }
 
 pub fn releases(versions: &[&str]) -> String {
