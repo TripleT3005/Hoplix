@@ -1,4 +1,4 @@
-use hoplix_core::{Conflict, ConflictDecision, ExistingName};
+use hoplix_core::{Conflict, ConflictDecision, ExistingName, shown_name};
 use iced::widget::{
     Column, Space, button, center, checkbox, column, container, mouse_area, opaque, row,
     scrollable, text, text_input,
@@ -31,7 +31,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             false,
         ),
         Dialog::Rename { original, name, .. } => (
-            strings.format("operation.rename.title", &[("name", original)]),
+            strings.format("operation.rename.title", &[("name", &shown_name(original))]),
             name_input(strings.get("operation.name"), name, dialog.can_confirm()),
             "operation.rename.confirm",
             false,
@@ -42,7 +42,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             ..
         } => (
             match names.as_slice() {
-                [name] => strings.format("operation.delete.title", &[("name", name)]),
+                [name] => strings.format("operation.delete.title", &[("name", &shown_name(name))]),
                 _ => strings.format(
                     "operation.delete.many_title",
                     &[("count", &names.len().to_string())],
@@ -81,7 +81,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
                         (false, true) => "hostkey.jump_text",
                         (false, false) => "hostkey.text",
                     },
-                    &[("host", host)]
+                    &[("host", &shown_name(host))]
                 )),
                 container(
                     text(fingerprint)
@@ -111,20 +111,23 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             if parent.is_empty() {
                 strings.get("sites.new_folder.title").to_string()
             } else {
-                strings.format("sites.new_folder.title_in", &[("folder", parent)])
+                strings.format(
+                    "sites.new_folder.title_in",
+                    &[("folder", &shown_name(parent))],
+                )
             },
             name_input(strings.get("operation.name"), name, dialog.can_confirm()),
             "operation.new_folder.confirm",
             false,
         ),
         Dialog::DeleteSite { name, .. } => (
-            strings.format("operation.delete.title", &[("name", name)]),
+            strings.format("operation.delete.title", &[("name", &shown_name(name))]),
             text(strings.get("sites.delete.site")).into(),
             "operation.delete.confirm",
             true,
         ),
         Dialog::DeleteSiteFolder { folder, sites } => (
-            strings.format("operation.delete.title", &[("name", folder)]),
+            strings.format("operation.delete.title", &[("name", &shown_name(folder))]),
             text(strings.format("sites.delete.folder", &[("count", &sites.to_string())])).into(),
             "operation.delete.confirm",
             true,
@@ -177,7 +180,10 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             false,
         ),
         Dialog::Properties(properties) => (
-            strings.format("properties.title", &[("name", &properties.name)]),
+            strings.format(
+                "properties.title",
+                &[("name", &shown_name(&properties.name))],
+            ),
             ui::file_list::properties_body(app, properties),
             ui::file_list::properties_confirm(properties),
             false,
@@ -203,7 +209,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
                 } else {
                     "prompt.title"
                 },
-                &[("host", &prompt.request.host)],
+                &[("host", &shown_name(&prompt.request.host))],
             ),
             prompt_body(app, prompt),
             "prompt.confirm",
@@ -356,10 +362,11 @@ fn pending_edits_body(app: &Hoplix, closing: Closing, waiting: bool) -> Element<
     let strings = &app.strings;
     let window = matches!(closing, Closing::Window(_));
     let names = app.unsent_edits(closing).map(|file| {
+        let name = shown_name(&file.name);
         text(if file.state == EditState::Uploading {
-            strings.format("edit.pending.uploading", &[("name", &file.name)])
+            strings.format("edit.pending.uploading", &[("name", &name)])
         } else {
-            file.name.clone()
+            name.into_owned()
         })
         .wrapping(text::Wrapping::WordOrGlyph)
         .into()
@@ -397,7 +404,7 @@ fn conflict_body<'a>(
     let separator = strings.get("number.decimal_separator");
     let case_hint = match &conflict.existing_name {
         Some(ExistingName::DiffersInCase(name)) => {
-            Some(strings.format("transfer.conflict.case", &[("name", name)]))
+            Some(strings.format("transfer.conflict.case", &[("name", &shown_name(name))]))
         }
         Some(ExistingName::Unknown) => {
             Some(strings.get("transfer.conflict.case_unknown").to_string())
@@ -405,8 +412,11 @@ fn conflict_body<'a>(
         Some(ExistingName::Same) | None => None,
     };
     column![
-        text(strings.format("transfer.conflict.text", &[("path", &conflict.target_path)]))
-            .wrapping(text::Wrapping::WordOrGlyph),
+        text(strings.format(
+            "transfer.conflict.text",
+            &[("path", &shown_name(&conflict.target_path))]
+        ))
+        .wrapping(text::Wrapping::WordOrGlyph),
     ]
     .push(case_hint.map(|hint| text(hint).wrapping(text::Wrapping::WordOrGlyph)))
     .push(

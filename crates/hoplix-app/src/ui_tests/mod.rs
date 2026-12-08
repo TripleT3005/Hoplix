@@ -12,6 +12,7 @@ mod file_list;
 mod history;
 mod keys;
 mod layout;
+mod names;
 mod palette;
 mod portable;
 mod preview;

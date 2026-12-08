@@ -1,4 +1,4 @@
-use hoplix_core::{SearchHit, permission_text};
+use hoplix_core::{SearchHit, permission_text, shown_name};
 use iced::widget::{
     Column, Row, Space, button, checkbox, column, container, mouse_area, row, rule, scrollable,
     text, text_input,
@@ -107,7 +107,7 @@ pub fn bookmark_menu<'a>(app: &'a Hoplix, tab: &'a Tab) -> Option<Element<'a, Me
             .iter()
             .map(|bookmark| {
                 menu::item(
-                    bookmark.name.as_str(),
+                    shown_name(&bookmark.name),
                     choose(BookmarkChoice::Open(bookmark.path.clone())),
                 )
             })
@@ -295,12 +295,13 @@ fn result_row<'a>(
     show_modified: bool,
 ) -> Element<'a, Message> {
     let selected = results.selected == Some(index);
+    let name = shown_name(&hit.entry.name);
     let name = if hit.entry.is_directory() {
-        format!("{}{marker}", hit.entry.name)
+        format!("{name}{marker}")
     } else {
-        hit.entry.name.clone()
+        name.into_owned()
     };
-    let folder = relative_folder(&results.root, &hit.directory);
+    let folder = shown_name(&relative_folder(&results.root, &hit.directory)).into_owned();
     let size = hit
         .entry
         .size
@@ -368,7 +369,7 @@ pub fn search_body<'a>(app: &'a Hoplix, dialog: &'a SearchDialog) -> Element<'a,
         .unwrap_or_default();
     let submit = dialog.can_start().then_some(Message::DialogConfirmed);
     let mut body = column![
-        text(strings.format("search.text", &[("path", path)]))
+        text(strings.format("search.text", &[("path", &shown_name(path))]))
             .wrapping(text::Wrapping::WordOrGlyph),
         text_input(strings.get("search.pattern"), &dialog.pattern)
             .id(ui::dialog_input_id())
@@ -413,7 +414,7 @@ pub fn bookmarks_body<'a>(app: &'a Hoplix, dialog: &'a BookmarksDialog) -> Eleme
             ]
             .spacing(6)
             .align_y(Alignment::Center),
-            text(&bookmark.path)
+            text(shown_name(&bookmark.path))
                 .size(12)
                 .wrapping(text::Wrapping::WordOrGlyph),
         ]
@@ -447,10 +448,13 @@ pub fn properties_body<'a>(app: &'a Hoplix, dialog: &'a PropertiesDialog) -> Ele
     };
     let separator = strings.get("number.decimal_separator");
     let mut body = column![
-        field(strings.get("operation.name"), text(&dialog.name).into()),
+        field(
+            strings.get("operation.name"),
+            text(shown_name(&dialog.name)).into()
+        ),
         field(
             strings.get("browser.path"),
-            text(&dialog.path)
+            text(shown_name(&dialog.path))
                 .size(13)
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .into()
@@ -489,10 +493,16 @@ pub fn properties_body<'a>(app: &'a Hoplix, dialog: &'a PropertiesDialog) -> Ele
         ));
     }
     if let Some(owner) = &properties.owner {
-        body = body.push(field(strings.get("properties.owner"), text(owner).into()));
+        body = body.push(field(
+            strings.get("properties.owner"),
+            text(shown_name(owner)).into(),
+        ));
     }
     if let Some(group) = &properties.group {
-        body = body.push(field(strings.get("properties.group"), text(group).into()));
+        body = body.push(field(
+            strings.get("properties.group"),
+            text(shown_name(group)).into(),
+        ));
     }
     if let Some(attributes) = properties.attributes {
         let yes_no = |value: bool| {

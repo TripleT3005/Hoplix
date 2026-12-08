@@ -1,4 +1,4 @@
-use hoplix_core::{CaseChange, CaseScope, RowStatus};
+use hoplix_core::{CaseChange, CaseScope, RowStatus, shown_name};
 use iced::widget::{
     Column, Space, button, checkbox, column, container, pick_list, progress_bar, row, scrollable,
     text, text_input,
@@ -283,7 +283,7 @@ fn table_height(app: &Hoplix, dialog: &BatchRenameDialog) -> f32 {
     (app.window.height - reserved).clamp(MIN_TABLE_HEIGHT, MAX_TABLE_HEIGHT)
 }
 
-fn cell<'a>(content: &'a str) -> Element<'a, Message> {
+fn cell<'a>(content: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     container(text(content).size(12).wrapping(text::Wrapping::None))
         .width(Length::FillPortion(1))
         .clip(true)
@@ -308,8 +308,8 @@ fn preview<'a>(app: &'a Hoplix, dialog: &'a BatchRenameDialog) -> Element<'a, Me
         .map(|(index, planned)| {
             let status = planned.status;
             let line = row![
-                cell(&planned.old),
-                cell(&planned.new),
+                cell(shown_name(&planned.old)),
+                cell(shown_name(&planned.new)),
                 container(
                     text(strings.get(status_key(status)))
                         .size(12)
@@ -395,7 +395,7 @@ fn failure_body<'a>(strings: &'a Strings, dialog: &'a BatchRenameDialog) -> Elem
             .into();
     }
     let lines = failure.renamed.iter().map(|(old, current)| {
-        text(format!("{old} → {current}"))
+        text(format!("{} → {}", shown_name(old), shown_name(current)))
             .size(12)
             .wrapping(text::Wrapping::WordOrGlyph)
             .into()

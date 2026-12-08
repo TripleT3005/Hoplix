@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hoplix_core::{
     CaseCheck, ConflictPolicy, Error, ErrorKind, FileSystem, JobId, JobOptions, JobStatus,
-    TransferRequest, is_windows_reserved,
+    TransferRequest, is_windows_reserved, shown_name,
 };
 use iced::futures::channel::oneshot;
 use iced::{Subscription, Task, window};
@@ -357,10 +357,10 @@ impl Hoplix {
             EditMessage::Stop(id) => self.stop_edits(|file| file.id == id),
             EditMessage::Opened(result) => {
                 if let Err(error) = result {
-                    self.notice = Some(
-                        self.strings
-                            .format("edit.open_failed", &[("detail", error.detail())]),
-                    );
+                    self.notice = Some(self.strings.format(
+                        "edit.open_failed",
+                        &[("detail", &shown_name(error.detail()))],
+                    ));
                 }
             }
             EditMessage::EditorEdited(editor) => {
@@ -572,7 +572,7 @@ impl Hoplix {
                 let file = self.edits.files.remove(index);
                 self.notice = Some(
                     self.strings
-                        .format("edit.download_failed", &[("name", &file.name)]),
+                        .format("edit.download_failed", &[("name", &shown_name(&file.name))]),
                 );
             }
             EditState::Uploading if completed => {
@@ -581,7 +581,7 @@ impl Hoplix {
             }
             EditState::Uploading => {
                 file.state = EditState::Changed;
-                let name = file.name.clone();
+                let name = shown_name(&file.name).into_owned();
                 self.notice = Some(
                     self.strings
                         .format("edit.upload_failed", &[("name", &name)]),

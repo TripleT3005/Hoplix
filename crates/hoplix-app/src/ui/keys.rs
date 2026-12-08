@@ -1,4 +1,4 @@
-use hoplix_core::KeyInstall;
+use hoplix_core::{KeyInstall, shown_name};
 use iced::widget::{Column, button, checkbox, column, container, row, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 
@@ -177,7 +177,7 @@ pub fn copy_body<'a>(
             KeyInstall::AlreadyPresent => "keys.copy.present",
         };
         let mut body = column![
-            text(strings.format(key, &[("target", &dialog.address)]))
+            text(strings.format(key, &[("target", &shown_name(&dialog.address))]))
                 .wrapping(text::Wrapping::WordOrGlyph)
         ]
         .spacing(10);
@@ -193,8 +193,11 @@ pub fn copy_body<'a>(
     let enabled = !dialog.busy;
     let submit = dialog.can_confirm().then_some(Message::DialogConfirmed);
     let mut body = column![
-        text(strings.format("keys.copy.text", &[("target", &dialog.address)]))
-            .wrapping(text::Wrapping::WordOrGlyph),
+        text(strings.format(
+            "keys.copy.text",
+            &[("target", &shown_name(&dialog.address))]
+        ))
+        .wrapping(text::Wrapping::WordOrGlyph),
         labeled(
             strings.get("keys.public_file"),
             text_input(strings.get("keys.public_file"), &dialog.public_path)
@@ -235,7 +238,7 @@ pub fn copy_body<'a>(
         UploadSignIn::Agent => body = body.push(hint(strings.get("keys.copy.with_agent"))),
         UploadSignIn::KeyFile(path) => {
             body = body.push(hint(
-                strings.format("keys.copy.with_key", &[("file", path)]),
+                strings.format("keys.copy.with_key", &[("file", &shown_name(path))]),
             ));
         }
     }

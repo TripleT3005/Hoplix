@@ -1,4 +1,4 @@
-use hoplix_core::{Entry, SortKey, SortOrder};
+use hoplix_core::{Entry, SortKey, SortOrder, shown_name};
 use iced::widget::{
     Row, Space, button, column, container, mouse_area, pick_list, responsive, row, scrollable,
     text, text_input,
@@ -779,10 +779,11 @@ fn entry_row<'a>(
         .and_then(local_time::local)
         .map(|time| local_time::format(&time, style.date_pattern))
         .unwrap_or_default();
+    let name = shown_name(&entry.name);
     let name = if entry.is_directory() {
-        format!("{}{}", entry.name, style.directory_marker)
+        format!("{name}{}", style.directory_marker)
     } else {
-        entry.name.clone()
+        name.into_owned()
     };
     let marker = mark.map(|mark| {
         text(mark.symbol())
@@ -837,7 +838,7 @@ fn entry_row<'a>(
     if columns.owner {
         cells = cells.push(Space::new().width(MODIFIED_GAP)).push(
             container(
-                text(entry.owner.as_deref().unwrap_or_default())
+                text(shown_name(entry.owner.as_deref().unwrap_or_default()))
                     .size(13)
                     .wrapping(text::Wrapping::None),
             )
@@ -870,7 +871,7 @@ pub(super) fn kind_label(strings: &Strings, entry: &Entry) -> String {
     {
         Some((_, extension)) => strings.format(
             "browser.kind.file_with_extension",
-            &[("extension", &extension.to_uppercase())],
+            &[("extension", &shown_name(&extension.to_uppercase()))],
         ),
         None => strings.get("browser.kind.file").to_string(),
     }
