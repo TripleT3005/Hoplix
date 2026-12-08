@@ -904,10 +904,17 @@ a new name such as notes (1).txt.
 
 #[cfg(test)]
 mod tests {
+    use std::collections::hash_map::RandomState;
+    use std::hash::BuildHasher;
+
     use super::*;
 
     fn run(arguments: &[&str]) -> Result<Invocation, String> {
         parse(arguments.iter().map(|argument| (*argument).to_string()))
+    }
+
+    fn test_password() -> String {
+        format!("{:016x}", RandomState::new().hash_one(0_u8))
     }
 
     fn remote(text: &str) -> Target {
@@ -1249,11 +1256,20 @@ mod tests {
 
     #[test]
     fn plain_secrets_are_refused() {
-        let error = run(&["ls", "x", "--password", "hunter2"]).expect_err("accepted");
-        assert!(error.contains("--password-env"));
-        assert!(!error.contains("hunter2"));
-        let error = run(&["ls", "x", "--master-password", "hunter2"]).expect_err("accepted");
-        assert!(error.contains("--master-password-env"));
+        let secret = test_password();
+        for (option, hint) in [
+            ("--password", "--password-env"),
+            ("--master-password", "--master-password-env"),
+        ] {
+            let Err(error) = run(&["ls", "x", option, &secret]) else {
+                panic!("{option} with a value was accepted");
+            };
+            assert!(error.contains(hint), "the error does not point to {hint}");
+            assert!(
+                !error.contains(&secret),
+                "the error repeats the value of {option}"
+            );
+        }
     }
 
     #[test]
@@ -1426,10 +1442,8 @@ mod tests {
                 "--jump-passphrase-env",
                 "P",
             ],
-            &["ls", "x", "--jump-password", "secret"],
             &["ls", "x", "--proxy", "proxy.test:1080"],
             &["ls", "x", "--proxy", "socks4://proxy.test"],
-            &["ls", "x", "--proxy", "socks5://user:pw@proxy.test"],
             &["ls", "x", "--proxy", "http://proxy.test/path"],
             &["ls", "x", "--proxy", "http://:8080"],
             &["ls", "x", "--proxy", "socks5://::1:1080"],
@@ -1451,10 +1465,21 @@ mod tests {
                 "--proxy-password-env",
                 "P",
             ],
-            &["ls", "x", "--proxy-password", "secret"],
         ] {
             assert!(run(arguments).is_err(), "{arguments:?}");
         }
+        let secret = test_password();
+        for option in ["--jump-password", "--proxy-password"] {
+            assert!(
+                run(&["ls", "x", option, &secret]).is_err(),
+                "{option} with a value was accepted"
+            );
+        }
+        let proxy = format!("socks5://user:{secret}@proxy.test");
+        assert!(
+            run(&["ls", "x", "--proxy", &proxy]).is_err(),
+            "a proxy address with a password was accepted"
+        );
     }
 
     #[test]
@@ -1583,10 +1608,13 @@ mod tests {
             ][..],
             &["mv", "a", "b", "--to-password-env", "X"],
             &["cp", "a", "b", "--to-password-env"],
-            &["cp", "a", "b", "--to-password", "hunter2"],
         ] {
             assert!(run(arguments).is_err(), "{arguments:?}");
         }
+        assert!(
+            run(&["cp", "a", "b", "--to-password", &test_password()]).is_err(),
+            "--to-password with a value was accepted"
+        );
         assert!(USAGE.contains("--to-password-env <name>"));
         assert!(USAGE.contains("--from-password-env"));
     }
@@ -1624,6 +1652,7 @@ mod tests {
 
     #[test]
     fn errors_still_name_harmless_input() {
+        let password_option = format!("--password={}", test_password());
         for (arguments, expected) in [
             (&["ls", "--bogus", "x"][..], "unknown option: --bogus"),
             (&["ls", "--bogus=1", "x"], "unknown option: --bogus"),
@@ -1644,7 +1673,7 @@ mod tests {
                 "unsupported proxy type: ftp",
             ),
             (
-                &["ls", "--password=x", "x"],
+                &["ls", &password_option, "x"],
                 "--password is not supported, pass the name of an environment variable with --password-env",
             ),
         ] {

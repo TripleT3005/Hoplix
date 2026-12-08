@@ -348,7 +348,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("creating failed");
         let keyring = Keyring::in_memory();
-        keyring.set("site/a", "alpha").await.expect("stored");
+        keyring
+            .set("site/a", &test_password())
+            .await
+            .expect("stored");
         let vault =
             Vault::create_with_iterations(&directory, &test_password(), 1_000).expect("created");
         let names = vec!["site/a".to_string(), "site/missing".to_string()];
@@ -388,9 +391,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("creating failed");
         let keyring = Keyring::in_memory();
-        keyring.set("site/a", "alpha").await.expect("stored");
+        let first_secret = test_password();
+        let second_secret = test_password();
+        keyring.set("site/a", &first_secret).await.expect("stored");
         // The vault refuses names with spaces, so moving fails after the first secret was saved.
-        keyring.set("site/b c", "beta").await.expect("stored");
+        keyring
+            .set("site/b c", &second_secret)
+            .await
+            .expect("stored");
         let names = vec!["site/a".to_string(), "site/b c".to_string()];
 
         let created =
@@ -399,10 +407,10 @@ mod tests {
         assert!(created.is_err());
         assert!(!Vault::exists(&directory));
         assert_eq!(SecretBackend::detect(&directory), SecretBackend::Keyring);
-        for (name, secret) in [("site/a", "alpha"), ("site/b c", "beta")] {
-            assert_eq!(
-                keyring.get(name).await.expect("read").as_deref(),
-                Some(secret)
+        for (name, secret) in [("site/a", &first_secret), ("site/b c", &second_secret)] {
+            assert!(
+                keyring.get(name).await.expect("read").as_ref() == Some(secret),
+                "the keyring lost {name}"
             );
         }
 
@@ -456,7 +464,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("creating failed");
         let keyring = Keyring::with_service(&format!("Hoplix-test-{}", std::process::id()));
-        keyring.set("site/a", "alpha").await.expect("stored");
+        let secret = test_password();
+        keyring.set("site/a", &secret).await.expect("stored");
 
         let vault =
             Vault::create_with_iterations(&directory, &test_password(), 1_000).expect("created");
@@ -464,18 +473,18 @@ mod tests {
         let moved = move_to_vault(&keyring, vault, &names).await.expect("moved");
         assert!(moved.leftovers.is_empty());
         assert_eq!(keyring.get("site/a").await.expect("read"), None);
-        assert_eq!(
-            moved.target.get("site/a").expect("read").as_deref(),
-            Some("alpha")
+        assert!(
+            moved.target.get("site/a").expect("read").as_ref() == Some(&secret),
+            "the vault lost the moved secret"
         );
 
         move_to_keyring(moved.target, &keyring)
             .await
             .expect("moved back");
         assert!(!Vault::exists(&directory));
-        assert_eq!(
-            keyring.get("site/a").await.expect("read").as_deref(),
-            Some("alpha")
+        assert!(
+            keyring.get("site/a").await.expect("read").as_ref() == Some(&secret),
+            "the keyring lost the moved secret"
         );
         keyring.delete("site/a").await.expect("cleaned up");
         std::fs::remove_dir_all(directory).expect("cleaning up failed");

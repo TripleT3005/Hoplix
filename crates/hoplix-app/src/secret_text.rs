@@ -49,12 +49,14 @@ impl fmt::Debug for SecretText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_tests::test_password;
 
     #[test]
     fn debug_output_hides_the_text() {
-        let secret = SecretText::from("correct horse battery staple");
+        let value = test_password();
+        let secret = SecretText::from(value.as_str());
         assert_eq!(format!("{secret:?}"), "***");
-        assert_eq!(&*secret, "correct horse battery staple");
-        assert_eq!(secret.into_inner(), "correct horse battery staple");
+        assert!(*secret == *value, "the secret text differs");
+        assert!(secret.into_inner() == value, "the inner text differs");
     }
 }

@@ -610,9 +610,12 @@ mod tests {
             ExportFile::parse("format = hoplix-sites\nversion = 2\n").map(|_| ()),
             Err(ExportError::NewerVersion)
         );
-        let plain_with_secret =
-            "format = hoplix-sites\nversion = 1\n[site]\nid = a1\n[secret]\nsite = a1\nvalue = x\n";
-        let ExportFile::Plain(plain) = ExportFile::parse(plain_with_secret).expect("parsed") else {
+        let plain_with_secret = format!(
+            "format = hoplix-sites\nversion = 1\n[site]\nid = a1\n[secret]\nsite = a1\nvalue = {}\n",
+            test_password()
+        );
+        let ExportFile::Plain(plain) = ExportFile::parse(&plain_with_secret).expect("parsed")
+        else {
             panic!("not plain");
         };
         assert!(plain.secrets.is_empty());
