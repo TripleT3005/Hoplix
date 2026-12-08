@@ -120,19 +120,24 @@ pub enum MasterMode {
     Change,
 }
 
+// The file dialogs keep the folder they were opened in: the tab may show another one by the
+// time they are confirmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dialog {
     NewFolder {
         tab: TabId,
+        directory: String,
         name: String,
     },
     Rename {
         tab: TabId,
+        directory: String,
         original: String,
         name: String,
     },
     Delete {
         tab: TabId,
+        directory: String,
         names: Vec<String>,
         is_directory: bool,
     },
@@ -506,6 +511,12 @@ impl Tab {
         !self.path.is_empty() && self.state != LoadState::Disconnected
     }
 
+    // While another folder loads, the rows of the previous one stay visible and selectable, but
+    // the tab is about to change its path.
+    pub(crate) fn is_listed(&self) -> bool {
+        self.is_open() && self.state != LoadState::Loading
+    }
+
     pub(crate) fn shows_folder(&self, path: &str) -> bool {
         let shown = if self.path.is_empty() {
             self.start_path.as_deref().unwrap_or_default()
@@ -809,7 +820,7 @@ impl Hoplix {
         task
     }
 
-    fn has_overlay(&self) -> bool {
+    pub(crate) fn has_overlay(&self) -> bool {
         self.dialog.is_some() || self.palette.is_some()
     }
 
@@ -1081,9 +1092,12 @@ impl Hoplix {
                 tab.clear_selection();
                 sort_entries(&mut tab.entries, tab.sort_key, tab.sort_order);
             }
+            TabMessage::NewFolder | TabMessage::Rename | TabMessage::Edit | TabMessage::Delete
+                if !tab.is_listed() => {}
             TabMessage::NewFolder => {
                 self.dialog = Some(Dialog::NewFolder {
                     tab: id,
+                    directory: tab.path.clone(),
                     name: String::new(),
                 });
                 return ui::focus_input();
@@ -1092,6 +1106,7 @@ impl Hoplix {
                 if let Some(entry) = tab.selected_entry() {
                     self.dialog = Some(Dialog::Rename {
                         tab: id,
+                        directory: tab.path.clone(),
                         original: entry.name.clone(),
                         name: entry.name.clone(),
                     });
@@ -1108,6 +1123,7 @@ impl Hoplix {
                 if !entries.is_empty() {
                     self.dialog = Some(Dialog::Delete {
                         tab: id,
+                        directory: tab.path.clone(),
                         names: entries.iter().map(|entry| entry.name.clone()).collect(),
                         is_directory: entries.iter().any(|entry| entry.is_directory()),
                     });

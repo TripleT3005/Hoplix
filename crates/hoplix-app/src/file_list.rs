@@ -2,7 +2,7 @@ use hoplix_core::{BOOKMARKS_FILE, Bookmark, Bookmarks, Entry, NameFilter};
 use iced::widget::operation::{self, RelativeOffset};
 use iced::{Subscription, Task, event, mouse};
 
-use crate::app::{Dialog, Hoplix, Message, Tab, TabId};
+use crate::app::{Dialog, Hoplix, Message, Page, Tab, TabId};
 use crate::session::TabOrigin;
 use crate::ui;
 
@@ -170,6 +170,8 @@ impl Hoplix {
             }
             ListMessage::Back(id) => return self.go_back(id),
             ListMessage::Forward(id) => return self.go_forward(id),
+            // The buttons reach the app past any dialog, which must not lose its folder.
+            ListMessage::MouseButton(_) if self.has_overlay() || self.page != Page::Browser => {}
             ListMessage::MouseButton(button) => {
                 let Some(id) = self.focused_tab().map(|tab| tab.id) else {
                     return Task::none();
