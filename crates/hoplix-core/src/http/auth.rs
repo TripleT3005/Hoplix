@@ -556,13 +556,19 @@ mod tests {
             .expect("header")
             .expect("some header");
         let expected = BASE64.encode(format!("demo:{}", credentials.password).as_bytes());
-        assert_eq!(header, format!("Basic {expected}"));
+        assert!(
+            header == format!("Basic {expected}"),
+            "the Basic header differs"
+        );
         let colon = Credentials {
             username: "a:b".to_string(),
             ..credentials.clone()
         };
         assert!(State::Basic.header(&colon, "GET", "/").is_err());
-        assert_eq!(State::None.header(&credentials, "GET", "/"), Ok(None));
+        assert!(
+            State::None.header(&credentials, "GET", "/") == Ok(None),
+            "a header was sent without a challenge"
+        );
         assert!(!format!("{credentials:?}").contains(&credentials.password));
     }
 }

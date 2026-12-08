@@ -166,13 +166,13 @@ mod tests {
         let _ = app.open_tab(0, server, None, None);
         let tab = &mut app.panes[0].tabs[0];
         tab.path = "/var/www".to_string();
-        assert_eq!(
-            selection_paths(tab),
-            ["sftp://demo@files.example.test:2222/var/www"]
-        );
+        let folder = selection_paths(tab);
+        assert!(folder.iter().all(|path| !path.contains(&secret)));
+        assert_eq!(folder, ["sftp://demo@files.example.test:2222/var/www"]);
         tab.entries = vec![file("index.html"), file("my page.html")];
         tab.selection = vec![0, 1];
         let paths = selection_paths(tab);
+        assert!(paths.iter().all(|path| !path.contains(&secret)));
         assert_eq!(
             paths,
             [
@@ -180,7 +180,6 @@ mod tests {
                 "sftp://demo@files.example.test:2222/var/www/my%20page.html",
             ]
         );
-        assert!(paths.iter().all(|path| !path.contains(&secret)));
     }
 
     #[test]

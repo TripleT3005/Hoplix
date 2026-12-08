@@ -402,7 +402,9 @@ mod tests {
             port: 1080,
             credentials: Some(credentials),
         };
-        assert_eq!(proxy.label(), "socks5://[::1]:1080");
+        let label = proxy.label();
+        assert!(!label.contains(&password));
+        assert_eq!(label, "socks5://[::1]:1080");
         let output = format!("{proxy:?}");
         assert!(!output.contains(&password));
         assert!(output.contains("tester"));
@@ -443,7 +445,10 @@ mod tests {
             expected.extend_from_slice(b"tester");
             expected.push(u8::try_from(password.len()).expect("short"));
             expected.extend_from_slice(password.as_bytes());
-            assert_eq!(read_bytes(&mut server, expected.len()).await, expected);
+            assert!(
+                read_bytes(&mut server, expected.len()).await == expected,
+                "the sign-in request differs"
+            );
             server.write_all(&[1, 0]).await.expect("writable");
             let mut expected = vec![5, 1, 0, 1, 192, 0, 2, 7];
             expected.extend_from_slice(&21u16.to_be_bytes());
@@ -580,11 +585,12 @@ mod tests {
         let (mut client, mut server) = duplex(4096);
         let serve = async {
             let request = read_request(&mut server).await;
-            assert_eq!(
-                request,
-                format!(
-                    "CONNECT [::1]:21 HTTP/1.1\r\nHost: [::1]:21\r\nProxy-Authorization: Basic {token}\r\n\r\n"
-                )
+            assert!(
+                request
+                    == format!(
+                        "CONNECT [::1]:21 HTTP/1.1\r\nHost: [::1]:21\r\nProxy-Authorization: Basic {token}\r\n\r\n"
+                    ),
+                "the CONNECT request differs"
             );
             server
                 .write_all(b"HTTP/1.0 200 OK\r\n\r\n")

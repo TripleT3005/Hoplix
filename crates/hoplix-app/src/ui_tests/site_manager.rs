@@ -320,7 +320,7 @@ fn encrypted_exports_carry_passwords_and_check_the_password() {
     fill_id(
         &mut harness,
         crate::site_exchange::CONFIRM_INPUT,
-        "different",
+        &test_password(),
     );
     assert!(harness.has("The passwords do not match."));
     assert!(!harness.contains("Passwords shorter than 12 characters"));
@@ -356,9 +356,9 @@ fn encrypted_exports_carry_passwords_and_check_the_password() {
         .find(|candidate| candidate.name == "Shop" && candidate.id != id)
         .expect("Shop was not imported");
     assert!(copy.save_secrets);
-    assert_eq!(
-        harness.keyring_secret(&copy.id).as_deref(),
-        Some(secret.as_str())
+    assert!(
+        harness.keyring_secret(&copy.id).as_deref() == Some(secret.as_str()),
+        "the imported copy did not get the password"
     );
     let wiki = list
         .sites

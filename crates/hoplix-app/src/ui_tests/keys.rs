@@ -131,7 +131,10 @@ fn a_generated_key_is_put_on_the_server_and_used_for_the_site() {
         dialog.fingerprint.as_deref(),
         Some(generated.fingerprint.as_str())
     );
-    assert_eq!(dialog.password, password());
+    assert!(
+        dialog.password == password(),
+        "the dialog did not take over the site password"
+    );
     assert!(harness.has(&format!(
         "Hoplix signs in to demo@{HOST} once and adds the public key to ~/.ssh/authorized_keys. Other keys stay as they are."
     )));
@@ -192,9 +195,9 @@ fn existing_keys_are_only_replaced_after_confirming() {
     assert!(!keygen(&harness).can_confirm());
     harness.click("Generate key");
     assert!(keygen(&harness).generated.is_none());
-    assert_eq!(
-        fs::read_to_string(ssh_folder.join(KEY_NAME)).expect("reading failed"),
-        KEY_NAME
+    assert!(
+        fs::read_to_string(ssh_folder.join(KEY_NAME)).expect("reading failed") == KEY_NAME,
+        "the existing key was replaced without confirming"
     );
 
     harness.click("Replace the existing files");
@@ -219,8 +222,14 @@ fn a_failed_generation_keeps_the_passphrase() {
     harness.click("Generate key");
     assert!(keygen(&harness).error.is_some());
     assert!(keygen(&harness).generated.is_none());
-    assert_eq!(keygen(&harness).passphrase, passphrase);
-    assert_eq!(keygen(&harness).confirm, passphrase);
+    assert!(
+        keygen(&harness).passphrase == passphrase,
+        "the passphrase was not kept"
+    );
+    assert!(
+        keygen(&harness).confirm == passphrase,
+        "the confirmation was not kept"
+    );
 
     let folder = text_of(&harness.root.data().join("projects"));
     fill_id(&mut harness, KEY_FOLDER_INPUT, &folder);
