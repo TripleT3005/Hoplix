@@ -128,10 +128,11 @@ pub async fn fetch_releases() -> Result<String> {
 mod tests {
     use super::*;
 
-    const RELEASES: &str = r####"[
+    const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+    const RELEASES_TEMPLATE: &str = r####"[
       {
-        "url": "https://api.github.com/repos/TripleT3005/Hoplix/releases/3",
-        "html_url": "https://github.com/TripleT3005/Hoplix/releases/tag/v1.1.0-beta.1",
+        "url": "{api}/3",
+        "html_url": "{releases}/tag/v1.1.0-beta.1",
         "id": 3,
         "author": { "login": "TripleT3005", "id": 1, "site_admin": false },
         "tag_name": "v1.1.0-beta.1",
@@ -146,13 +147,13 @@ mod tests {
         "body": "### English\r\n- Ünïcödé \"quotes\" and \\ backslashes \ud83d\ude80"
       },
       {
-        "html_url": "https://github.com/TripleT3005/Hoplix/releases/tag/v2.0.0",
+        "html_url": "{releases}/tag/v2.0.0",
         "tag_name": "v2.0.0",
         "draft": true,
         "prerelease": false
       },
       {
-        "html_url": "https://github.com/TripleT3005/Hoplix/releases/tag/v1.0.0",
+        "html_url": "{releases}/tag/v1.0.0",
         "tag_name": "v1.0.0",
         "draft": false,
         "prerelease": false,
@@ -160,7 +161,7 @@ mod tests {
         "assets": []
       },
       {
-        "html_url": "https://github.com/TripleT3005/Hoplix/releases/tag/v0.3.0",
+        "html_url": "{releases}/tag/v0.3.0",
         "tag_name": "v0.3.0",
         "draft": false,
         "prerelease": true
@@ -172,7 +173,7 @@ mod tests {
         "prerelease": false
       },
       {
-        "html_url": "https://github.com/TripleT3005/Hoplix/releases/tag/nightly",
+        "html_url": "{releases}/tag/nightly",
         "tag_name": "nightly",
         "draft": false,
         "prerelease": true
@@ -180,21 +181,25 @@ mod tests {
       { "tag_name": "v5.0.0", "draft": false, "prerelease": false }
     ]"####;
 
+    fn releases_json() -> String {
+        let api = REPOSITORY.replacen("https://github.com/", "https://api.github.com/repos/", 1);
+        RELEASES_TEMPLATE
+            .replace("{api}", &format!("{api}/releases"))
+            .replace("{releases}", &format!("{REPOSITORY}/releases"))
+    }
+
     fn version(text: &str) -> Version {
         Version::parse(text).expect("invalid test version")
     }
 
     #[test]
     fn github_release_lists_parse() {
-        let releases = parse_releases(RELEASES).expect("parsing failed");
+        let releases = parse_releases(&releases_json()).expect("parsing failed");
         let tags: Vec<String> = releases.iter().map(|r| r.version.to_string()).collect();
         assert_eq!(tags, ["1.1.0-beta.1", "2.0.0", "1.0.0", "0.3.0"]);
         assert!(releases[0].prerelease);
         assert!(releases[1].draft);
-        assert_eq!(
-            releases[2].url,
-            "https://github.com/TripleT3005/Hoplix/releases/tag/v1.0.0"
-        );
+        assert_eq!(releases[2].url, format!("{REPOSITORY}/releases/tag/v1.0.0"));
         assert!(parse_releases("{\"message\": \"Not Found\"}").is_err());
         assert!(parse_releases("not json").is_err());
         assert!(parse_releases("[{\"tag_name\": \"v1.0.0\"},]").is_err());
@@ -205,7 +210,7 @@ mod tests {
 
     #[test]
     fn drafts_are_skipped_and_prereleases_only_offered_to_unstable_versions() {
-        let releases = parse_releases(RELEASES).expect("parsing failed");
+        let releases = parse_releases(&releases_json()).expect("parsing failed");
         let stable = latest(&releases, &version("1.0.0")).expect("no release");
         assert_eq!(stable.version, version("1.0.0"));
         let unstable = latest(&releases, &version("0.2.1")).expect("no release");
@@ -216,7 +221,7 @@ mod tests {
 
     #[test]
     fn updates_are_only_offered_for_newer_versions() {
-        let text = RELEASES;
+        let text = &releases_json();
         assert_eq!(
             evaluate(text, "1.0.0").expect("failed"),
             UpdateStatus::UpToDate
@@ -243,15 +248,15 @@ mod tests {
     #[test]
     fn release_pages_must_belong_to_the_project() {
         assert!(is_release_page(RELEASES_PAGE));
-        assert!(is_release_page(
-            "https://github.com/TripleT3005/Hoplix/releases/tag/v1.0.0-beta.1"
-        ));
+        assert!(is_release_page(&format!(
+            "{REPOSITORY}/releases/tag/v1.0.0-beta.1"
+        )));
         assert!(!is_release_page(
             "https://github.com/Other/Hoplix/releases/tag/v1"
         ));
-        assert!(!is_release_page(
-            "https://github.com/TripleT3005/Hoplix/releases/tag/v1\"&calc"
-        ));
+        assert!(!is_release_page(&format!(
+            "{REPOSITORY}/releases/tag/v1\"&calc"
+        )));
         assert!(!is_release_page("file:///C:/Windows"));
     }
 
@@ -287,13 +292,18 @@ mod tests {
 
     #[test]
     fn release_addresses_come_from_the_repository() {
-        assert_eq!(
-            RELEASES_PAGE,
-            "https://github.com/TripleT3005/Hoplix/releases"
+        assert_eq!(RELEASES_PAGE, format!("{REPOSITORY}/releases"));
+        let path = REPOSITORY
+            .strip_prefix("https://github.com/")
+            .expect("the repository is not on GitHub");
+        let parts: Vec<&str> = path.split('/').collect();
+        assert!(
+            parts.len() == 2 && parts.iter().all(|part| !part.is_empty()),
+            "the repository address is not https://github.com/<owner>/<name>"
         );
         assert_eq!(
             releases_api_url(),
-            "https://api.github.com/repos/TripleT3005/Hoplix/releases?per_page=10"
+            format!("https://api.github.com/repos/{path}/releases?per_page=10")
         );
     }
 }

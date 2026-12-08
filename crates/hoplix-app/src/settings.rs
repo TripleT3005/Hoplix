@@ -513,7 +513,7 @@ mod tests {
             update_notified_version: Some("1.0.0-beta.1".to_string()),
             update_latest_version: Some("1.0.0".to_string()),
             update_latest_url: Some(
-                "https://github.com/TripleT3005/Hoplix/releases/tag/v1.0.0".to_string(),
+                concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/tag/v1.0.0").to_string(),
             ),
             preview_limit: 0,
             show_permissions: true,
