@@ -81,6 +81,9 @@ struct RunningSync {
     tabs: [TabId; 2],
     jobs: Option<Vec<JobId>>,
     settled: usize,
+    // Jobs removed from the list no longer run, so they count as done; the value says whether
+    // they completed.
+    removed: HashMap<JobId, bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -597,6 +600,7 @@ impl Hoplix {
             tabs: [dialog.left, dialog.right],
             jobs: None,
             settled: 0,
+            removed: HashMap::new(),
         });
         self.transfer_panel_open = true;
         self.notice = None;
@@ -628,18 +632,29 @@ impl Hoplix {
         }
     }
 
-    pub(crate) fn sync_progressed(&mut self) -> Task<Message> {
-        let finished = |id: &JobId| {
-            self.transfer_job(*id)
-                .is_some_and(|job| job.status.is_finished())
+    pub(crate) fn sync_job_removed(&mut self, id: JobId, completed: bool) -> Task<Message> {
+        let Some(running) = &mut self.compare.running else {
+            return Task::none();
         };
+        running.removed.insert(id, completed);
+        self.sync_progressed()
+    }
+
+    pub(crate) fn sync_progressed(&mut self) -> Task<Message> {
         let Some(RunningSync {
             tabs,
             jobs: Some(jobs),
             settled,
+            removed,
         }) = &self.compare.running
         else {
             return Task::none();
+        };
+        let finished = |id: &JobId| {
+            removed.contains_key(id)
+                || self
+                    .transfer_job(*id)
+                    .is_some_and(|job| job.status.is_finished())
         };
         // Jobs mostly finish in order, so only the jobs after the settled prefix need a look
         // until the last one is done; the full pass then catches jobs that were retried.
@@ -650,9 +665,11 @@ impl Hoplix {
                 .count();
         let complete = settled == jobs.len() && jobs.iter().all(finished);
         let failed = complete
-            && jobs.iter().any(|id| {
-                self.transfer_job(*id)
-                    .is_some_and(|job| job.status != hoplix_core::JobStatus::Completed)
+            && jobs.iter().any(|id| match removed.get(id) {
+                Some(completed) => !completed,
+                None => self
+                    .transfer_job(*id)
+                    .is_some_and(|job| job.status != hoplix_core::JobStatus::Completed),
             });
         let tabs = *tabs;
         if !complete {
@@ -682,8 +699,10 @@ impl Hoplix {
         let done = jobs
             .iter()
             .filter(|id| {
-                self.transfer_job(**id)
-                    .is_some_and(|job| job.status.is_finished())
+                running.removed.contains_key(id)
+                    || self
+                        .transfer_job(**id)
+                        .is_some_and(|job| job.status.is_finished())
             })
             .count();
         Some(self.strings.format(
