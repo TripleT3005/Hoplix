@@ -1486,7 +1486,7 @@ mod tests {
             host: TARGET.to_string(),
             port,
             username: "demo".to_string(),
-            authentication: Authentication::Password("x".repeat(8)),
+            authentication: Authentication::Password(crate::test_support::test_password()),
         };
         let trust = HostKeyTrust {
             address: HostAddress::new(TARGET, port),
@@ -1603,13 +1603,14 @@ mod tests {
             std::env::temp_dir().join(format!("hoplix-ssh-key-load-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let path = folder.join("id_ed25519");
-        let generated = crate::generate_key(&path, "demo", Some("secret words"), false)
+        let passphrase = crate::test_support::test_password();
+        let generated = crate::generate_key(&path, "demo", Some(passphrase.as_str()), false)
             .expect("generating the key failed");
-        let key = load_key(path.clone(), Some("secret words".to_string()))
+        let key = load_key(path.clone(), Some(passphrase))
             .await
             .expect("loading failed");
         assert_eq!(fingerprint(key.public_key()), generated.fingerprint);
-        let wrong = load_key(path.clone(), Some("wrong".to_string()))
+        let wrong = load_key(path.clone(), Some(crate::test_support::test_password()))
             .await
             .expect_err("a wrong passphrase was accepted");
         assert_eq!(wrong.kind(), ErrorKind::InvalidKey);

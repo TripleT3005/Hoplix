@@ -131,11 +131,12 @@ fn jump_host_prompts_name_the_hop_and_enter_confirms() {
         request("hop@bastion.example.test:2222", true, &[("Code:", false)]),
     );
     assert!(harness.has("The jump host hop@bastion.example.test:2222 asks for sign-in details"));
-    harness.type_text("123456");
+    let code = short_test_password();
+    harness.type_text(&code);
     harness.key(Named::Enter);
-    assert_eq!(
-        answered(&mut answer),
-        Some(Some(vec!["123456".to_string()]))
+    assert!(
+        answered(&mut answer) == Some(Some(vec![code])),
+        "the code was not answered"
     );
 }
 

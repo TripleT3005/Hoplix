@@ -499,7 +499,7 @@ mod tests {
         let mut vault =
             Vault::create_with_iterations(&directory, &password, FAST).expect("created");
         vault.set("site/abc", &secret).expect("stored");
-        vault.set("site/def", "other").expect("stored");
+        vault.set("site/def", &test_password()).expect("stored");
         assert!(vault.delete("site/def").expect("deleted"));
         assert!(!vault.delete("site/def").expect("deleted twice"));
 
@@ -508,9 +508,9 @@ mod tests {
         assert!(text.contains("iterations = 1000"));
 
         let unlocked = Vault::unlock(&directory, &password).expect("unlocked");
-        assert_eq!(
-            unlocked.get("site/abc").expect("readable").as_deref(),
-            Some(secret.as_str())
+        assert!(
+            unlocked.get("site/abc").expect("readable") == Some(secret),
+            "the unlocked secret differs"
         );
         assert_eq!(unlocked.get("site/def").expect("readable"), None);
         assert_eq!(unlocked.names(), ["site/abc"]);
@@ -554,10 +554,11 @@ mod tests {
     fn tampered_entries_are_detected() {
         let directory = temporary_directory("vault", "tamper");
         let password = test_password();
+        let untouched = test_password();
         let mut vault =
             Vault::create_with_iterations(&directory, &password, FAST).expect("created");
-        vault.set("site/a", "alpha").expect("stored");
-        vault.set("site/b", "beta").expect("stored");
+        vault.set("site/a", &test_password()).expect("stored");
+        vault.set("site/b", &untouched).expect("stored");
         let path = Vault::path_in(&directory);
         let original = fs::read_to_string(&path).expect("file exists");
 
@@ -593,9 +594,9 @@ mod tests {
         fs::write(&path, original.replace(&value_a, &flipped)).expect("writing failed");
         let vault = Vault::unlock(&directory, &password).expect("header intact");
         assert!(vault.get("site/a").is_err());
-        assert_eq!(
-            vault.get("site/b").expect("intact").as_deref(),
-            Some("beta")
+        assert!(
+            vault.get("site/b").expect("intact") == Some(untouched),
+            "the untouched secret differs"
         );
 
         fs::write(
@@ -626,8 +627,10 @@ mod tests {
         let directory = temporary_directory("vault", "change");
         let old = test_password();
         let new = test_password();
+        let kept = test_password();
+        let later = test_password();
         let mut vault = Vault::create_with_iterations(&directory, &old, FAST).expect("created");
-        vault.set("site/a", "alpha").expect("stored");
+        vault.set("site/a", &kept).expect("stored");
         vault.change_password(&new).expect("changed");
         assert_eq!(
             Vault::unlock(&directory, &old)
@@ -636,21 +639,21 @@ mod tests {
             ErrorKind::WrongMasterPassword
         );
         let mut vault = Vault::unlock(&directory, &new).expect("new works");
-        assert_eq!(
-            vault.get("site/a").expect("readable").as_deref(),
-            Some("alpha")
+        assert!(
+            vault.get("site/a").expect("readable") == Some(kept),
+            "the secret changed with the password"
         );
         let empty = String::new();
         assert!(vault.change_password(&empty).is_err());
 
-        vault.set("site/b", "beta").expect("stored");
+        vault.set("site/b", &later).expect("stored");
         assert_eq!(vault.retain(|name| name == "site/b").expect("pruned"), 1);
         assert_eq!(vault.names(), ["site/b"]);
-        assert!(vault.set("check", "x").is_err());
-        assert!(vault.set("bad name", "x").is_err());
+        assert!(vault.set("check", &test_password()).is_err());
+        assert!(vault.set("bad name", &test_password()).is_err());
 
         let debug = format!("{vault:?}");
-        assert!(!debug.contains("beta"));
+        assert!(!debug.contains(&later));
         assert!(vault.remove_if_unchanged().expect("removed"));
         assert!(!Vault::exists(&directory));
         fs::remove_dir_all(directory).expect("cleaning up failed");
@@ -661,8 +664,9 @@ mod tests {
         let directory = temporary_directory("vault", "change-failed");
         let old = test_password();
         let new = test_password();
+        let later = test_password();
         let mut vault = Vault::create_with_iterations(&directory, &old, FAST).expect("created");
-        vault.set("site/a", "alpha").expect("stored");
+        vault.set("site/a", &test_password()).expect("stored");
         let stored = fs::read(Vault::path_in(&directory)).expect("readable");
         fs::remove_dir_all(&directory).expect("removing failed");
         fs::write(&directory, "").expect("blocking failed");
@@ -672,11 +676,11 @@ mod tests {
         fs::remove_file(&directory).expect("unblocking failed");
         fs::create_dir_all(&directory).expect("creating failed");
         fs::write(Vault::path_in(&directory), stored).expect("restoring failed");
-        vault.set("site/b", "beta").expect("stored");
+        vault.set("site/b", &later).expect("stored");
         let vault = Vault::unlock(&directory, &old).expect("old still works");
-        assert_eq!(
-            vault.get("site/b").expect("readable").as_deref(),
-            Some("beta")
+        assert!(
+            vault.get("site/b").expect("readable") == Some(later),
+            "the secret saved after the failed change differs"
         );
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
