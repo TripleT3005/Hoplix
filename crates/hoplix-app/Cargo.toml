@@ -25,7 +25,7 @@ libc = "0.2"
 
 [dev-dependencies]
 iced_test = "0.14"
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [lints]
 workspace = true

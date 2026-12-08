@@ -12,11 +12,19 @@ const SERVER: &str = "demo@files.example.test";
 // Helpers
 
 fn connected(name: &str) -> Harness {
+    connected_to(name, None)
+}
+
+fn connected_to(name: &str, writes: Option<Arc<fakes::WriteGate>>) -> Harness {
     let mut harness = Harness::start(name, Layout::Modern, |root| {
         write_files(&root.remote(), &[FILE, "other.txt"]);
         write_files(&root.data(), &["local.txt"]);
     });
-    let server = fakes::Folder::remote(&harness.root.remote(), SERVER.to_string());
+    let remote = harness.root.remote();
+    let server = match writes {
+        Some(writes) => fakes::Folder::remote_behind(&remote, SERVER.to_string(), writes),
+        None => fakes::Folder::remote(&remote, SERVER.to_string()),
+    };
     harness.send(Message::Connected(Ok(server)));
     assert!(harness.tab().file_system.label().is_some());
     assert_eq!(harness.names(), [FILE, "other.txt"]);
@@ -252,7 +260,8 @@ fn closing_without_uploading_drops_the_changes_and_cancelling_keeps_other_dialog
 
 #[test]
 fn closing_a_tab_waits_for_its_running_upload() {
-    let mut harness = connected("edit-close-tab");
+    let writes = fakes::WriteGate::closed();
+    let mut harness = connected_to("edit-close-tab", Some(writes.clone()));
     edit_with_f4(&mut harness);
     let tab = remote_tab(&harness);
     fs::write(local_copy(&harness), "sent before closing").expect("writing failed");
@@ -267,6 +276,7 @@ fn closing_a_tab_waits_for_its_running_upload() {
     );
     assert!(harness.has("The tab closes as soon as the uploads are finished."));
     assert!(harness.app.tab_by_id(tab).is_some());
+    writes.open();
     harness.drive_transfers_until(|app| app.tab_by_id(tab).is_none());
     assert!(harness.app.dialog.is_none());
     assert!(harness.app.edits.files.is_empty());
