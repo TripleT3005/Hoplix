@@ -1,6 +1,6 @@
 use hoplix_core::{
     ConflictPolicy, HistoryEntry, HistoryResult, JobSnapshot, JobStatus, Location,
-    TransferDirection,
+    TransferDirection, shown_name,
 };
 use iced::widget::{
     Column, Row, button, column, container, pick_list, progress_bar, responsive, row, scrollable,
@@ -251,7 +251,7 @@ fn queue_rows(app: &Hoplix, width: f32) -> Vec<Element<'_, Message>> {
                 container(
                     text(strings.format(
                         "transfer.waiting.title",
-                        &[("name", &app.location_name(location))]
+                        &[("name", &shown_name(&app.location_name(location)))]
                     ))
                     .size(NAME_SIZE)
                     .style(text::primary)
@@ -382,7 +382,7 @@ fn history_row<'a>(
     };
     let mut outcome = result_text(strings, entry.result);
     if !entry.error.is_empty() {
-        outcome = format!("{outcome}: {}", entry.error);
+        outcome = format!("{outcome}: {}", shown_name(&entry.error));
     }
     if let Some(checksum) = entry.checksum {
         outcome = format!("{outcome} · {}", checksum_text(strings, checksum));
@@ -398,11 +398,8 @@ fn history_row<'a>(
     let details_width = DETAILS_WIDTH * 0.7;
     let route_width =
         width - TIME_WIDTH - ARROW_WIDTH - details_width - DETAILS_WIDTH - 4.0 * ROW_SPACING;
-    let route = format::shorten_route(
-        &entry.source,
-        &entry.target,
-        chars_within(route_width, DETAIL_SIZE),
-    );
+    let (source, target) = (shown_name(&entry.source), shown_name(&entry.target));
+    let route = format::shorten_route(&source, &target, chars_within(route_width, DETAIL_SIZE));
     row![
         single_line(
             time_text(strings, entry.finished),
@@ -413,7 +410,7 @@ fn history_row<'a>(
         text(arrow).size(14).width(ARROW_WIDTH),
         container(single_line(
             route,
-            Some(format::route(&entry.source, &entry.target)),
+            Some(format::route(&source, &target)),
             DETAIL_SIZE,
             route_width.max(0.0),
         ))
@@ -543,12 +540,12 @@ fn job_row<'a>(app: &'a Hoplix, job: &'a JobSnapshot, width: f32) -> Element<'a,
         Some(Direction::Upload) => "↑",
         _ => "→",
     };
-    let mut name = job.name.clone();
+    let mut name = shown_name(&job.name).into_owned();
     if job.is_directory
         && let Some(file) = &job.current_file
         && job.status.is_active()
     {
-        name = format!("{name} – {file}");
+        name = format!("{name} – {}", shown_name(file));
     }
     let name_width = width - DETAILS_WIDTH - ACTIONS_WIDTH - 2.0 * ROW_SPACING - ARROW_WIDTH - 4.0;
     let shown = format::shorten_path(&name, chars_within(name_width, NAME_SIZE));

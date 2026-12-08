@@ -5,7 +5,7 @@ use std::sync::Arc;
 use hoplix_core::{
     Error, ErrorKind, FileSystem, Location, SITES_FILE, SecretBackend, SecretSlot, Site, SiteList,
     Vault, change_master_password, create_vault_from_keyring, jump_secret_name, move_to_keyring,
-    proxy_secret_name, secret_name, site_id_of, unlock_vault,
+    proxy_secret_name, secret_name, shown_name, site_id_of, unlock_vault,
 };
 use iced::Task;
 
@@ -683,7 +683,7 @@ impl Hoplix {
         let detail = ui::error_text(&self.strings, error);
         let mut text = self
             .strings
-            .format(key, &[("site", site), ("detail", &detail)]);
+            .format(key, &[("site", &shown_name(site)), ("detail", &detail)]);
         if error.kind() == ErrorKind::SecretStorage && self.secret_backend == SecretBackend::Keyring
         {
             if !text.ends_with(['.', '!', '?']) {

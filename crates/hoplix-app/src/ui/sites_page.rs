@@ -1,5 +1,5 @@
 use hoplix_core::{
-    DEFAULT_CONNECT_TIMEOUT, DEFAULT_SSH_KEEPALIVE, FileNameEncoding, FtpMode, Site,
+    DEFAULT_CONNECT_TIMEOUT, DEFAULT_SSH_KEEPALIVE, FileNameEncoding, FtpMode, Site, shown_name,
 };
 use iced::widget::{
     Column, Space, Text, button, checkbox, column, combo_box, container, mouse_area, pick_list,
@@ -147,8 +147,13 @@ fn site_row<'a>(app: &'a Hoplix, site: &'a Site, depth: usize) -> Element<'a, Me
     let content = row![
         Space::new().width(indent(depth)),
         column![
-            text(&site.name).size(14),
-            text(format!("{}://{}", site.protocol.scheme(), site.host)).size(11),
+            text(shown_name(&site.name)).size(14),
+            text(format!(
+                "{}://{}",
+                site.protocol.scheme(),
+                shown_name(&site.host)
+            ))
+            .size(11),
         ],
     ]
     .align_y(Alignment::Center);
@@ -168,7 +173,7 @@ fn folder_row<'a>(app: &'a Hoplix, folder: &str, depth: usize) -> Element<'a, Me
     let name = folder.rsplit('/').next().unwrap_or(folder).to_string();
     let content = row![
         Space::new().width(indent(depth)),
-        text(format!("▾ {name}")).size(14),
+        text(format!("▾ {}", shown_name(&name))).size(14),
     ]
     .align_y(Alignment::Center);
     mouse_area(
@@ -201,7 +206,7 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
     let title = if form.is_new {
         strings.get("sites.new_title").to_string()
     } else {
-        form.name.clone()
+        shown_name(&form.name).into_owned()
     };
 
     let mut content = column![

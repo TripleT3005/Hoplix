@@ -1,3 +1,4 @@
+use hoplix_core::shown_name;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::theme::Mode;
@@ -223,7 +224,10 @@ impl Hoplix {
             actions.extend(bookmarks.items.iter().map(|bookmark| {
                 (
                     Action::OpenBookmark(bookmark.path.clone()),
-                    strings.format("command.open_bookmark", &[("name", &bookmark.name)]),
+                    strings.format(
+                        "command.open_bookmark",
+                        &[("name", &shown_name(&bookmark.name))],
+                    ),
                 )
             }));
         }
@@ -236,14 +240,20 @@ impl Hoplix {
                 .map(|site| {
                     (
                         Action::ConnectSite(site.id.clone()),
-                        strings.format("command.connect_site", &[("name", &site.display_path())]),
+                        strings.format(
+                            "command.connect_site",
+                            &[("name", &shown_name(&site.display_path()))],
+                        ),
                     )
                 }),
         );
         actions.extend(self.sites.sorted().into_iter().map(|site| {
             (
                 Action::EditSite(site.id.clone()),
-                strings.format("command.edit_site", &[("name", &site.display_path())]),
+                strings.format(
+                    "command.edit_site",
+                    &[("name", &shown_name(&site.display_path()))],
+                ),
             )
         }));
         actions.extend(
@@ -255,7 +265,10 @@ impl Hoplix {
                 .map(|(index, entry)| {
                     (
                         Action::ConnectRecent(index),
-                        strings.format("command.connect_recent", &[("name", &entry.label())]),
+                        strings.format(
+                            "command.connect_recent",
+                            &[("name", &shown_name(&entry.label()))],
+                        ),
                     )
                 }),
         );

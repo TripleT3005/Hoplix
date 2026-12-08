@@ -1,3 +1,4 @@
+use hoplix_core::shown_name;
 use iced::widget::{
     Column, button, column, container, mouse_area, row, scrollable, text, text_input,
 };
@@ -51,7 +52,7 @@ pub fn body<'a>(app: &'a Hoplix, chooser: &'a FolderChooser) -> Element<'a, Mess
             for name in &chooser.folders {
                 rows = rows.push(
                     mouse_area(
-                        container(text(format!("▸ {name}")).size(14))
+                        container(text(format!("▸ {}", shown_name(name))).size(14))
                             .padding(ROW_PADDING)
                             .width(Length::Fill)
                             .style(|theme| theme::row(theme, false, true)),

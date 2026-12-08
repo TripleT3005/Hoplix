@@ -25,7 +25,7 @@ use std::fmt;
 
 use hoplix_core::{
     AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED, ANONYMOUS_USER, Error, ErrorKind, PROMPT_CANCELLED,
-    PROMPT_UNAVAILABLE, SERVER_CLOSED,
+    PROMPT_UNAVAILABLE, SERVER_CLOSED, shown_name,
 };
 use iced::widget::{Space, button, column, container, responsive, row, stack, text};
 use iced::{Alignment, Element, Length};
@@ -274,7 +274,7 @@ fn tab_status(app: &Hoplix) -> String {
             strings.get("session.disconnected").to_string()
         }
         Some(tab) if tab.state == LoadState::Loading => {
-            strings.format("status.loading", &[("path", &tab.path_input)])
+            strings.format("status.loading", &[("path", &shown_name(&tab.path_input))])
         }
         Some(tab) if tab.is_filtered() => strings.format(
             "status.filtered",
@@ -323,15 +323,17 @@ pub fn results_list_id(tab: TabId) -> String {
     format!("results-{tab}")
 }
 
+// Names from servers and imported site lists are shown through `shown_name`, as in the CLI: a
+// bidi override would show "invoice\u{202E}fdp.exe" as "invoiceexe.pdf". Inputs and operations
+// keep the real name.
 pub fn tab_title(tab: &Tab) -> String {
     let name = tab.file_system.file_name(&tab.path);
-    if let Some(title) = &tab.title {
-        return format!("{title}: {name}");
-    }
-    match tab.file_system.label() {
-        Some(label) => format!("{label}: {name}"),
-        None => name.to_string(),
-    }
+    let title = match (&tab.title, tab.file_system.label()) {
+        (Some(title), _) => format!("{title}: {name}"),
+        (None, Some(label)) => format!("{label}: {name}"),
+        (None, None) => name.to_string(),
+    };
+    shown_name(&title).into_owned()
 }
 
 pub fn error_text(strings: &Strings, error: &Error) -> String {
@@ -358,7 +360,7 @@ pub fn error_text(strings: &Strings, error: &Error) -> String {
         ErrorKind::Unsupported => "error.unsupported",
         ErrorKind::Other => "error.other",
     };
-    strings.format(key, &[("detail", error.detail())])
+    strings.format(key, &[("detail", &shown_name(error.detail()))])
 }
 
 pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> String {
@@ -368,7 +370,10 @@ pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> 
         && error.hop().is_none()
         && let Some(target) = detail.strip_prefix(&format!("{ANONYMOUS_USER}@"))
     {
-        return strings.format("error.anonymous_refused", &[("target", target)]);
+        return strings.format(
+            "error.anonymous_refused",
+            &[("target", &shown_name(target))],
+        );
     }
     if error.kind() == ErrorKind::AuthenticationFailed {
         let agent = [
@@ -380,7 +385,7 @@ pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> 
         ];
         for (marker, key) in agent {
             if let Some((target, _)) = detail.split_once(&format!(": {marker}")) {
-                return strings.format(key, &[("target", target)]);
+                return strings.format(key, &[("target", &shown_name(target))]);
             }
         }
     }
@@ -389,14 +394,18 @@ pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> 
     {
         return strings.format(
             "error.server_closed",
-            &[("target", target), ("message", message)],
+            &[
+                ("target", &shown_name(target)),
+                ("message", &shown_name(message)),
+            ],
         );
     }
     let text = error_text(strings, error);
     match error.hop() {
-        Some(hop) if !detail.contains(hop) => {
-            strings.format("error.at_hop", &[("hop", hop), ("detail", &text)])
-        }
+        Some(hop) if !detail.contains(hop) => strings.format(
+            "error.at_hop",
+            &[("hop", &shown_name(hop)), ("detail", &text)],
+        ),
         _ => text,
     }
 }
@@ -436,6 +445,27 @@ mod tests {
         let other = Error::new(ErrorKind::ConnectionFailed, "bastion.test: Disconnected");
         assert!(
             connect_error_text(&crate::i18n::load("en"), &other, false).contains("Disconnected")
+        );
+    }
+
+    #[test]
+    fn errors_show_server_texts_without_control_and_bidi_characters() {
+        let strings = crate::i18n::load("en");
+        let missing = Error::new(ErrorKind::NotFound, "/srv/invoice\u{202E}fdp.exe");
+        assert_eq!(
+            error_text(&strings, &missing),
+            "The path does not exist: /srv/invoicefdp.exe"
+        );
+        let detail = format!("relay\u{2067}@bastion.test: {SERVER_CLOSED}: Use\u{1b}[2J relay");
+        let closed = Error::new(ErrorKind::ConnectionFailed, detail).at_hop("relay@bastion.test");
+        assert_eq!(
+            connect_error_text(&strings, &closed, false),
+            r"relay@bastion.test closed the connection: “Use\u{1b}[2J relay”"
+        );
+        let at_hop = Error::new(ErrorKind::Other, "refused").at_hop("jump\u{202E}.test");
+        assert_eq!(
+            connect_error_text(&strings, &at_hop, false),
+            "At jump.test: Something went wrong: refused"
         );
     }
 }

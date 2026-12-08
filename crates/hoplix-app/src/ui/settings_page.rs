@@ -1,7 +1,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use hoplix_core::update::CURRENT_VERSION;
-use hoplix_core::{ChecksumMode, MAX_HISTORY_LIMIT, SecretBackend};
+use hoplix_core::{ChecksumMode, MAX_HISTORY_LIMIT, SecretBackend, shown_name};
 use iced::widget::{
     Column, Container, Space, button, checkbox, column, container, pick_list, responsive, row,
     rule, scrollable, text, text_input,
@@ -555,9 +555,10 @@ fn updates(app: &Hoplix, stacked: bool) -> Element<'_, Message> {
     let available = app.available_update();
     let status = match (&app.update_state, &available) {
         (CheckState::Checking, _) => strings.get("settings.updates.checking").to_string(),
-        (CheckState::Failed(error), _) => {
-            strings.format("settings.updates.failed", &[("detail", error.detail())])
-        }
+        (CheckState::Failed(error), _) => strings.format(
+            "settings.updates.failed",
+            &[("detail", &shown_name(error.detail()))],
+        ),
         (_, Some(update)) => strings.format(
             "settings.updates.available",
             &[("version", &update.version)],

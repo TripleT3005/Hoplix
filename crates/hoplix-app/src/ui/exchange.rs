@@ -1,4 +1,4 @@
-use hoplix_core::ExportScope;
+use hoplix_core::{ExportScope, shown_name};
 use iced::widget::{checkbox, column, pick_list, text, text_input};
 use iced::{Element, Length};
 
@@ -125,7 +125,7 @@ fn scope_choices(app: &Hoplix, current: &ExportScope) -> Vec<Choice<ExportScope>
                     &[("count", &app.sites.sites.len().to_string())],
                 ),
                 ExportScope::Folder(folder) => {
-                    strings.format("sites.export.folder", &[("folder", folder)])
+                    strings.format("sites.export.folder", &[("folder", &shown_name(folder))])
                 }
                 ExportScope::Site(id) => strings.format(
                     "sites.export.site",
@@ -133,7 +133,7 @@ fn scope_choices(app: &Hoplix, current: &ExportScope) -> Vec<Choice<ExportScope>
                         "name",
                         &app.sites
                             .get(id)
-                            .map(|site| site.display_path())
+                            .map(|site| shown_name(&site.display_path()).into_owned())
                             .unwrap_or_default(),
                     )],
                 ),
@@ -155,7 +155,10 @@ pub fn import_body<'a>(
     let mut folders = vec![
         Choice {
             value: dialog.new_folder.clone(),
-            label: strings.format("sites.import.new_folder", &[("folder", &dialog.new_folder)]),
+            label: strings.format(
+                "sites.import.new_folder",
+                &[("folder", &shown_name(&dialog.new_folder))],
+            ),
         },
         Choice {
             value: String::new(),
@@ -168,7 +171,7 @@ pub fn import_body<'a>(
             .into_iter()
             .filter(|folder| *folder != dialog.new_folder)
             .map(|folder| Choice {
-                label: folder.clone(),
+                label: shown_name(&folder).into_owned(),
                 value: folder,
             }),
     );

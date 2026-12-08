@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use hoplix_core::{
     ConflictPolicy, DEFAULT_WATCH_EXCLUDE, DEFAULT_WATCH_INTERVAL, Error, ErrorKind, JobId,
     JobOptions, JobStatus, Pattern, SiteLimit, Snapshot, SyncAction, SyncDirection, SyncEndpoint,
-    SyncMode, SyncOptions, WatchChange, WatchOptions, Watcher, watch_interval,
+    SyncMode, SyncOptions, WatchChange, WatchOptions, Watcher, shown_name, watch_interval,
 };
 use iced::futures::channel::oneshot;
 use iced::{Subscription, Task};
@@ -513,7 +513,7 @@ impl Hoplix {
         self.notice = Some(self.strings.format(
             "watch.item_failed",
             &[
-                ("name", path),
+                ("name", &shown_name(path)),
                 ("detail", &ui::error_text(&self.strings, error)),
             ],
         ));

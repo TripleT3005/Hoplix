@@ -1,4 +1,4 @@
-use hoplix_core::{JumpHost, Protocol, ProxyKind};
+use hoplix_core::{JumpHost, Protocol, ProxyKind, shown_name};
 use iced::widget::{
     Column, Space, button, checkbox, column, container, pick_list, row, rule, scrollable, text,
     text_input,
@@ -137,7 +137,10 @@ fn recent_list(app: &Hoplix) -> Option<Element<'_, Message>> {
     .align_y(Alignment::Center);
     let rows = app.recent.entries.iter().enumerate().map(|(index, entry)| {
         let mut detail = if entry.uses_key_file() {
-            strings.format("connect.recent.key", &[("path", &entry.key_path)])
+            strings.format(
+                "connect.recent.key",
+                &[("path", &shown_name(&entry.key_path))],
+            )
         } else if entry.uses_agent() {
             strings.get("connect.recent.agent").to_string()
         } else if entry.is_anonymous() {
@@ -148,19 +151,19 @@ fn recent_list(app: &Hoplix) -> Option<Element<'_, Message>> {
         if let Some(jump) = &entry.jump {
             detail = strings.format(
                 "connect.recent.jump",
-                &[("detail", &detail), ("jump", &jump.label())],
+                &[("detail", &detail), ("jump", &shown_name(&jump.label()))],
             );
         }
         if let Some(proxy) = &entry.proxy {
             detail = strings.format(
                 "connect.recent.proxy",
-                &[("detail", &detail), ("proxy", &proxy.label())],
+                &[("detail", &detail), ("proxy", &shown_name(&proxy.label()))],
             );
         }
         row![
             button(
                 column![
-                    text(entry.label()).size(14),
+                    text(shown_name(&entry.label()).into_owned()).size(14),
                     text(detail).size(12).style(text::secondary),
                 ]
                 .spacing(2)
