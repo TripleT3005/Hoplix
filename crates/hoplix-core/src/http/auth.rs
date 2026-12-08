@@ -1,7 +1,7 @@
 use std::fmt;
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use data_encoding::BASE64;
-use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::key_value::to_hex;
 use crate::{Error, ErrorKind, HashAlgorithm, Result};

@@ -133,7 +133,7 @@ All commands, targets and options are described in [docs/cli.md](https://github.
 
 ### How it works
 
-- `crates/hoplix-core` defines a common file system interface with a local, an SFTP, an FTP/FTPS and a WebDAV backend, all in pure Rust; `crates/hoplix-app` contains the iced user interface, `crates/hoplix-cli` the command-line tool.
+- `crates/hoplix-core` defines a common file system interface with a local, an SFTP, an FTP/FTPS and a WebDAV backend, with the protocols implemented in Rust; `crates/hoplix-app` contains the iced user interface, `crates/hoplix-cli` the command-line tool.
 - HTTP for WebDAV and the update check uses `hyper` (HTTP/1.1 only), XML from servers is read with `quick-xml` and the release list with `serde_json`. The SOCKS5 and HTTP CONNECT proxies are small in-house implementations; TLS uses `rustls` with the system certificate store.
 - The transfer queue streams every file from the source to the target in 128 KiB blocks, so copies between two servers never touch the local disk; it handles parallel and speed limits, retries, resuming and checksums.
 - Comparing and synchronising match both folders by name and compare size and modification time; a sync builds a plan first. Keeping a server folder up to date reads the local folder at each check, without file system notifications. Every target path is checked so that nothing is written outside the chosen folder.
@@ -314,7 +314,7 @@ Alle Befehle, Ziele und Optionen beschreibt [docs/cli.de.md](https://github.com/
 
 ### Funktionsweise
 
-- `crates/hoplix-core` legt eine gemeinsame Schnittstelle für Dateisysteme fest und enthält das lokale Dateisystem, SFTP, FTP/FTPS und WebDAV, alles in reinem Rust; `crates/hoplix-app` enthält die Oberfläche mit iced, `crates/hoplix-cli` das Kommandozeilenwerkzeug.
+- `crates/hoplix-core` legt eine gemeinsame Schnittstelle für Dateisysteme fest und enthält das lokale Dateisystem, SFTP, FTP/FTPS und WebDAV, die Protokolle in Rust umgesetzt; `crates/hoplix-app` enthält die Oberfläche mit iced, `crates/hoplix-cli` das Kommandozeilenwerkzeug.
 - HTTP für WebDAV und die Update-Prüfung nutzt `hyper` (nur HTTP/1.1), XML von Servern liest `quick-xml` und die Release-Liste `serde_json`. Die Proxys SOCKS5 und HTTP CONNECT sind kleine eigene Implementierungen; TLS nutzt `rustls` mit dem Zertifikatsspeicher des Systems.
 - Die Übertragungswarteschlange reicht jede Datei in Blöcken von 128 KiB von der Quelle zum Ziel durch, Kopien zwischen zwei Servern berühren daher nie die lokale Festplatte; sie kümmert sich um Parallel- und Tempolimits, Wiederholungen, Fortsetzen und Prüfsummen.
 - Vergleichen und Synchronisieren ordnen die Einträge beider Ordner über den Namen zu und vergleichen Größe und Änderungszeit; eine Synchronisierung erstellt zuerst einen Plan. Server-Ordner aktuell halten liest den lokalen Ordner bei jeder Prüfung, ohne Dateisystem-Benachrichtigungen. Jeder Zielpfad wird geprüft, damit nie etwas außerhalb des gewählten Ordners geschrieben wird.

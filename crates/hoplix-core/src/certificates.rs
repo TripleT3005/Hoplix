@@ -36,7 +36,7 @@ pub(crate) struct CertificateCheck {
 // Fingerprints
 
 pub fn certificate_fingerprint(der: &[u8]) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, der);
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, der);
     let hex: Vec<String> = digest
         .as_ref()
         .iter()
@@ -48,12 +48,8 @@ pub fn certificate_fingerprint(der: &[u8]) -> String {
 // Configuration
 
 /// The TLS crypto provider for every connection: FTPS, WebDAV and the update check.
-#[expect(
-    deprecated,
-    reason = "rustls deprecated its ring provider because ring has no post-quantum key exchange; \n              Hoplix keeps ring until switching the provider is decided"
-)]
 pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 pub(crate) fn client_config(
@@ -264,6 +260,15 @@ mod tests {
             platform_trusted,
         };
         decide(&offer, stored, trust)
+    }
+
+    // Configuration
+
+    #[test]
+    fn tls_offers_the_post_quantum_key_exchange_first() {
+        let provider = crypto_provider();
+        let first = provider.kx_groups.first().map(|group| group.name());
+        assert_eq!(first, Some(rustls::NamedGroup::X25519MLKEM768));
     }
 
     // Fingerprints

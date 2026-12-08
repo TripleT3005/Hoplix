@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 russh = { version = "0.66", default-features = false, features = [
-    "ring",
+    "aws-lc-rs",
     "flate2",
     "cipher-aes-cbc",
     "cipher-aes-ctr",
@@ -29,16 +29,17 @@ quick-xml = "0.42"
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
-ring = "0.17.14"
+# prebuilt-nasm: on Windows, aws-lc-sys uses the assembler objects it ships instead of needing NASM.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
 md5 = "0.8"
 crc32fast = "1.5"
 data-encoding = "2.11"
 percent-encoding = "2.3"
 serde_json = { version = "1", default-features = false, features = ["std"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
-suppaftp = { version = "13.1", default-features = false, features = ["deprecated", "tokio-rustls-ring"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+suppaftp = { version = "13.1", default-features = false, features = ["deprecated", "tokio-rustls-aws-lc-rs"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
