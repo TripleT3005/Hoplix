@@ -3,6 +3,7 @@ use iced::keyboard::key::Named;
 
 use super::*;
 use crate::app::{Dialog, TabId};
+use crate::commands::Action;
 use crate::properties::{Loaded, SizeState};
 use crate::session::TabOrigin;
 
@@ -252,6 +253,91 @@ fn searching_subfolders_lists_results_and_opens_their_folder() {
     assert!(harness.tab().search.is_none());
     assert_eq!(harness.tab().path, path_of(&harness, &["docs", "old"]));
     assert_eq!(harness.selected(), ["report-0.txt"]);
+}
+
+#[test]
+fn keys_act_on_the_results_and_never_on_the_hidden_folder() {
+    let mut harness = with_files(
+        "search-keys",
+        &["keep.txt", "a.tmp", "docs/b.tmp", "docs/c.txt"],
+    );
+    let root = harness.root.data();
+    harness.click("keep.txt");
+    harness.tap(
+        Key::Character("f".into()),
+        Modifiers::CTRL | Modifiers::SHIFT,
+    );
+    harness.type_text("*.tmp");
+    harness.key(Named::Enter);
+    let chosen = |harness: &Harness| {
+        harness
+            .tab()
+            .search
+            .as_ref()
+            .and_then(|results| results.selected)
+    };
+    assert_eq!(
+        harness
+            .tab()
+            .search
+            .as_ref()
+            .map(|results| results.hits.len()),
+        Some(2)
+    );
+    assert!(harness.selected().is_empty());
+
+    harness.shortcut("a", Modifiers::CTRL);
+    assert!(harness.selected().is_empty());
+    harness.key(Named::ArrowDown);
+    assert_eq!(chosen(&harness), Some(0));
+    harness.key(Named::End);
+    assert_eq!(chosen(&harness), Some(1));
+    harness.key(Named::Home);
+    assert_eq!(chosen(&harness), Some(0));
+    for key in [Named::Delete, Named::F2, Named::F4] {
+        harness.key(key);
+        assert!(harness.app.dialog.is_none(), "{key:?} opened a dialog");
+    }
+    harness.tap(Key::Named(Named::Enter), Modifiers::ALT);
+    assert!(harness.app.dialog.is_none());
+    assert!(
+        harness
+            .opened
+            .lock()
+            .expect("the opener list is poisoned")
+            .is_empty()
+    );
+
+    // Even a selection left behind in the folder stays out of reach of the buttons and the palette.
+    harness.app.panes[0].tabs[0].selection = vec![0, 1, 2];
+    harness.click("Delete");
+    assert!(harness.app.dialog.is_none());
+    harness.shortcut("k", Modifiers::CTRL);
+    harness.type_text("delete");
+    assert!(
+        harness
+            .app
+            .palette_items()
+            .iter()
+            .all(|item| item.action != Action::Delete)
+    );
+    harness.key(Named::Escape);
+    harness.app.panes[0].tabs[0].clear_selection();
+
+    let hit = harness.tab().search.as_ref().expect("no results").hits[0]
+        .path
+        .clone();
+    harness.shortcut("c", Modifiers::CTRL | Modifiers::SHIFT);
+    assert_eq!(harness.clipboard, std::slice::from_ref(&hit));
+    harness.key(Named::Enter);
+    assert!(harness.tab().search.is_none());
+    assert_eq!(
+        harness.selected(),
+        [harness.tab().file_system.file_name(&hit).to_string()]
+    );
+    for name in ["keep.txt", "a.tmp", "docs/b.tmp", "docs/c.txt"] {
+        assert!(root.join(name).is_file(), "{name} is gone");
+    }
 }
 
 #[test]
