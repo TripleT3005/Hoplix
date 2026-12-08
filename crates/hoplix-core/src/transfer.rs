@@ -209,7 +209,7 @@ enum Item {
     File {
         source: String,
         target: String,
-        size: u64,
+        size: Option<u64>,
         modified: Option<SystemTime>,
         levels: usize,
     },
@@ -218,6 +218,13 @@ enum Item {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     Completed,
+    Interrupted(Control),
+}
+
+// What became of a file: the bytes it holds now, or the signal that stopped it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileOutcome {
+    Done { bytes: u64, skipped: bool },
     Interrupted(Control),
 }
 
@@ -292,7 +299,7 @@ struct Stream<'a> {
     source: &'a str,
     target: &'a str,
     offset: u64,
-    size: u64,
+    size: Option<u64>,
     modified: Option<SystemTime>,
     limiters: &'a [&'a RateLimiter],
 }
@@ -301,7 +308,7 @@ struct Stream<'a> {
 struct FileItem<'a> {
     source: &'a str,
     target: &'a str,
-    size: u64,
+    size: Option<u64>,
     modified: Option<SystemTime>,
     levels: usize,
 }
@@ -1030,7 +1037,7 @@ impl TransferQueue {
             let total = plan
                 .iter()
                 .map(|item| match item {
-                    Item::File { size, .. } => *size,
+                    Item::File { size, .. } => size.unwrap_or(0),
                     Item::Directory { .. } => 0,
                 })
                 .sum();
@@ -1045,7 +1052,7 @@ impl TransferQueue {
                         && point.checkpoint.as_deref() == plan.get(reached - 1).map(Item::target);
                     if matches {
                         let done = plan[..reached].iter().filter_map(|item| match item {
-                            Item::File { size, .. } => Some(*size),
+                            Item::File { size, .. } => Some(size.unwrap_or(0)),
                             Item::Directory { .. } => None,
                         });
                         job.next_item = reached;
@@ -1084,7 +1091,7 @@ impl TransferQueue {
                 }
                 return Err(Error::new(ErrorKind::InvalidName, rejected.join(", ")));
             };
-            let mut skipped = false;
+            let mut done = None;
             match &item {
                 Item::Directory { target } => {
                     if request.target.ensure_directory(target).await? {
@@ -1111,24 +1118,27 @@ impl TransferQueue {
                         .transfer_file(id, &request, &file, direction, &mut control)
                         .await?
                     {
-                        Some(Outcome::Interrupted(signal)) => {
+                        FileOutcome::Interrupted(signal) => {
                             return Ok(Outcome::Interrupted(signal));
                         }
-                        Some(Outcome::Completed) => {}
-                        None => skipped = true,
+                        FileOutcome::Done { bytes, skipped } => done = Some((bytes, skipped)),
                     }
                 }
             }
             self.progress(id, |job| {
                 job.next_item += 1;
-                if let Item::File { target, size, .. } = &item {
+                if let (Item::File { target, size, .. }, Some((bytes, skipped))) = (&item, done) {
                     job.partial.remove(target);
-                    job.completed_bytes += size;
+                    job.completed_bytes += bytes;
+                    // The listing may have known no size or an older one.
+                    if let Some(total) = job.snapshot.total.as_mut() {
+                        *total = (*total + bytes).saturating_sub(size.unwrap_or(0));
+                    }
                     job.snapshot.transferred = job.completed_bytes;
                     job.snapshot.files_done += 1;
                     if skipped {
                         job.snapshot.skipped += 1;
-                        job.snapshot.existing_bytes += size;
+                        job.snapshot.existing_bytes += bytes;
                     }
                 }
             });
@@ -1142,17 +1152,32 @@ impl TransferQueue {
         file: &FileItem<'_>,
         direction: TransferDirection,
         control: &mut watch::Receiver<Control>,
-    ) -> Result<Option<Outcome>> {
+    ) -> Result<FileOutcome> {
         let FileItem {
             source,
-            size,
+            size: listed,
             modified,
             ..
         } = *file;
+        // A file copied before may have changed since the listing.
+        let again = self
+            .with_job(id, |job| job.partial.contains_key(file.target))
+            .unwrap_or(false);
+        let mut size = if listed.is_none() || again {
+            current_size(request, source, listed).await
+        } else {
+            listed
+        };
+        let file = &FileItem { size, ..*file };
         let resumable = can_resume(request.source.as_ref(), request.target.as_ref());
         let (path, mut offset) = match self.resolve(id, request, file, resumable, control).await? {
-            Resolution::Skip => return Ok(None),
-            Resolution::Interrupted(signal) => return Ok(Some(Outcome::Interrupted(signal))),
+            Resolution::Skip => {
+                return Ok(FileOutcome::Done {
+                    bytes: size.unwrap_or(0),
+                    skipped: true,
+                });
+            }
+            Resolution::Interrupted(signal) => return Ok(FileOutcome::Interrupted(signal)),
             Resolution::Created(path) => {
                 self.remember_created(id, request.target.as_ref(), &path);
                 (path, 0)
@@ -1173,9 +1198,11 @@ impl TransferQueue {
         let limiters = self.limiters(direction);
         let mut progress = Progress::new();
         let mut attempt = 0;
+        let mut copied = 0;
         loop {
             let result = {
                 let mut report = |position: u64| {
+                    copied = position;
                     let now = Instant::now();
                     let speed = progress.record(now, position);
                     if progress.should_emit(now) {
@@ -1217,11 +1244,14 @@ impl TransferQueue {
                         let _ = request.target.set_modified(&path, time).await;
                     }
                     if self.state().checksum != ChecksumMode::Off {
-                        self.verify(id, request, file, &path).await?;
+                        self.verify(id, request, file, &path, copied).await?;
                     }
-                    return Ok(Some(Outcome::Completed));
+                    return Ok(FileOutcome::Done {
+                        bytes: copied,
+                        skipped: false,
+                    });
                 }
-                Ok(outcome) => return Ok(Some(outcome)),
+                Ok(Outcome::Interrupted(signal)) => return Ok(FileOutcome::Interrupted(signal)),
                 Err(error) if is_retryable(&error) && attempt < self.state().retry.attempts => {
                     attempt += 1;
                     let delay = self.state().retry.delay_before(attempt);
@@ -1232,14 +1262,18 @@ impl TransferQueue {
                     tokio::select! {
                         () = tokio::time::sleep(delay) => {}
                         signal = wait_for_stop(control) => {
-                            return Ok(Some(Outcome::Interrupted(signal)));
+                            return Ok(FileOutcome::Interrupted(signal));
                         }
                     }
+                    size = current_size(request, source, size).await;
                     offset = if !opened {
                         offset
                     } else if resumable {
                         match request.target.metadata(&path).await {
-                            Ok(entry) => entry.size.unwrap_or(0).min(size),
+                            Ok(entry) => {
+                                let existing = entry.size.unwrap_or(0);
+                                size.map_or(existing, |size| existing.min(size))
+                            }
                             Err(error) if error.kind() == ErrorKind::NotFound => 0,
                             Err(_) => offset,
                         }
@@ -1258,6 +1292,7 @@ impl TransferQueue {
         request: &TransferRequest,
         file: &FileItem<'_>,
         path: &str,
+        copied: u64,
     ) -> Result<()> {
         self.change(id, |job| {
             job.snapshot.status = JobStatus::Verifying;
@@ -1268,7 +1303,7 @@ impl TransferQueue {
             file.source,
             request.target.as_ref(),
             path,
-            file.size,
+            copied,
         )
         .await?;
         self.change(id, |job| {
@@ -1322,7 +1357,11 @@ impl TransferQueue {
                 Err(error) if error.kind() == ErrorKind::NotFound => 0,
                 Err(error) => return Err(error),
             };
-            let offset = if offset > size { 0 } else { offset };
+            let offset = if size.is_some_and(|size| offset > size) {
+                0
+            } else {
+                offset
+            };
             return Ok(Resolution::Copy { path, offset });
         }
         let existing = match file_system.metadata(target).await {
@@ -1384,11 +1423,13 @@ impl TransferQueue {
             .filter(|answer| !(differs_in_case && *answer == ConflictDecision::Resume));
         // Resuming continues a shorter copy of the source, so only a file known to be smaller
         // can be resumed.
-        let shorter = target_size.is_some_and(|existing| existing < size);
+        let shorter =
+            matches!((target_size, size), (Some(existing), Some(size)) if existing < size);
+        let equal = target_size.is_some() && target_size == size;
         let conflict = Conflict {
             job: id,
             target_path: target.to_string(),
-            source_size: size,
+            source_size: size.unwrap_or(0),
             target_size: target_size.unwrap_or(0),
             can_resume: resumable && shorter,
             existing_name,
@@ -1413,7 +1454,7 @@ impl TransferQueue {
         // A remembered answer to resume asks before it would replace a file that is larger or
         // of unknown size. An answer to resume this very file never replaces it either.
         let decision = match decision {
-            ConflictDecision::Resume if !shorter && target_size != Some(size) && !asked => {
+            ConflictDecision::Resume if !shorter && !equal && !asked => {
                 match self.ask(id, conflict, control).await {
                     Ok(decision) => decision,
                     Err(signal) => return Ok(Resolution::Interrupted(signal)),
@@ -1798,7 +1839,7 @@ async fn scan(
         let item = Item::File {
             source: request.source_path.clone(),
             target: target_root.to_string(),
-            size: root.size.unwrap_or(0),
+            size: root.size,
             modified: root.modified,
             levels: 1,
         };
@@ -1847,7 +1888,7 @@ async fn scan(
                 plan.push(Item::File {
                     source: source_path,
                     target: target_path,
-                    size: entry.size.unwrap_or(0),
+                    size: entry.size,
                     modified: entry.modified,
                     // The folder of the job, the folders below it and the file.
                     levels: depth + 2,
@@ -1860,6 +1901,15 @@ async fn scan(
         is_directory: true,
         rejected,
     }))
+}
+
+// A listing can lack the size, such as for a link on an FTP server, or hold an older one, such
+// as for a log that grows, while the file itself knows it.
+async fn current_size(request: &TransferRequest, source: &str, known: Option<u64>) -> Option<u64> {
+    match request.source.metadata(source).await {
+        Ok(entry) => entry.size.or(known),
+        Err(_) => known,
+    }
 }
 
 // `opened` runs once the target is open for writing, which is when it starts to change.
@@ -1881,7 +1931,12 @@ async fn copy_stream(
     let mut reader = request.source.open_read(source, offset).await?;
     let mut writer = request
         .target
-        .open_write_sized(target, offset, size.saturating_sub(offset), modified)
+        .open_write_sized(
+            target,
+            offset,
+            size.map_or(0, |size| size.saturating_sub(offset)),
+            modified,
+        )
         .await?;
     opened();
     let mut buffer = vec![0; BUFFER_SIZE];

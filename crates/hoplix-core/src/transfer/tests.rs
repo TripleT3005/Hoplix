@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll};
 
-use tokio::io::{AsyncRead, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{Sleep, timeout};
 
 use super::*;
@@ -14,6 +14,7 @@ use crate::{BoxFuture, Entry, LocalFileSystem, Reader, Writer};
 // Fakes
 
 type Pair = (Arc<dyn FileSystem>, Arc<dyn FileSystem>);
+type ListedSize = fn(u64) -> Option<u64>;
 
 #[derive(Debug, Default)]
 struct TestFileSystem {
@@ -29,9 +30,49 @@ struct TestFileSystem {
     announced: Mutex<Vec<(u64, Option<SystemTime>)>>,
     stall: Option<&'static str>,
     stalled: Notify,
+    listed_size: Option<ListedSize>,
+    unknown_size: bool,
+    strict_size: bool,
 }
 
 struct StalledReader;
+
+// Refuses more bytes than were announced, like an upload with a fixed length.
+struct StrictWriter {
+    inner: Writer,
+    left: u64,
+}
+
+impl AsyncWrite for StrictWriter {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        if buffer.len() as u64 > self.left {
+            return Poll::Ready(Err(std::io::Error::other("more than announced")));
+        }
+        let written = Pin::new(&mut self.inner).poll_write(context, buffer);
+        if let Poll::Ready(Ok(written)) = written {
+            self.left -= written as u64;
+        }
+        written
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(context)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(context)
+    }
+}
 
 struct TestReader {
     inner: Reader,
@@ -99,11 +140,30 @@ impl FileSystem for TestFileSystem {
     }
 
     fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
-        LocalFileSystem.list(path)
+        let listing = LocalFileSystem.list(path);
+        Box::pin(async move {
+            let mut entries = listing.await?;
+            for entry in entries.iter_mut().filter(|entry| !entry.is_directory()) {
+                if let Some(listed_size) = self.listed_size {
+                    entry.size = entry.size.and_then(listed_size);
+                }
+                if self.unknown_size {
+                    entry.size = None;
+                }
+            }
+            Ok(entries)
+        })
     }
 
     fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
-        LocalFileSystem.metadata(path)
+        let metadata = LocalFileSystem.metadata(path);
+        Box::pin(async move {
+            let mut entry = metadata.await?;
+            if self.unknown_size && !entry.is_directory() {
+                entry.size = None;
+            }
+            Ok(entry)
+        })
     }
 
     fn create_directory(&self, path: &str) -> BoxFuture<'_, Result<()>> {
@@ -184,7 +244,15 @@ impl FileSystem for TestFileSystem {
         if let Ok(mut announced) = self.announced.lock() {
             announced.push((size, modified));
         }
-        self.open_write(path, offset)
+        let writer = self.open_write(path, offset);
+        Box::pin(async move {
+            let inner = writer.await?;
+            if !self.strict_size || size == 0 {
+                return Ok(inner);
+            }
+            let strict: Writer = Box::new(StrictWriter { inner, left: size });
+            Ok(strict)
+        })
     }
 
     fn can_append(&self) -> bool {
@@ -1707,6 +1775,79 @@ async fn verification_hashes_local_copies_and_checks_sizes_otherwise() {
     let id = queue.add(request(local(), &source, local(), &target));
     let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
     assert_eq!(done.checksum, None);
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_are_verified_by_what_was_copied_not_by_the_listed_size() {
+    let directory = temporary_directory("transfer", "listed-size");
+    let source = directory.join("source");
+    std::fs::create_dir_all(&source).expect("creating failed");
+    std::fs::write(source.join("data.bin"), content(3000)).expect("writing failed");
+    std::fs::write(source.join("notes.txt"), b"hello").expect("writing failed");
+    let queue = TransferQueue::default();
+    queue.set_checksum_mode(ChecksumMode::WhenSupported);
+    queue.set_retry_policy(RetryPolicy {
+        delay: Duration::from_millis(10),
+        ..RetryPolicy::default()
+    });
+    let mut events = start(&queue);
+
+    // The listing knows no size, as for a link on an FTP server, or a smaller one, as for a
+    // file that grew since; the last server cannot tell the size at all. A target with a fixed
+    // length refuses a copy announced too short, and the retry announces the size the file has.
+    let cases: [(ListedSize, bool, &[u64]); 3] = [
+        (|_| None, false, &[3000, 5]),
+        (|size| Some(size / 2), false, &[1500, 3000, 2, 5]),
+        (|_| None, true, &[0, 0]),
+    ];
+    for (index, (listed_size, unknown_size, announced)) in cases.into_iter().enumerate() {
+        let server: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+            remote: true,
+            hashes: true,
+            listed_size: Some(listed_size),
+            unknown_size,
+            ..TestFileSystem::default()
+        });
+        let writer = Arc::new(TestFileSystem {
+            hashes: true,
+            no_append: true,
+            strict_size: true,
+            ..TestFileSystem::default()
+        });
+        let target = directory.join(format!("target-{index}"));
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let id = queue.add(request(
+            server,
+            &source,
+            Arc::clone(&writer) as Arc<dyn FileSystem>,
+            &target,
+        ));
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert_eq!(done.status, JobStatus::Completed, "case {index}");
+        assert_eq!(
+            done.checksum,
+            Some(Verification::Matched(crate::HashAlgorithm::Sha256)),
+            "case {index}"
+        );
+        assert_eq!(
+            (done.transferred, done.total),
+            (3005, Some(3005)),
+            "case {index}"
+        );
+        assert_eq!(
+            std::fs::read(target.join("source").join("data.bin")).expect("reading failed"),
+            content(3000)
+        );
+        let sizes: Vec<u64> = writer
+            .announced
+            .lock()
+            .expect("poisoned")
+            .iter()
+            .map(|(size, _)| *size)
+            .collect();
+        assert_eq!(sizes, announced, "case {index}");
+    }
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
