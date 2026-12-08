@@ -379,6 +379,39 @@ fn copies_onto_themselves_are_refused_and_change_nothing() {
 }
 
 #[test]
+fn resume_completes_smaller_files_and_keeps_larger_ones() {
+    let directory = std::env::temp_dir().join(format!("hoplix-cli-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let target = directory.join("target");
+    std::fs::create_dir_all(&target).expect("creating failed");
+    let source = directory.join("data.txt");
+    std::fs::write(&source, b"0123456789").expect("writing failed");
+    let existing = target.join("data.txt");
+    let options = Options {
+        resume: true,
+        ..Options::default()
+    };
+
+    for (before, after) in [
+        (&b"edited locally"[..], &b"edited locally"[..]),
+        (b"0123", b"0123456789"),
+    ] {
+        std::fs::write(&existing, before).expect("writing failed");
+        assert_eq!(
+            block_on(transfer(
+                &local_target(&source),
+                &local_target(&target),
+                false,
+                &options
+            )),
+            Ok(())
+        );
+        assert_eq!(std::fs::read(&existing).expect("reading failed"), after);
+    }
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
 fn a_missing_target_keeps_the_abilities_of_its_file_system() {
     let local = SyncEndpoint::new(Arc::new(LocalFileSystem), "source");
     let missing = SyncEndpoint::new(

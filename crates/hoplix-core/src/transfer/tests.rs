@@ -19,6 +19,7 @@ type Pair = (Arc<dyn FileSystem>, Arc<dyn FileSystem>);
 struct TestFileSystem {
     delay: Option<Duration>,
     failures: AtomicU32,
+    refused_opens: Mutex<u32>,
     fail_after: u64,
     remote: bool,
     hashes: bool,
@@ -131,6 +132,14 @@ impl FileSystem for TestFileSystem {
         }
         let path = path.to_string();
         Box::pin(async move {
+            let refused = self.refused_opens.lock().is_ok_and(|mut left| {
+                let refused = *left > 0;
+                *left = left.saturating_sub(1);
+                refused
+            });
+            if refused {
+                return Err(Error::new(ErrorKind::ConnectionFailed, path));
+            }
             let inner = LocalFileSystem.open_read(&path, offset).await?;
             let mut left = self.failures.load(Ordering::SeqCst);
             let failing = loop {
@@ -381,7 +390,6 @@ async fn conflict_policies_apply() {
         (ConflictPolicy::Skip, &b"old"[..], &b"old"[..], 10),
         (ConflictPolicy::Overwrite, b"old", b"0123456789", 0),
         (ConflictPolicy::Resume, b"0123", b"0123456789", 4),
-        (ConflictPolicy::Resume, b"ABCDEFGHIJKL", b"0123456789", 0),
     ] {
         std::fs::write(&existing, before).expect("writing failed");
         queue.set_policy(policy);
@@ -504,6 +512,113 @@ async fn copies_onto_their_source_fail_and_leave_it_intact() {
         .remove_file(&text(&linked))
         .await
         .expect("removing the link failed");
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+async fn next_conflict(events: &mut mpsc::UnboundedReceiver<TransferEvent>) -> Conflict {
+    match wait_until(events, |event| matches!(event, TransferEvent::Conflict(_))).await {
+        TransferEvent::Conflict(conflict) => conflict,
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resuming_asks_before_it_would_replace_a_larger_file() {
+    let directory = temporary_directory("transfer", "resume-larger");
+    let source = directory.join("data.txt");
+    std::fs::write(&source, b"0123456789").expect("writing failed");
+    let target = directory.join("target");
+    std::fs::create_dir_all(&target).expect("creating failed");
+    let existing = target.join("data.txt");
+    std::fs::write(&existing, b"edited locally").expect("writing failed");
+    let no_append: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+        no_append: true,
+        ..TestFileSystem::default()
+    });
+    let queue = TransferQueue::default();
+    queue.set_policy(ConflictPolicy::Resume);
+    let mut events = start(&queue);
+
+    // An answer to resume that reaches the file anyway, such as one for all, skips it.
+    for writer in [local(), Arc::clone(&no_append)] {
+        let id = queue.add(request(local(), &source, writer, &target));
+        let conflict = next_conflict(&mut events).await;
+        assert_eq!(conflict.job, id);
+        assert_eq!((conflict.source_size, conflict.target_size), (10, 14));
+        assert!(!conflict.can_resume);
+        queue.decide(id, ConflictDecision::Resume, false);
+        let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        assert_eq!(done.status, JobStatus::Completed);
+        assert_eq!(done.skipped, 1);
+        assert_eq!(
+            std::fs::read(&existing).expect("reading failed"),
+            b"edited locally"
+        );
+    }
+
+    let id = queue.add(request(local(), &source, local(), &target));
+    next_conflict(&mut events).await;
+    queue.decide(id, ConflictDecision::Overwrite, false);
+    let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(
+        std::fs::read(&existing).expect("reading failed"),
+        b"0123456789"
+    );
+    assert_eq!(queue.policy(), ConflictPolicy::Resume);
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_attempts_before_writing_never_count_the_old_file_as_copied() {
+    let directory = temporary_directory("transfer", "retry-before-writing");
+    let source = directory.join("data.bin");
+    std::fs::write(&source, content(1000)).expect("writing failed");
+    let queue = TransferQueue::default();
+    queue.set_retry_policy(RetryPolicy {
+        delay: Duration::from_millis(10),
+        ..RetryPolicy::default()
+    });
+    let mut events = start(&queue);
+
+    for (old, refused) in [(3000, 1), (400, 1), (3000, DEFAULT_RETRIES + 1)] {
+        let target = directory.join(format!("target-{old}-{refused}"));
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let existing = target.join("data.bin");
+        std::fs::write(&existing, vec![b'x'; old]).expect("writing failed");
+        let flaky: Arc<dyn FileSystem> = Arc::new(TestFileSystem {
+            refused_opens: Mutex::new(refused),
+            ..TestFileSystem::default()
+        });
+        let id = queue.add_with_policy(
+            request(flaky, &source, local(), &target),
+            ConflictPolicy::Overwrite,
+        );
+        let mut done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        if refused > DEFAULT_RETRIES {
+            assert!(
+                matches!(done.status, JobStatus::Failed(_)),
+                "{:?}",
+                done.status
+            );
+            assert_eq!(
+                std::fs::read(&existing).expect("reading failed"),
+                vec![b'x'; old]
+            );
+            let states = queue.job_states();
+            let state = states.iter().find(|state| state.id == id).expect("state");
+            assert!(state.resume.partial.is_empty(), "{:?}", state.resume);
+            queue.retry(id);
+            done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        }
+        assert_eq!(done.status, JobStatus::Completed, "{old} bytes before");
+        assert_eq!(done.existing_bytes, 0, "{old} bytes before");
+        assert_eq!(
+            std::fs::read(&existing).expect("reading failed"),
+            content(1000),
+            "{old} bytes before"
+        );
+    }
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
