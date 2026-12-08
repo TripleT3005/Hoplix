@@ -8,8 +8,8 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use crate::rate::RateLimiter;
 use crate::{
-    ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, can_resume, fallback_name,
-    is_safe_name, is_same_file, shown_child, verify_copy,
+    ChecksumMode, Error, ErrorKind, FileSystem, Result, Verification, Writer, can_resume,
+    fallback_name, is_safe_name, is_same_file, shown_child, verify_copy,
 };
 
 // Constants
@@ -2138,7 +2138,7 @@ async fn copy_stream(
         let read = tokio::select! {
             biased;
             signal = wait_for_stop(control) => {
-                let _ = writer.shutdown().await;
+                stop_writing(writer, request.target.as_ref()).await;
                 return Ok(Outcome::Interrupted(signal));
             }
             read = reader.read(&mut buffer[..chunk]) => read.map_err(|error| Error::from_io(&error, source))?,
@@ -2150,7 +2150,7 @@ async fn copy_stream(
             tokio::select! {
                 biased;
                 signal = wait_for_stop(control) => {
-                    let _ = writer.shutdown().await;
+                    stop_writing(writer, request.target.as_ref()).await;
                     return Ok(Outcome::Interrupted(signal));
                 }
                 () = limiter.acquire(read as u64) => {}
@@ -2169,6 +2169,15 @@ async fn copy_stream(
         .map_err(|error| Error::from_io(&error, target))?;
     report(position);
     Ok(Outcome::Completed)
+}
+
+// A target that can append keeps the part written so far, so the next run continues it. On any
+// other target, ending the write would store that part as the whole file, such as on WebDAV,
+// where it completes the upload; dropping the writer abandons the upload instead.
+async fn stop_writing(mut writer: Writer, target: &dyn FileSystem) {
+    if target.can_append() {
+        let _ = writer.shutdown().await;
+    }
 }
 
 // Characters whose other case is longer, such as ß, stay as they are, since a target that
