@@ -147,7 +147,7 @@ Hoplix has no telemetry: it connects only to the servers you enter and, for the 
 
 - **Update check (app only):** once a day and on *Check now*, an HTTPS request to `api.github.com` for the list of Hoplix releases; it sends only the installed version in the `User-Agent`, no identifier or system data. It can be turned off in the settings; `hoplix-cli` never checks.
 - **SFTP:** an encrypted SSH connection to the server you entered; it sends your user name and your password or a key signature (never the key), and folder listings and file contents go only through it.
-- **Sign-in questions:** your answers go only to the server or jump host that asked and are not stored; the saved password is sent only to an exact `Password:` prompt, at most once per sign-in attempt.
+- **Sign-in questions:** your answers go only to the server or jump host that asked and are not stored; the saved password is sent only to a plain password prompt (`Password:` or `<name>'s password:`), at most once per sign-in attempt.
 - **WebDAV:** one HTTP request per action to the server you entered; over HTTPS encrypted, over HTTP **unencrypted**, including the password with Basic sign-in. No cookies.
 - **FTP and FTPS:** FTP sends user name, password, listings and files **unencrypted**; FTPS encrypts all of it with TLS. Checksums are asked from the server and only the checksum comes back.
 - **Proxy:** Hoplix connects only to the proxy, which sees your IP address, the target server and the amount of data; the proxy sign-in is readable, encrypted protocols stay encrypted.
@@ -328,7 +328,7 @@ Hoplix hat keine Telemetrie: Es verbindet sich nur mit den Servern, die du eingi
 
 - **Update-Prüfung (nur die App):** einmal am Tag und bei *Jetzt prüfen* eine HTTPS-Anfrage an `api.github.com` nach der Liste der Hoplix-Versionen; gesendet wird nur die installierte Version im `User-Agent`, keine Kennung und keine Angaben zum System. Sie lässt sich in den Einstellungen ausschalten; `hoplix-cli` prüft nie.
 - **SFTP:** eine verschlüsselte SSH-Verbindung zum eingegebenen Server; gesendet werden Benutzername und Passwort oder eine Schlüsselsignatur (nie der Schlüssel), Ordnerlisten und Dateiinhalte laufen nur darüber.
-- **Anmeldefragen:** Deine Antworten gehen nur an den fragenden Server oder Jump-Host und werden nicht gespeichert; das gespeicherte Passwort geht nur auf eine Frage, die genau `Password:` lautet, höchstens einmal pro Anmeldeversuch.
+- **Anmeldefragen:** Deine Antworten gehen nur an den fragenden Server oder Jump-Host und werden nicht gespeichert; das gespeicherte Passwort geht nur auf eine einfache Passwortfrage (`Password:` oder `<Name>'s password:`), höchstens einmal pro Anmeldeversuch.
 - **WebDAV:** pro Aktion eine HTTP-Anfrage an den eingegebenen Server; über HTTPS verschlüsselt, über HTTP **unverschlüsselt**, bei Basic-Anmeldung samt Passwort. Keine Cookies.
 - **FTP und FTPS:** FTP sendet Benutzername, Passwort, Ordnerlisten und Dateien **unverschlüsselt**; FTPS verschlüsselt alles mit TLS. Prüfsummen werden beim Server erfragt, zurück kommt nur die Prüfsumme.
 - **Proxy:** Hoplix verbindet sich nur mit dem Proxy, der deine IP-Adresse, den Zielserver und die Datenmenge sieht; die Proxy-Anmeldung ist lesbar, verschlüsselte Protokolle bleiben verschlüsselt.
