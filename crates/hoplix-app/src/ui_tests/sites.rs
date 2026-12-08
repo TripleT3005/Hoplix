@@ -167,7 +167,10 @@ fn saved_passwords_connect_directly() {
     assert_eq!(harness.app.page, Page::Browser);
     let id = stored(&harness)[0].id.clone();
     assert!(stored(&harness)[0].save_secrets);
-    assert_eq!(harness.keyring_secret(&id).as_deref(), Some(password()));
+    assert!(
+        harness.keyring_secret(&id).as_deref() == Some(password()),
+        "the keyring did not get the password"
+    );
 
     harness.click("Sites");
     harness.double_click("Web");
@@ -179,7 +182,10 @@ fn saved_passwords_connect_directly() {
     harness.click("Save password");
     harness.click("Save");
     assert!(!stored(&harness)[0].save_secrets);
-    assert_eq!(harness.keyring_secret(&id), None);
+    assert!(
+        harness.keyring_secret(&id).is_none(),
+        "the password was not forgotten"
+    );
 }
 
 #[test]

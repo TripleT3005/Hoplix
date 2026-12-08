@@ -1652,7 +1652,6 @@ mod tests {
 
     #[test]
     fn errors_still_name_harmless_input() {
-        let password_option = format!("--password={}", test_password());
         for (arguments, expected) in [
             (&["ls", "--bogus", "x"][..], "unknown option: --bogus"),
             (&["ls", "--bogus=1", "x"], "unknown option: --bogus"),
@@ -1672,13 +1671,15 @@ mod tests {
                 &["ls", "--proxy", "ftp://host", "x"],
                 "unsupported proxy type: ftp",
             ),
-            (
-                &["ls", &password_option, "x"],
-                "--password is not supported, pass the name of an environment variable with --password-env",
-            ),
         ] {
             assert_eq!(run(arguments).map(|_| ()), Err(expected.to_string()));
         }
+        let password_option = format!("--password={}", test_password());
+        let expected = "--password is not supported, pass the name of an environment variable with --password-env";
+        assert!(
+            run(&["ls", &password_option, "x"]).map(|_| ()) == Err(expected.to_string()),
+            "--password with a value was not refused with a hint"
+        );
     }
 
     #[test]

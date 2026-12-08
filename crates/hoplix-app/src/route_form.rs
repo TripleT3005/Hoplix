@@ -308,13 +308,13 @@ mod tests {
         let mut form = JumpForm::default();
         let password = test_password();
         form.set_secret(password.clone());
-        assert_eq!(form.secret(), password);
+        assert!(form.secret() == password, "the password is not the secret");
         assert!(!form.secret_from_store);
         form.secret_from_store = true;
         form.apply(JumpField::Password(test_password().into()));
         assert!(!form.secret_from_store);
         form.apply(JumpField::Method(AuthMethod::Agent));
-        assert_eq!(form.secret(), "");
+        assert!(form.secret().is_empty(), "the agent method has a secret");
         form.clear_secrets();
         assert!(form.password.is_empty());
     }

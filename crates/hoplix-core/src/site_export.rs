@@ -541,7 +541,10 @@ mod tests {
         };
         let opened = sealed.open(&password).expect("opened");
         assert_eq!(opened.list, list);
-        assert_eq!(opened.secrets.get(&secret_name(&web.id)), Some(&secret));
+        assert!(
+            opened.secrets.get(&secret_name(&web.id)) == Some(&secret),
+            "the opened export lost the secret"
+        );
         assert_eq!(
             sealed.open(&test_password()).map(|_| ()),
             Err(ExportError::WrongPassword)
@@ -671,7 +674,10 @@ mod tests {
         assert_eq!(imported.options.ftp_mode, FtpMode::Active);
         assert_eq!(imported.max_transfers, Some(2));
         assert_eq!(imported.bookmarks, web.bookmarks);
-        assert_eq!(summary.stored, [(secret_name(&imported.id), secret)]);
+        assert!(
+            summary.stored == [(secret_name(&imported.id), secret)],
+            "the secret was not stored under the new site"
+        );
         assert!(
             target
                 .all_folders()
@@ -759,7 +765,10 @@ mod tests {
         };
         let opened = sealed.open(&password).expect("opened");
         assert_eq!(opened.list, list);
-        assert_eq!(opened.secrets, export.secrets);
+        assert!(
+            opened.secrets == export.secrets,
+            "the route secrets differ after opening"
+        );
         assert!(export.inner_text().contains("[route-secret]"));
         assert!(!export.inner_text().contains("[secret]"));
 
@@ -770,12 +779,13 @@ mod tests {
         assert!(imported.jump.as_ref().expect("jump").save_secret);
         assert!(imported.proxy.as_ref().expect("proxy").save_secret);
         assert_eq!(summary.secrets, 2);
-        assert_eq!(
-            summary.stored,
-            [
-                (jump_secret_name(&imported.id, 0), jump_password),
-                (proxy_secret_name(&imported.id), proxy_password),
-            ]
+        assert!(
+            summary.stored
+                == [
+                    (jump_secret_name(&imported.id, 0), jump_password),
+                    (proxy_secret_name(&imported.id), proxy_password),
+                ],
+            "the route secrets were not stored under the new site"
         );
         assert_eq!(
             imported.saved_secret_names(),

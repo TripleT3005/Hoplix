@@ -358,7 +358,14 @@ mod tests {
             "the copy does not share the secret"
         );
         copy.delete("site/a").await.expect("deleting failed");
-        assert_eq!(keyring.get("site/a").await.expect("reading failed"), None);
+        assert!(
+            keyring
+                .get("site/a")
+                .await
+                .expect("reading failed")
+                .is_none(),
+            "the secret is still there after deleting it from the copy"
+        );
     }
 
     #[tokio::test]
@@ -382,7 +389,14 @@ mod tests {
             keyring.get("site/a").await.expect("reading failed") == Some(secret),
             "the secret is gone after turning the keyring back on"
         );
-        assert_eq!(keyring.get("site/b").await.expect("reading failed"), None);
+        assert!(
+            keyring
+                .get("site/b")
+                .await
+                .expect("reading failed")
+                .is_none(),
+            "a secret was saved while the keyring was off"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -392,7 +406,10 @@ mod tests {
         let name = "site/roundtrip";
         let replacement = format!("{} äö", test_password());
         keyring.delete(name).await.expect("cleaning up failed");
-        assert_eq!(keyring.get(name).await.expect("reading failed"), None);
+        assert!(
+            keyring.get(name).await.expect("reading failed").is_none(),
+            "an old secret is left over"
+        );
         keyring
             .set(name, &format!("{}äö", test_password()))
             .await
@@ -407,6 +424,9 @@ mod tests {
         );
         keyring.delete(name).await.expect("deleting failed");
         keyring.delete(name).await.expect("deleting twice failed");
-        assert_eq!(keyring.get(name).await.expect("reading failed"), None);
+        assert!(
+            keyring.get(name).await.expect("reading failed").is_none(),
+            "the secret is still there after deleting it"
+        );
     }
 }

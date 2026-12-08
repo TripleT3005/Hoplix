@@ -148,7 +148,10 @@ fn a_dialog_takes_the_keys_from_the_field_behind_it() {
     harness.key(Named::Enter);
     assert!(matches!(harness.app.dialog, Some(Dialog::HostKey { .. })));
     harness.type_text("x");
-    assert_eq!(&*harness.app.connect_form.password, password());
+    assert!(
+        &*harness.app.connect_form.password == password(),
+        "the dialog let the key reach the password field"
+    );
     harness.key(Named::Enter);
     assert!(harness.app.dialog.is_none());
     assert_eq!(remote_tabs(&harness), 1);

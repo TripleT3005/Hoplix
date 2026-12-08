@@ -310,17 +310,15 @@ mod tests {
     fn urls_name_user_host_and_path_but_no_secret() {
         let secret = test_password();
         let sftp = params(22, Authentication::Password(secret.clone()));
-        assert_eq!(
-            sftp.url("/var/www/a b#1.txt"),
-            "sftp://demo@example.test/var/www/a%20b%231.txt"
-        );
+        let sftp_url = sftp.url("/var/www/a b#1.txt");
         let mut ftp = params(2121, Authentication::Password(secret.clone()));
         ftp.protocol = Protocol::FtpsImplicit;
         ftp.username = "web:admin@site".to_string();
         ftp.host = "::1".to_string();
         let url = ftp.url("Grüße");
+        assert!(!url.contains(&secret) && !sftp_url.contains(&secret));
+        assert_eq!(sftp_url, "sftp://demo@example.test/var/www/a%20b%231.txt");
         assert_eq!(url, "ftps://web%3Aadmin%40site@[::1]:2121/Gr%C3%BC%C3%9Fe");
-        assert!(!url.contains(&secret) && !sftp.url("/").contains(&secret));
         assert_eq!(encode_url_path("/a:b@c/~d"), "/a:b@c/~d");
     }
 

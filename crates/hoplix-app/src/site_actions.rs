@@ -1267,9 +1267,9 @@ mod tests {
         let _ = app.update(Message::VaultUnlocked(Ok(unlocked)));
         let stored = Vault::unlock(&directory, &renewed).expect("renewed");
         assert_eq!(stored.names(), sorted(&[&own, &other, &later]));
-        assert_eq!(
-            stored.get(&later).expect("readable").as_deref(),
-            Some(secret.as_str())
+        assert!(
+            stored.get(&later).expect("readable").as_deref() == Some(secret.as_str()),
+            "the secret saved meanwhile is lost"
         );
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
@@ -1387,7 +1387,10 @@ mod tests {
         assert_eq!(app.dialog, None);
         assert_eq!(app.pending, None);
         assert!(app.connect_form.connecting);
-        assert_eq!(&*app.connect_form.password, secret);
+        assert!(
+            *app.connect_form.password == secret,
+            "the stored password was not filled in"
+        );
         assert_eq!(
             app.vault.as_ref().expect("unlocked").names(),
             [secret_name(&saved.id)]
@@ -1453,7 +1456,10 @@ mod tests {
         let _ = app.update(Message::VaultUnlocked(Ok(vault)));
         assert_eq!(app.pending, None);
         assert!(app.connect_form.connecting);
-        assert_eq!(&*app.connect_form.password, main);
+        assert!(
+            *app.connect_form.password == main,
+            "the password was not filled in"
+        );
         assert!(app.connect_form.secret_from_store);
         assert!(!app.connect_form.jump.secret_from_store);
         let stored = Vault::unlock(&directory, &master).expect("unlocked");
@@ -1462,7 +1468,10 @@ mod tests {
             (jump_secret_name(&saved.id, 0), jump),
             (proxy_secret_name(&saved.id), proxy),
         ] {
-            assert_eq!(stored.get(&name).expect("readable"), Some(secret));
+            assert!(
+                stored.get(&name).expect("readable") == Some(secret),
+                "the vault did not get every saved password"
+            );
         }
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
@@ -1480,13 +1489,14 @@ mod tests {
 
         let secret = test_password();
         let _ = app.store_secret(secret_name(&saved.id), Some(secret.clone()));
-        assert_eq!(
+        assert!(
             Vault::unlock(&directory, &master)
                 .expect("unlocked")
                 .get(&secret_name(&saved.id))
                 .expect("readable")
-                .as_deref(),
-            Some(secret.as_str())
+                .as_deref()
+                == Some(secret.as_str()),
+            "the vault did not get the secret"
         );
         let _ = app.update(Message::SiteSelected(SiteSelection::Site(saved.id.clone())));
         let _ = app.update(Message::SiteDelete);
@@ -1528,12 +1538,14 @@ mod tests {
         assert_eq!(app.pending, None);
         let stored = Vault::unlock(&directory, &master).expect("unlocked");
         for (site, secret) in [&first, &second].into_iter().zip(&secrets) {
-            assert_eq!(
+            assert!(
                 stored
                     .get(&secret_name(&site.id))
                     .expect("readable")
-                    .as_ref(),
-                Some(secret)
+                    .as_ref()
+                    == Some(secret),
+                "the vault did not get the secret of {}",
+                site.name
             );
         }
         std::fs::remove_dir_all(directory).expect("cleaning up failed");

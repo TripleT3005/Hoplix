@@ -512,7 +512,10 @@ mod tests {
             unlocked.get("site/abc").expect("readable") == Some(secret),
             "the unlocked secret differs"
         );
-        assert_eq!(unlocked.get("site/def").expect("readable"), None);
+        assert!(
+            unlocked.get("site/def").expect("readable").is_none(),
+            "an unknown name has a secret"
+        );
         assert_eq!(unlocked.names(), ["site/abc"]);
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
@@ -528,7 +531,7 @@ mod tests {
             .into_iter()
             .chain(characters)
             .collect();
-        assert_ne!(variant, password);
+        assert!(variant != password, "the variant equals the password");
         assert!(variant.eq_ignore_ascii_case(&password));
         Vault::create_with_iterations(&directory, &password, FAST).expect("created");
         let error = Vault::unlock(&directory, &variant).expect_err("unlocked");
@@ -700,9 +703,9 @@ mod tests {
 
         first.set("site/b", &first_secret).expect("stored");
         second.set("site/c", &second_secret).expect("stored");
-        assert_eq!(
-            second.get("site/b").expect("readable").as_deref(),
-            Some(first_secret.as_str())
+        assert!(
+            second.get("site/b").expect("readable").as_deref() == Some(first_secret.as_str()),
+            "the second vault misses the secret saved by the first"
         );
         assert_eq!(second.names(), ["site/a", "site/b", "site/c"]);
 
@@ -712,9 +715,9 @@ mod tests {
         assert_eq!(first.retain(|name| name != "site/c").expect("pruned"), 1);
         let unlocked = Vault::unlock(&directory, &password).expect("unlocked");
         assert_eq!(unlocked.names(), ["site/b", "site/d"]);
-        assert_eq!(
-            unlocked.get("site/d").expect("readable").as_deref(),
-            Some(second_secret.as_str())
+        assert!(
+            unlocked.get("site/d").expect("readable").as_deref() == Some(second_secret.as_str()),
+            "the secret saved by the second vault is lost"
         );
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }
@@ -746,9 +749,9 @@ mod tests {
             fs::read(Vault::path_in(&directory)).expect("readable"),
             changed
         );
-        assert_eq!(
-            second.get("site/a").expect("readable").as_deref(),
-            Some(secret.as_str())
+        assert!(
+            second.get("site/a").expect("readable").as_deref() == Some(secret.as_str()),
+            "the locked vault lost its secret"
         );
         let unlocked = Vault::unlock(&directory, &new).expect("new works");
         assert_eq!(unlocked.names(), ["site/a"]);
@@ -777,9 +780,9 @@ mod tests {
         );
         assert!(!Vault::exists(&directory));
         assert!(!second.reload().expect("reloaded"));
-        assert_eq!(
-            second.get("site/a").expect("readable").as_deref(),
-            Some(secret.as_str())
+        assert!(
+            second.get("site/a").expect("readable").as_deref() == Some(secret.as_str()),
+            "the removed vault lost its secret in memory"
         );
         fs::remove_dir_all(directory).expect("cleaning up failed");
     }

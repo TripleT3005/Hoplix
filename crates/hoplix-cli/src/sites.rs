@@ -641,9 +641,9 @@ auth = password
         let opened = runtime
             .block_on(vault_for_import(&directory, &options, &[]))
             .expect("opened");
-        assert_eq!(
-            opened.get(&secret_name("abc")).expect("readable"),
-            Some(secret)
+        assert!(
+            opened.get(&secret_name("abc")).expect("readable") == Some(secret),
+            "the reopened vault lost the secret"
         );
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }

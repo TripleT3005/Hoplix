@@ -370,7 +370,10 @@ mod tests {
         assert!(moved.unreadable.is_empty());
         assert_eq!(moved.missing, ["site/missing"]);
         assert_eq!(moved.target.names(), ["site/a"]);
-        assert_eq!(keyring.get("site/a").await.expect("read"), None);
+        assert!(
+            keyring.get("site/a").await.expect("read").is_none(),
+            "the moved secret is still in the keyring"
+        );
 
         keyring.set_available(false);
         assert_eq!(
@@ -441,9 +444,9 @@ mod tests {
         move_to_keyring(vault, &keyring).await.expect("moved");
         assert!(!Vault::exists(&directory));
         for (name, secret) in [("site/a", &first_secret), ("site/b", &second_secret)] {
-            assert_eq!(
-                keyring.get(name).await.expect("read").as_ref(),
-                Some(secret)
+            assert!(
+                keyring.get(name).await.expect("read").as_ref() == Some(secret),
+                "the keyring did not get {name}"
             );
         }
 
@@ -452,7 +455,10 @@ mod tests {
         move_to_keyring(other, &keyring)
             .await
             .expect("already moved");
-        assert_eq!(keyring.get("site/b").await.expect("read"), None);
+        assert!(
+            keyring.get("site/b").await.expect("read").is_none(),
+            "the old vault was moved again"
+        );
         assert!(!Vault::exists(&directory));
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
     }
@@ -472,7 +478,10 @@ mod tests {
         let names = vec!["site/a".to_string(), "site/missing".to_string()];
         let moved = move_to_vault(&keyring, vault, &names).await.expect("moved");
         assert!(moved.leftovers.is_empty());
-        assert_eq!(keyring.get("site/a").await.expect("read"), None);
+        assert!(
+            keyring.get("site/a").await.expect("read").is_none(),
+            "the moved secret is still in the keyring"
+        );
         assert!(
             moved.target.get("site/a").expect("read").as_ref() == Some(&secret),
             "the vault lost the moved secret"

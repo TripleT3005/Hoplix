@@ -567,6 +567,14 @@ impl OptionServer {
             .expect("poisoned")
             .iter()
             .map(|line| String::from_utf8_lossy(line).trim_end().to_string())
+            // Assert messages print these lines, so the test password must not appear in them.
+            .map(|line| {
+                if line.to_ascii_uppercase().starts_with("PASS ") {
+                    "PASS ***".to_string()
+                } else {
+                    line
+                }
+            })
             .collect()
     }
 
