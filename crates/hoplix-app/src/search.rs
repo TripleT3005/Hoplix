@@ -150,6 +150,8 @@ impl Hoplix {
         let Some(tab) = self.tab_mut(id) else {
             return Task::none();
         };
+        // The results hide the rows of the folder, which must not stay selected unseen.
+        tab.clear_selection();
         let root = tab.path.clone();
         let pattern = dialog.pattern.trim().to_string();
         tab.search = Some(SearchResults {

@@ -223,7 +223,7 @@ fn editor(app: &Hoplix) -> Element<'_, Message> {
         wrap,
         true,
         None,
-        form.had_secret,
+        form.keeps_saved_secret(),
         KeyTarget::Site,
     ) {
         content = content.push(element);
@@ -374,8 +374,8 @@ fn advanced<'a>(app: &'a Hoplix, form: &'a SiteForm) -> Element<'a, Message> {
     let wrap: fn(Field) -> Message = |field| Message::SiteField(SiteField::Connection(field));
     let saving = RouteSaving {
         show: true,
-        keep_jump: form.had_jump_secret,
-        keep_proxy: form.had_proxy_secret,
+        keep_jump: form.keeps_saved_jump_secret(),
+        keep_proxy: form.keeps_saved_proxy_secret(),
     };
     for element in route_fields(strings, &form.connection, wrap, true, None, saving) {
         content = content.push(element);

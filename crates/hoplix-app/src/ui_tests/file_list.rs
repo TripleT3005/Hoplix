@@ -1,8 +1,9 @@
-use hoplix_core::{Bookmarks, SiteExport, SiteList};
+use hoplix_core::{BOOKMARKS_FILE, Bookmarks, SiteExport, SiteList};
 use iced::keyboard::key::Named;
 
 use super::*;
 use crate::app::{Dialog, TabId};
+use crate::commands::Action;
 use crate::properties::{Loaded, SizeState};
 use crate::session::TabOrigin;
 
@@ -255,6 +256,91 @@ fn searching_subfolders_lists_results_and_opens_their_folder() {
 }
 
 #[test]
+fn keys_act_on_the_results_and_never_on_the_hidden_folder() {
+    let mut harness = with_files(
+        "search-keys",
+        &["keep.txt", "a.tmp", "docs/b.tmp", "docs/c.txt"],
+    );
+    let root = harness.root.data();
+    harness.click("keep.txt");
+    harness.tap(
+        Key::Character("f".into()),
+        Modifiers::CTRL | Modifiers::SHIFT,
+    );
+    harness.type_text("*.tmp");
+    harness.key(Named::Enter);
+    let chosen = |harness: &Harness| {
+        harness
+            .tab()
+            .search
+            .as_ref()
+            .and_then(|results| results.selected)
+    };
+    assert_eq!(
+        harness
+            .tab()
+            .search
+            .as_ref()
+            .map(|results| results.hits.len()),
+        Some(2)
+    );
+    assert!(harness.selected().is_empty());
+
+    harness.shortcut("a", Modifiers::CTRL);
+    assert!(harness.selected().is_empty());
+    harness.key(Named::ArrowDown);
+    assert_eq!(chosen(&harness), Some(0));
+    harness.key(Named::End);
+    assert_eq!(chosen(&harness), Some(1));
+    harness.key(Named::Home);
+    assert_eq!(chosen(&harness), Some(0));
+    for key in [Named::Delete, Named::F2, Named::F4] {
+        harness.key(key);
+        assert!(harness.app.dialog.is_none(), "{key:?} opened a dialog");
+    }
+    harness.tap(Key::Named(Named::Enter), Modifiers::ALT);
+    assert!(harness.app.dialog.is_none());
+    assert!(
+        harness
+            .opened
+            .lock()
+            .expect("the opener list is poisoned")
+            .is_empty()
+    );
+
+    // Even a selection left behind in the folder stays out of reach of the buttons and the palette.
+    harness.app.panes[0].tabs[0].selection = vec![0, 1, 2];
+    harness.click("Delete");
+    assert!(harness.app.dialog.is_none());
+    harness.shortcut("k", Modifiers::CTRL);
+    harness.type_text("delete");
+    assert!(
+        harness
+            .app
+            .palette_items()
+            .iter()
+            .all(|item| item.action != Action::Delete)
+    );
+    harness.key(Named::Escape);
+    harness.app.panes[0].tabs[0].clear_selection();
+
+    let hit = harness.tab().search.as_ref().expect("no results").hits[0]
+        .path
+        .clone();
+    harness.shortcut("c", Modifiers::CTRL | Modifiers::SHIFT);
+    assert_eq!(harness.clipboard, std::slice::from_ref(&hit));
+    harness.key(Named::Enter);
+    assert!(harness.tab().search.is_none());
+    assert_eq!(
+        harness.selected(),
+        [harness.tab().file_system.file_name(&hit).to_string()]
+    );
+    for name in ["keep.txt", "a.tmp", "docs/b.tmp", "docs/c.txt"] {
+        assert!(root.join(name).is_file(), "{name} is gone");
+    }
+}
+
+#[test]
 fn the_depth_limit_and_closing_work() {
     let mut harness = with_files("search-depth", &["a.txt", "one/b.txt", "one/two/c.txt"]);
     harness.click("Search in subfolders…");
@@ -358,6 +444,23 @@ fn bookmarks_are_added_opened_edited_and_kept() {
     assert_eq!(stored.items.len(), 1);
     assert_eq!(stored.items[0].name, "Documents");
     assert_eq!(stored.items[0].path, docs);
+}
+
+#[test]
+fn unreadable_bookmarks_are_not_overwritten() {
+    let stored = b"bookmark = Caf\xe9\nbookmark.path = /srv\n".to_vec();
+    let mut harness = Harness::start("bookmarks-unreadable", Layout::Modern, |root| {
+        write_files(&root.data(), &["docs/inner.txt"]);
+        fs::write(root.config().join(BOOKMARKS_FILE), &stored).expect("writing failed");
+    });
+    assert!(harness.app.bookmarks.is_empty());
+    harness.double_click(&folder("docs"));
+    harness.shortcut("b", Modifiers::CTRL);
+    assert!(harness.contains("were not saved because “bookmarks.conf” could not be read"));
+    assert_eq!(
+        fs::read(harness.root.config().join(BOOKMARKS_FILE)).expect("readable"),
+        stored
+    );
 }
 
 #[test]

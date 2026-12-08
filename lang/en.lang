@@ -221,6 +221,14 @@ edit.open_failed = The file could not be opened: {detail}
 edit.download_failed = “{name}” could not be downloaded for editing.
 edit.upload_failed = “{name}” could not be uploaded and stays marked as changed.
 edit.folder_failed = No temporary folder for editing could be created: {detail}
+edit.pending.title = Edited files are not uploaded
+edit.pending.window = Changes to these files are not on the server yet. When Hoplix closes, it deletes its copies and stops uploads that are still running:
+edit.pending.tab = Changes to these files are not on the server yet, and Hoplix stops watching them when the tab closes:
+edit.pending.uploading = {name} (uploading…)
+edit.pending.waiting_window = Hoplix closes as soon as the uploads are finished.
+edit.pending.waiting_tab = The tab closes as soon as the uploads are finished.
+edit.pending.upload = Upload and close
+edit.pending.discard = Close without uploading
 settings.editor = Editor
 settings.editor.placeholder = Empty: the default program of the system
 settings.editor.hint = Edit ({shortcut}) opens files with this program or command line, for example code --wait %1 or "C:\\Program Files\\Notepad++\\notepad++.exe" -multiInst %1. %1 stands for the file; without it, the file is added as the last argument. Put paths with spaces in quotes. Open (double-click or Enter) uses the default program. Files from a server are downloaded to a temporary folder and watched; Hoplix offers to upload them when they change and deletes the copies when it closes.
@@ -379,6 +387,7 @@ error.secret_storage = The system keyring is not available: {detail}
 error.checksum_mismatch = The checksum of the copy does not match the original: {detail}
 error.insufficient_storage = The file does not fit: it is too large or there is not enough space: {detail}
 error.invalid_name = Skipped, the name is not allowed here: {detail}
+error.same_file = Source and target are the same file: {detail}
 
 # Transfers
 settings.parallel_transfers = Parallel transfers

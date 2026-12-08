@@ -1,10 +1,12 @@
 use hoplix_core::{Conflict, ConflictDecision, ExistingName};
 use iced::widget::{
-    Space, button, center, checkbox, column, container, mouse_area, opaque, row, text, text_input,
+    Column, Space, button, center, checkbox, column, container, mouse_area, opaque, row,
+    scrollable, text, text_input,
 };
 use iced::{Alignment, Background, Color, Element, Length};
 
 use crate::app::{Dialog, Hoplix, MasterMode, Message};
+use crate::edits::{Closing, EditMessage, EditState};
 use crate::prompts::{FIRST_INPUT_ID, PromptDialog, PromptMessage};
 use crate::site_exchange::{RECOMMENDED_PASSWORD_LENGTH, is_short_password};
 use crate::transfers::default_decision;
@@ -14,6 +16,7 @@ use crate::{format, theme, ui};
 
 const DIALOG_WIDTH: f32 = 460.0;
 const CONFLICT_WIDTH: f32 = 620.0;
+const EDITED_LIST_HEIGHT: f32 = 160.0;
 const INPUT_ID: &str = "dialog-input";
 
 // Dialog
@@ -206,6 +209,14 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
             "prompt.confirm",
             false,
         ),
+        Dialog::PendingEdits {
+            closing, waiting, ..
+        } => (
+            strings.get("edit.pending.title").to_string(),
+            pending_edits_body(app, *closing, *waiting),
+            "edit.pending.upload",
+            false,
+        ),
     };
 
     let buttons = match dialog {
@@ -231,6 +242,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
                 | Dialog::FolderChooser(_)
                 | Dialog::KeyGen(_)
                 | Dialog::CopyId(_)
+                | Dialog::PendingEdits { .. }
         ) {
             CONFLICT_WIDTH
         } else {
@@ -316,6 +328,13 @@ fn standard_buttons<'a>(
                 .on_press(Message::HostKeyAnswered(Some(true))),
         );
     }
+    if matches!(dialog, Dialog::PendingEdits { .. }) {
+        buttons = buttons.push(
+            button(text(strings.get("edit.pending.discard")))
+                .style(theme::danger_button)
+                .on_press(Message::Edit(EditMessage::CloseAnyway)),
+        );
+    }
     if confirm.is_empty() {
         return buttons.into();
     }
@@ -329,6 +348,42 @@ fn standard_buttons<'a>(
             .on_press_maybe(dialog.can_confirm().then_some(Message::DialogConfirmed)),
     );
     buttons.into()
+}
+
+// Edited files
+
+fn pending_edits_body(app: &Hoplix, closing: Closing, waiting: bool) -> Element<'_, Message> {
+    let strings = &app.strings;
+    let window = matches!(closing, Closing::Window(_));
+    let names = app.unsent_edits(closing).map(|file| {
+        text(if file.state == EditState::Uploading {
+            strings.format("edit.pending.uploading", &[("name", &file.name)])
+        } else {
+            file.name.clone()
+        })
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .into()
+    });
+    let list =
+        container(scrollable(Column::with_children(names).spacing(4)).height(Length::Shrink))
+            .max_height(EDITED_LIST_HEIGHT);
+    let mut body = column![
+        text(strings.get(if window {
+            "edit.pending.window"
+        } else {
+            "edit.pending.tab"
+        })),
+        list,
+    ]
+    .spacing(10);
+    if waiting {
+        body = body.push(text(strings.get(if window {
+            "edit.pending.waiting_window"
+        } else {
+            "edit.pending.waiting_tab"
+        })));
+    }
+    body.into()
 }
 
 // Conflicts
