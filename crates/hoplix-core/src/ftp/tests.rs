@@ -229,6 +229,16 @@ fn hash_features_choose_the_best_command() {
         Some(HashCommand::Legacy("XSHA256"))
     );
     assert_eq!(legacy.command(HashAlgorithm::Sha1), None);
+    let older_name = capabilities([("XSHA", None)].into_iter()).hashes;
+    assert_eq!(
+        older_name.command(HashAlgorithm::Sha1),
+        Some(HashCommand::Legacy("XSHA"))
+    );
+    let both_names = capabilities([("XSHA1", None), ("xsha", None)].into_iter()).hashes;
+    assert_eq!(
+        both_names.command(HashAlgorithm::Sha1),
+        Some(HashCommand::Legacy("XSHA1"))
+    );
     assert!(
         capabilities([("SIZE", None)].into_iter())
             .hashes
@@ -815,6 +825,8 @@ fn hash_server(features: &'static str) -> OptionServer {
                             digest(selected)
                         ),
                         "XSHA256" => format!("213 {}\r\n", digest(HashAlgorithm::Sha256)),
+                        // Only the older name, like servers that announce SHA-1 just as `XSHA`.
+                        "XSHA" => format!("213 {}\r\n", digest(HashAlgorithm::Sha1)),
                         "XMD5" => {
                             format!("251 {}\r\n", digest(HashAlgorithm::Md5).to_uppercase())
                         }
@@ -894,6 +906,23 @@ async fn checksums_use_hash_and_fall_back_to_legacy_commands() {
             .iter()
             .any(|line| line.starts_with("OPTS HASH"))
     );
+}
+
+#[tokio::test]
+async fn checksums_send_the_sha1_command_the_server_announced() {
+    let server = hash_server(" XSHA\r\n");
+    let file_system = connect_to(&server, &ConnectionOptions::default()).await;
+    assert_eq!(
+        file_system.checksum_algorithms().await,
+        [HashAlgorithm::Sha1]
+    );
+    assert_eq!(
+        file_system.checksum("/x", HashAlgorithm::Sha1).await,
+        Ok(HashAlgorithm::Sha1.digest(b"abc"))
+    );
+    file_system.close().await;
+    let commands = server.commands();
+    assert!(commands.contains(&"XSHA /x".to_string()), "{commands:?}");
 }
 
 #[tokio::test]

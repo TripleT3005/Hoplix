@@ -66,7 +66,8 @@ struct Capabilities {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct HashCommands {
     hash: [bool; 4],
-    legacy: [bool; 4],
+    // The verb the server announced, since some servers know SHA-1 only by its older name `XSHA`.
+    legacy: [Option<&'static str>; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,8 +486,8 @@ fn capabilities<'a>(features: impl Iterator<Item = (&'a str, Option<&'a str>)>) 
                 }
             }
             verb => {
-                if let Some(algorithm) = legacy_algorithm(verb) {
-                    capabilities.hashes.legacy[hash_index(algorithm)] = true;
+                if let Some((name, algorithm)) = legacy_hash(verb) {
+                    capabilities.hashes.legacy[hash_index(algorithm)].get_or_insert(name);
                 }
             }
         }
@@ -511,11 +512,8 @@ fn hash_index(algorithm: HashAlgorithm) -> usize {
         .unwrap_or(0)
 }
 
-fn legacy_algorithm(verb: &str) -> Option<HashAlgorithm> {
-    LEGACY_HASHES
-        .iter()
-        .find(|(name, _)| *name == verb)
-        .map(|(_, algorithm)| *algorithm)
+fn legacy_hash(verb: &str) -> Option<(&'static str, HashAlgorithm)> {
+    LEGACY_HASHES.into_iter().find(|(name, _)| *name == verb)
 }
 
 impl HashCommands {
@@ -531,13 +529,7 @@ impl HashCommands {
         if self.hash[index] {
             return Some(HashCommand::Hash);
         }
-        if !self.legacy[index] {
-            return None;
-        }
-        LEGACY_HASHES
-            .iter()
-            .find(|(_, candidate)| *candidate == algorithm)
-            .map(|(verb, _)| HashCommand::Legacy(verb))
+        self.legacy[index].map(HashCommand::Legacy)
     }
 }
 
