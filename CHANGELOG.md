@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Fixed
-
-- While the results of a search in subfolders are shown, shortcuts, the command palette and the Rename, Delete and Edit buttons no longer act on the entries selected in the folder behind them. Before, Ctrl+A and Del could delete the whole folder instead of the results. The arrow keys, Home and End now move through the results, Enter shows the chosen result in its folder and Ctrl+Shift+C copies its path; Del, F2, F4 and Alt+Enter do nothing there.
-
-### Deutsch
-
-#### Behoben
-
-- Solange die Ergebnisse einer Suche in Unterordnern angezeigt werden, wirken Tastenkürzel, die Befehlspalette und die Schaltflächen Umbenennen, Löschen und Bearbeiten nicht mehr auf die Einträge, die im Ordner dahinter ausgewählt sind. Bisher konnten Strg+A und Entf den ganzen Ordner statt der Treffer löschen. Die Pfeiltasten, Pos1 und Ende bewegen sich jetzt durch die Treffer, Enter zeigt den gewählten Treffer in seinem Ordner und Strg+Umschalt+C kopiert seinen Pfad; Entf, F2, F4 und Alt+Enter bewirken dort nichts.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
