@@ -4,20 +4,6 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `main`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
-
-### English
-
-#### Fixed
-
-- The status line of a running synchronisation no longer stays stuck when finished jobs of it are removed from the transfer list: it keeps counting and reports when the synchronisation is done.
-
-### Deutsch
-
-#### Behoben
-
-- Die Statuszeile einer laufenden Synchronisation bleibt nicht mehr hängen, wenn fertige Aufträge daraus aus der Übertragungsliste entfernt werden: Sie zählt weiter und meldet, wenn die Synchronisation abgeschlossen ist.
-
 ## [0.8.0] - 2026-12-07
 
 ### English
