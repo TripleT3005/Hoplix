@@ -27,6 +27,7 @@ pub enum ErrorKind {
     ChecksumMismatch,
     InsufficientStorage,
     InvalidName,
+    SameFile,
     Unsupported,
     Other,
 }

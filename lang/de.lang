@@ -379,6 +379,7 @@ error.secret_storage = Der Schlüsselbund des Systems ist nicht verfügbar: {det
 error.checksum_mismatch = Die Prüfsumme der Kopie stimmt nicht mit dem Original überein: {detail}
 error.insufficient_storage = Die Datei passt nicht: Sie ist zu groß oder es ist nicht genug Platz frei: {detail}
 error.invalid_name = Übersprungen, der Name ist hier nicht erlaubt: {detail}
+error.same_file = Quelle und Ziel sind dieselbe Datei: {detail}
 
 # Transfers
 settings.parallel_transfers = Gleichzeitige Übertragungen

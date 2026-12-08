@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::{Component, Path};
 use std::sync::Arc;
 
 use hoplix_core::{
@@ -247,9 +249,12 @@ impl Hoplix {
         if sources.is_empty() {
             return Task::none();
         }
-        if same_file_system(&source.file_system, &target.file_system) {
+        if same_server(&source.file_system, &target.file_system) {
+            let file_system = source.file_system.as_ref();
             sources.retain(|path| {
-                source.file_system.parent(path).as_deref() != Some(target.path.as_str())
+                !file_system
+                    .parent(path)
+                    .is_some_and(|parent| same_folder_on(file_system, &parent, &target.path))
             });
             if sources.is_empty() {
                 self.notice = Some(self.strings.get("transfer.same_folder").to_string());
@@ -381,7 +386,7 @@ impl Hoplix {
     pub fn transfer_destinations(&self, id: TabId) -> Vec<(TabId, String)> {
         let current = self.tab_by_id(id).filter(|tab| tab.search.is_none());
         self.other_tabs(id, |tab| {
-            current.is_none_or(|current| !same_location(current, tab))
+            current.is_none_or(|current| !same_place(current, tab))
         })
     }
 
@@ -543,6 +548,54 @@ pub(crate) fn same_file_system(a: &Arc<dyn FileSystem>, b: &Arc<dyn FileSystem>)
 
 pub(crate) fn same_location(a: &Tab, b: &Tab) -> bool {
     a.path == b.path && same_file_system(&a.file_system, &b.file_system)
+}
+
+// Two connections to the same server reach the same files, although each is a file system of
+// its own.
+pub(crate) fn same_server(a: &Arc<dyn FileSystem>, b: &Arc<dyn FileSystem>) -> bool {
+    same_file_system(a, b)
+        || (a.is_remote() && b.is_remote() && a.url("/").is_some_and(|url| b.url("/") == Some(url)))
+}
+
+// The same folder, also through another connection to the same server or written differently.
+pub(crate) fn same_place(a: &Tab, b: &Tab) -> bool {
+    same_server(&a.file_system, &b.file_system)
+        && same_folder_on(a.file_system.as_ref(), &a.path, &b.path)
+}
+
+// A typed path may end in a separator, and on Windows it may use `/` or another case.
+pub(crate) fn same_folder_on(file_system: &dyn FileSystem, a: &str, b: &str) -> bool {
+    if file_system.is_remote() {
+        server_folder(a) == server_folder(b)
+    } else {
+        local_parts(a) == local_parts(b)
+    }
+}
+
+fn server_folder(path: &str) -> &str {
+    match path.trim().trim_end_matches('/') {
+        "" => "/",
+        trimmed => trimmed,
+    }
+}
+
+fn local_parts(path: &str) -> Vec<String> {
+    let fold = |text: &OsStr| {
+        let text = text.to_string_lossy();
+        if cfg!(windows) {
+            text.to_lowercase()
+        } else {
+            text.into_owned()
+        }
+    };
+    Path::new(path.trim())
+        .components()
+        .map(|part| match part {
+            Component::Normal(name) => fold(name),
+            Component::Prefix(prefix) => fold(prefix.as_os_str()),
+            other => other.as_os_str().to_string_lossy().into_owned(),
+        })
+        .collect()
 }
 
 // Subscriptions
@@ -720,6 +773,44 @@ mod tests {
         app.panes[1].tabs[0].path = "/elsewhere".to_string();
         let _ = app.update(Message::TransferTo { from: 1, to: 2 });
         assert_eq!(app.transfers.snapshots().len(), 1);
+    }
+
+    #[test]
+    fn the_same_folder_written_differently_is_no_target() {
+        let mut app = app(Layout::Classic);
+        press(&mut app, 0, Modifiers::default());
+        let mut spellings = vec!["/folder0/", "/folder0//"];
+        if cfg!(windows) {
+            spellings.extend([r"\folder0", r"\FOLDER0\"]);
+        }
+        for path in spellings {
+            app.notice = None;
+            app.panes[1].tabs[0].path = path.to_string();
+            let _ = app.update(Message::Tab(1, crate::app::TabMessage::CopyToOtherPane));
+            assert!(app.transfers.snapshots().is_empty(), "{path}");
+            assert_eq!(
+                app.notice.as_deref(),
+                Some(app.strings.get("transfer.same_folder")),
+                "{path}"
+            );
+            assert!(app.transfer_destinations(1).is_empty(), "{path}");
+        }
+    }
+
+    #[test]
+    fn folders_compare_by_their_parts() {
+        let local = LocalFileSystem;
+        assert!(same_folder_on(&local, "/srv/data/", "/srv/data"));
+        assert!(!same_folder_on(&local, "/srv/data", "/srv/data2"));
+        assert_eq!(
+            same_folder_on(&local, r"C:\Data\", "c:/data"),
+            cfg!(windows)
+        );
+        let server = crate::session::Offline::shared("Server");
+        assert!(same_folder_on(server.as_ref(), "/var/www/", "/var/www"));
+        assert!(same_folder_on(server.as_ref(), "/", "//"));
+        assert!(!same_folder_on(server.as_ref(), "/var/WWW", "/var/www"));
+        assert!(!same_folder_on(server.as_ref(), r"/var/www\", "/var/www"));
     }
 
     #[test]

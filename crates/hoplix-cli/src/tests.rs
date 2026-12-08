@@ -309,6 +309,76 @@ fn copies_into_missing_parent_folders_create_them() {
 }
 
 #[test]
+fn copies_onto_themselves_are_refused_and_change_nothing() {
+    let directory =
+        std::env::temp_dir().join(format!("hoplix-cli-onto-itself-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let folder = directory.join("folder");
+    std::fs::create_dir_all(folder.join("sub")).expect("creating failed");
+    let notes = folder.join("notes.txt");
+    std::fs::write(&notes, b"keep me").expect("writing failed");
+    let options = Options::default();
+
+    for target in [folder.clone(), notes.clone()] {
+        let error = block_on(transfer(
+            &local_target(&notes),
+            &local_target(&target),
+            false,
+            &options,
+        ))
+        .expect_err("copied onto itself");
+        assert!(error.contains("the same file"), "{error}");
+    }
+    for target in [directory.clone(), folder.join("sub").join("new")] {
+        let error = block_on(transfer(
+            &local_target(&folder),
+            &local_target(&target),
+            true,
+            &options,
+        ))
+        .expect_err("copied into itself");
+        assert!(error.contains("cannot be copied into itself"), "{error}");
+    }
+    assert!(!folder.join("sub").join("new").exists());
+    assert_eq!(std::fs::read(&notes).expect("reading failed"), b"keep me");
+
+    let keep_both = Options {
+        keep_both: true,
+        ..Options::default()
+    };
+    assert_eq!(
+        block_on(transfer(
+            &local_target(&notes),
+            &local_target(&folder),
+            false,
+            &keep_both
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        std::fs::read(folder.join("notes (1).txt")).expect("the copy is missing"),
+        b"keep me"
+    );
+
+    for (target, recursive) in [(folder.clone(), false), (folder.join("sub"), true)] {
+        let local = folder.to_string_lossy().into_owned();
+        let result = block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                watch(&local, &local_target(&target), recursive, &options),
+            )
+            .await
+        });
+        let error = result
+            .expect("the watch started")
+            .expect_err("watched into itself");
+        assert!(error.contains("the watched folder or inside it"), "{error}");
+    }
+    assert_eq!(std::fs::read(&notes).expect("reading failed"), b"keep me");
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[test]
 fn a_missing_target_keeps_the_abilities_of_its_file_system() {
     let local = SyncEndpoint::new(Arc::new(LocalFileSystem), "source");
     let missing = SyncEndpoint::new(
