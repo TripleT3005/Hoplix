@@ -766,7 +766,7 @@ fn exports_and_imports_carry_jump_and_proxy_passwords() {
     for name in copy.saved_secret_names() {
         assert!(
             harness.keyring_named(&name).as_deref() == Some(password()),
-            "the copy did not get {name}"
+            "the copy did not get every route password"
         );
     }
 }
@@ -798,11 +798,11 @@ fn switching_the_password_store_moves_route_secrets() {
     for name in &names {
         assert!(
             harness.keyring_named(name).is_none(),
-            "{name} is still in the keyring"
+            "a route password is still in the keyring"
         );
         assert!(
             vault.get(name).expect("readable").as_deref() == Some(password()),
-            "the vault did not get {name}"
+            "the vault did not get every route password"
         );
     }
 
@@ -816,7 +816,7 @@ fn switching_the_password_store_moves_route_secrets() {
     for name in &names {
         assert!(
             harness.keyring_named(name).as_deref() == Some(password()),
-            "the keyring did not get {name} back"
+            "the keyring did not get every route password back"
         );
     }
     assert!(

@@ -1470,7 +1470,7 @@ mod tests {
         ] {
             assert!(
                 stored.get(&name).expect("readable") == Some(secret),
-                "the vault did not get {name}"
+                "the vault did not get every saved password"
             );
         }
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
