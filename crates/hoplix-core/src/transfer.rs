@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -180,6 +180,7 @@ pub struct ResumePoint {
     pub checkpoint: Option<String>,
     pub partial: Vec<(String, String)>,
     pub fresh: Vec<String>,
+    pub failed: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -221,11 +222,19 @@ enum Outcome {
     Interrupted(Control),
 }
 
-// What became of a file: the bytes it holds now, or the signal that stopped it.
+// What became of an entry: the bytes a file holds now, or the signal that stopped it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileOutcome {
     Done { bytes: u64, skipped: bool },
     Interrupted(Control),
+}
+
+// A source folder that is listed during the job, with its place in the target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Folder {
+    source: String,
+    target: String,
+    depth: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,6 +270,8 @@ struct Job {
     completed_bytes: u64,
     partial: HashMap<String, String>,
     fresh: HashSet<String>,
+    failed: BTreeMap<usize, Error>,
+    unlisted: Vec<(Folder, Error)>,
     restore: Option<ResumePoint>,
     started: Option<Instant>,
     pending: Option<oneshot::Sender<ConflictDecision>>,
@@ -416,6 +427,12 @@ impl Job {
                 checkpoint,
                 partial: sorted_pairs(&self.partial),
                 fresh: sorted(&self.fresh),
+                failed: self
+                    .failed
+                    .keys()
+                    .filter_map(|index| self.plan.as_ref()?.get(*index))
+                    .map(|item| item.target().to_string())
+                    .collect(),
             },
         };
         JobState {
@@ -428,6 +445,38 @@ impl Job {
             status: self.snapshot.status.clone(),
             resume,
         }
+    }
+
+    // What kept entries from being copied, as one error: entries that failed, folders that
+    // could not be listed and names the target does not allow.
+    fn problem(&self) -> Option<Error> {
+        let mut seen = HashSet::new();
+        // The entries of a folder that could not be created share its error.
+        let mut errors: Vec<Error> = self
+            .unlisted
+            .iter()
+            .map(|(_, error)| error)
+            .chain(self.failed.values())
+            .filter(|error| seen.insert(error.detail()))
+            .cloned()
+            .collect();
+        if !self.snapshot.rejected.is_empty() {
+            errors.push(Error::new(
+                ErrorKind::InvalidName,
+                self.snapshot.rejected.join(", "),
+            ));
+        }
+        if errors.len() < 2 {
+            return errors.pop();
+        }
+        let kind = errors[0].kind();
+        let kind = if errors.iter().all(|error| error.kind() == kind) {
+            kind
+        } else {
+            ErrorKind::Other
+        };
+        let details: Vec<&str> = errors.iter().map(Error::detail).collect();
+        Some(Error::new(kind, details.join(", ")))
     }
 
     fn sites(&self) -> Vec<&str> {
@@ -667,6 +716,8 @@ impl TransferQueue {
             completed_bytes: 0,
             partial,
             fresh,
+            failed: BTreeMap::new(),
+            unlisted: Vec::new(),
             restore: restore.filter(|point| point.next_item > 0),
             started: None,
             pending: None,
@@ -1030,28 +1081,32 @@ impl TransferQueue {
                 plan,
                 is_directory,
                 rejected,
+                unlisted,
             }) = scan(&request, &target_root, &control).await?
             else {
                 return Ok(Outcome::Interrupted(*control.borrow()));
             };
-            let total = plan
-                .iter()
-                .map(|item| match item {
-                    Item::File { size, .. } => size.unwrap_or(0),
-                    Item::Directory { .. } => 0,
-                })
-                .sum();
-            let files = plan
-                .iter()
-                .filter(|item| matches!(item, Item::File { .. }))
-                .count();
+            let (files, total) = plan_size(&plan);
             self.change(id, |job| {
                 if let Some(point) = job.restore.take() {
                     let reached = point.next_item.min(plan.len());
                     let matches = reached > 0
                         && point.checkpoint.as_deref() == plan.get(reached - 1).map(Item::target);
                     if matches {
-                        let done = plan[..reached].iter().filter_map(|item| match item {
+                        let failed: HashSet<&str> =
+                            point.failed.iter().map(String::as_str).collect();
+                        let (failed, done): (Vec<_>, Vec<_>) = plan[..reached]
+                            .iter()
+                            .enumerate()
+                            .partition(|(_, item)| failed.contains(item.target()));
+                        // Each run tries failed entries first, which replaces this error.
+                        job.failed = failed
+                            .into_iter()
+                            .map(|(index, item)| {
+                                (index, Error::new(ErrorKind::Other, item.target()))
+                            })
+                            .collect();
+                        let done = done.into_iter().filter_map(|(_, item)| match item {
                             Item::File { size, .. } => Some(size.unwrap_or(0)),
                             Item::Directory { .. } => None,
                         });
@@ -1063,85 +1118,162 @@ impl TransferQueue {
                     }
                 }
                 job.plan = Some(plan);
+                job.unlisted = unlisted;
                 job.snapshot.is_directory = is_directory;
                 job.snapshot.total = Some(total);
                 job.snapshot.files_total = Some(files);
                 job.snapshot.rejected = rejected;
                 job.snapshot.status = JobStatus::Running;
             });
+        } else if !self.relist(id, &request, &control).await? {
+            return Ok(Outcome::Interrupted(*control.borrow()));
         }
+        // Entries that failed before are tried again first, the job then goes on where it was.
+        let mut retrying: VecDeque<usize> = self
+            .with_job(id, |job| job.failed.keys().copied().collect())
+            .unwrap_or_default();
+        let mut failed_folders: HashMap<String, Error> = HashMap::new();
         loop {
             let current = *control.borrow();
             if current != Control::Run {
                 return Ok(Outcome::Interrupted(current));
             }
-            let Some(item) = self
+            let again = retrying.pop_front();
+            let Some((index, item)) = self
                 .with_job(id, |job| {
-                    job.plan
-                        .as_ref()
-                        .and_then(|plan| plan.get(job.next_item).cloned())
+                    let index = again.unwrap_or(job.next_item);
+                    Some((index, job.plan.as_ref()?.get(index)?.clone()))
                 })
                 .flatten()
             else {
-                let rejected = self
-                    .with_job(id, |job| job.snapshot.rejected.clone())
-                    .unwrap_or_default();
-                if rejected.is_empty() {
-                    return Ok(Outcome::Completed);
-                }
-                return Err(Error::new(ErrorKind::InvalidName, rejected.join(", ")));
+                return match self.with_job(id, |job| job.problem()).flatten() {
+                    Some(error) => Err(error),
+                    None => Ok(Outcome::Completed),
+                };
             };
-            let mut done = None;
-            match &item {
-                Item::Directory { target } => {
-                    if request.target.ensure_directory(target).await? {
-                        self.remember_created(id, request.target.as_ref(), target);
-                    }
+            // The entries of a folder that could not be created fail with it.
+            let folder_failure = request
+                .target
+                .parent(item.target())
+                .and_then(|parent| failed_folders.get(&parent).cloned());
+            let result = match folder_failure {
+                Some(error) => Err(error),
+                None => {
+                    self.run_item(id, &request, &item, direction, &mut control)
+                        .await
                 }
-                Item::File {
+            };
+            match result {
+                Ok(FileOutcome::Interrupted(signal)) => return Ok(Outcome::Interrupted(signal)),
+                Ok(FileOutcome::Done { bytes, skipped }) => self.progress(id, |job| {
+                    if again.is_some() {
+                        job.failed.remove(&index);
+                    } else {
+                        job.next_item += 1;
+                    }
+                    if let Item::File { target, size, .. } = &item {
+                        job.partial.remove(target);
+                        job.completed_bytes += bytes;
+                        // The listing may have known no size or an older one.
+                        if let Some(total) = job.snapshot.total.as_mut() {
+                            *total = (*total + bytes).saturating_sub(size.unwrap_or(0));
+                        }
+                        job.snapshot.transferred = job.completed_bytes;
+                        job.snapshot.files_done += 1;
+                        if skipped {
+                            job.snapshot.skipped += 1;
+                            job.snapshot.existing_bytes += bytes;
+                        }
+                    }
+                }),
+                Err(error) if concerns_entry(&error) => {
+                    if let Item::Directory { target } = &item {
+                        failed_folders.insert(target.clone(), error.clone());
+                    }
+                    self.progress(id, |job| {
+                        job.failed.insert(index, error);
+                        if again.is_none() {
+                            job.next_item += 1;
+                        }
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    // Lists the folders that could not be listed before and adds what they hold to the plan;
+    // `false` when the job stopped meanwhile.
+    async fn relist(
+        &self,
+        id: JobId,
+        request: &TransferRequest,
+        control: &watch::Receiver<Control>,
+    ) -> Result<bool> {
+        let folders: Vec<Folder> = self
+            .with_job(id, |job| {
+                job.unlisted
+                    .iter()
+                    .map(|(folder, _)| folder.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if folders.is_empty() {
+            return Ok(true);
+        }
+        let Some(found) = walk(request, folders, control).await? else {
+            return Ok(false);
+        };
+        let (files, bytes) = plan_size(&found.plan);
+        self.change(id, |job| {
+            job.unlisted = found.unlisted;
+            job.snapshot.files_total = Some(job.snapshot.files_total.unwrap_or(0) + files);
+            job.snapshot.total = Some(job.snapshot.total.unwrap_or(0) + bytes);
+            job.snapshot.rejected.extend(found.rejected);
+            if let Some(plan) = job.plan.as_mut() {
+                plan.extend(found.plan);
+            }
+        });
+        Ok(true)
+    }
+
+    async fn run_item(
+        &self,
+        id: JobId,
+        request: &TransferRequest,
+        item: &Item,
+        direction: TransferDirection,
+        control: &mut watch::Receiver<Control>,
+    ) -> Result<FileOutcome> {
+        match item {
+            Item::Directory { target } => {
+                if request.target.ensure_directory(target).await? {
+                    self.remember_created(id, request.target.as_ref(), target);
+                }
+                Ok(FileOutcome::Done {
+                    bytes: 0,
+                    skipped: false,
+                })
+            }
+            Item::File {
+                source,
+                target,
+                size,
+                modified,
+                levels,
+            } => {
+                let file = request.source.file_name(source).to_string();
+                self.progress(id, |job| job.snapshot.current_file = Some(file));
+                let file = FileItem {
                     source,
                     target,
-                    size,
-                    modified,
-                    levels,
-                } => {
-                    let file = request.source.file_name(source).to_string();
-                    self.progress(id, |job| job.snapshot.current_file = Some(file));
-                    let file = FileItem {
-                        source,
-                        target,
-                        size: *size,
-                        modified: *modified,
-                        levels: *levels,
-                    };
-                    match self
-                        .transfer_file(id, &request, &file, direction, &mut control)
-                        .await?
-                    {
-                        FileOutcome::Interrupted(signal) => {
-                            return Ok(Outcome::Interrupted(signal));
-                        }
-                        FileOutcome::Done { bytes, skipped } => done = Some((bytes, skipped)),
-                    }
-                }
+                    size: *size,
+                    modified: *modified,
+                    levels: *levels,
+                };
+                self.transfer_file(id, request, &file, direction, control)
+                    .await
             }
-            self.progress(id, |job| {
-                job.next_item += 1;
-                if let (Item::File { target, size, .. }, Some((bytes, skipped))) = (&item, done) {
-                    job.partial.remove(target);
-                    job.completed_bytes += bytes;
-                    // The listing may have known no size or an older one.
-                    if let Some(total) = job.snapshot.total.as_mut() {
-                        *total = (*total + bytes).saturating_sub(size.unwrap_or(0));
-                    }
-                    job.snapshot.transferred = job.completed_bytes;
-                    job.snapshot.files_done += 1;
-                    if skipped {
-                        job.snapshot.skipped += 1;
-                        job.snapshot.existing_bytes += bytes;
-                    }
-                }
-            });
         }
     }
 
@@ -1783,6 +1915,29 @@ fn is_retryable(error: &Error) -> bool {
     matches!(error.kind(), ErrorKind::ConnectionFailed | ErrorKind::Other)
 }
 
+// Errors that concern one entry only, so the job goes on with the others and tries the entry
+// again on the next run.
+fn concerns_entry(error: &Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::NotFound
+            | ErrorKind::PermissionDenied
+            | ErrorKind::NotADirectory
+            | ErrorKind::AlreadyExists
+            | ErrorKind::InvalidName
+            | ErrorKind::SameFile
+            | ErrorKind::ChecksumMismatch
+    )
+}
+
+// The number of files in the plan and their known size.
+fn plan_size(plan: &[Item]) -> (usize, u64) {
+    plan.iter().fold((0, 0), |(files, bytes), item| match item {
+        Item::File { size, .. } => (files + 1, bytes + size.unwrap_or(0)),
+        Item::Directory { .. } => (files, bytes),
+    })
+}
+
 async fn wait_for_stop(control: &mut watch::Receiver<Control>) -> Control {
     loop {
         let current = *control.borrow_and_update();
@@ -1821,10 +1976,12 @@ fn job_name(request: &TransferRequest) -> String {
     name.to_string()
 }
 
+#[derive(Default)]
 struct Scan {
     plan: Vec<Item>,
     is_directory: bool,
     rejected: Vec<String>,
+    unlisted: Vec<(Folder, Error)>,
 }
 
 async fn scan(
@@ -1832,9 +1989,7 @@ async fn scan(
     target_root: &str,
     control: &watch::Receiver<Control>,
 ) -> Result<Option<Scan>> {
-    let source = request.source.as_ref();
-    let target = request.target.as_ref();
-    let root = source.metadata(&request.source_path).await?;
+    let root = request.source.metadata(&request.source_path).await?;
     if !root.is_directory() {
         let item = Item::File {
             source: request.source_path.clone(),
@@ -1845,20 +2000,52 @@ async fn scan(
         };
         return Ok(Some(Scan {
             plan: vec![item],
-            is_directory: false,
-            rejected: Vec::new(),
+            ..Scan::default()
         }));
     }
-    let mut plan = vec![Item::Directory {
+    let folder = Folder {
+        source: request.source_path.clone(),
         target: target_root.to_string(),
-    }];
-    let mut rejected = Vec::new();
-    let mut pending = VecDeque::from([(request.source_path.clone(), target_root.to_string(), 0)]);
-    while let Some((source_directory, target_directory, depth)) = pending.pop_front() {
+        depth: 0,
+    };
+    let Some(mut found) = walk(request, vec![folder], control).await? else {
+        return Ok(None);
+    };
+    found.plan.insert(
+        0,
+        Item::Directory {
+            target: target_root.to_string(),
+        },
+    );
+    Ok(Some(found))
+}
+
+// Lists the folders and the folders below them, level by level.
+async fn walk(
+    request: &TransferRequest,
+    folders: Vec<Folder>,
+    control: &watch::Receiver<Control>,
+) -> Result<Option<Scan>> {
+    let source = request.source.as_ref();
+    let target = request.target.as_ref();
+    let mut found = Scan {
+        is_directory: true,
+        ..Scan::default()
+    };
+    let mut pending = VecDeque::from(folders);
+    while let Some(folder) = pending.pop_front() {
         if *control.borrow() != Control::Run {
             return Ok(None);
         }
-        let mut entries = source.list(&source_directory).await?;
+        let mut entries = match source.list(&folder.source).await {
+            Ok(entries) => entries,
+            // Only the folder of the job must be readable, any other is listed again later.
+            Err(error) if folder.depth > 0 && concerns_entry(&error) => {
+                found.unlisted.push((folder, error));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         crate::sort_entries(
             &mut entries,
             crate::SortKey::Name,
@@ -1866,41 +2053,43 @@ async fn scan(
         );
         for entry in entries {
             let paths = source
-                .child(&source_directory, &entry.name)
+                .child(&folder.source, &entry.name)
                 .and_then(|source_path| {
                     target
-                        .child(&target_directory, &entry.name)
+                        .child(&folder.target, &entry.name)
                         .map(|target_path| (source_path, target_path))
                 });
             let Ok((source_path, target_path)) = paths else {
-                rejected.push(shown_child(source, &source_directory, &entry.name));
+                found
+                    .rejected
+                    .push(shown_child(source, &folder.source, &entry.name));
                 continue;
             };
             if entry.is_directory() {
-                if depth >= MAX_DEPTH || entry.is_link {
+                if folder.depth >= MAX_DEPTH || entry.is_link {
                     continue;
                 }
-                plan.push(Item::Directory {
+                found.plan.push(Item::Directory {
                     target: target_path.clone(),
                 });
-                pending.push_back((source_path, target_path, depth + 1));
+                pending.push_back(Folder {
+                    source: source_path,
+                    target: target_path,
+                    depth: folder.depth + 1,
+                });
             } else {
-                plan.push(Item::File {
+                found.plan.push(Item::File {
                     source: source_path,
                     target: target_path,
                     size: entry.size,
                     modified: entry.modified,
                     // The folder of the job, the folders below it and the file.
-                    levels: depth + 2,
+                    levels: folder.depth + 2,
                 });
             }
         }
     }
-    Ok(Some(Scan {
-        plan,
-        is_directory: true,
-        rejected,
-    }))
+    Ok(Some(found))
 }
 
 // A listing can lack the size, such as for a link on an FTP server, or hold an older one, such

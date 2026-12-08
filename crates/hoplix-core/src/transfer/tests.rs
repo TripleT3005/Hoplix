@@ -33,6 +33,15 @@ struct TestFileSystem {
     listed_size: Option<ListedSize>,
     unknown_size: bool,
     strict_size: bool,
+    denied: Mutex<Vec<&'static str>>,
+}
+
+impl TestFileSystem {
+    fn denies(&self, path: &str) -> bool {
+        self.denied
+            .lock()
+            .is_ok_and(|denied| denied.iter().any(|name| path.ends_with(name)))
+    }
 }
 
 struct StalledReader;
@@ -140,6 +149,10 @@ impl FileSystem for TestFileSystem {
     }
 
     fn list(&self, path: &str) -> BoxFuture<'_, Result<Vec<Entry>>> {
+        if self.denies(path) {
+            let error = Error::new(ErrorKind::PermissionDenied, path);
+            return Box::pin(async move { Err(error) });
+        }
         let listing = LocalFileSystem.list(path);
         Box::pin(async move {
             let mut entries = listing.await?;
@@ -192,6 +205,9 @@ impl FileSystem for TestFileSystem {
         }
         let path = path.to_string();
         Box::pin(async move {
+            if self.denies(&path) {
+                return Err(Error::new(ErrorKind::PermissionDenied, path));
+            }
             let refused = self.refused_opens.lock().is_ok_and(|mut left| {
                 let refused = *left > 0;
                 *left = left.saturating_sub(1);
@@ -1891,6 +1907,164 @@ async fn checksum_mismatches_fail_and_retry_from_scratch() {
         std::fs::read(target.join("data.bin")).expect("reading failed"),
         content(50_000)
     );
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+// Failures
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unreadable_entries_leave_the_others_and_are_tried_again_alone() {
+    let directory = temporary_directory("transfer", "unreadable");
+    let source = directory.join("source");
+    std::fs::create_dir_all(source.join("locked")).expect("creating failed");
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(source.join(name), name).expect("writing failed");
+    }
+    std::fs::write(source.join("locked").join("d.txt"), b"d.txt").expect("writing failed");
+    let server = Arc::new(TestFileSystem::default());
+    let writer = Arc::new(TestFileSystem::default());
+    let job = |target: &Path| {
+        request(
+            Arc::clone(&server) as Arc<dyn FileSystem>,
+            &source,
+            Arc::clone(&writer) as Arc<dyn FileSystem>,
+            target,
+        )
+    };
+    let queue = TransferQueue::default();
+    let mut events = start(&queue);
+
+    // Retried in the same session, and restored after a restart.
+    for restart in [false, true] {
+        *server.denied.lock().expect("poisoned") = vec!["b.txt", "locked"];
+        writer.write_offsets.lock().expect("poisoned").clear();
+        let target = directory.join(format!("target-{restart}"));
+        std::fs::create_dir_all(&target).expect("creating failed");
+        let copied = target.join("source");
+        let id = queue.add_with_policy(job(&target), ConflictPolicy::Overwrite);
+        let failed = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+        let JobStatus::Failed(error) = &failed.status else {
+            panic!("the job did not fail: {:?}", failed.status);
+        };
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(
+            error.detail(),
+            format!(
+                "{}, {}",
+                text(&source.join("locked")),
+                text(&source.join("b.txt"))
+            )
+        );
+        assert_eq!((failed.files_done, failed.files_total), (2, Some(3)));
+        for name in ["a.txt", "c.txt"] {
+            assert_eq!(
+                std::fs::read(copied.join(name)).expect("reading failed"),
+                name.as_bytes()
+            );
+        }
+        assert!(!copied.join("b.txt").exists());
+        assert!(copied.join("locked").is_dir());
+        let states = queue.job_states();
+        let state = states.iter().find(|state| state.id == id).expect("state");
+        assert_eq!(state.resume.failed, [text(&copied.join("b.txt"))]);
+
+        server.denied.lock().expect("poisoned").clear();
+        let done = if restart {
+            let restarted = TransferQueue::default();
+            let mut restarted_events = start(&restarted);
+            let restored = restarted.add_paused(
+                job(&target),
+                JobOptions {
+                    policy: Some(ConflictPolicy::Overwrite),
+                    ..JobOptions::default()
+                },
+                state.resume.clone(),
+            );
+            restarted.resume(restored);
+            wait_for_status(&mut restarted_events, restored, JobStatus::is_finished).await
+        } else {
+            queue.retry(id);
+            wait_for_status(&mut events, id, JobStatus::is_finished).await
+        };
+        assert_eq!(done.status, JobStatus::Completed, "restart {restart}");
+        assert_eq!((done.files_done, done.files_total), (4, Some(4)));
+        assert_eq!((done.transferred, done.total), (20, Some(20)));
+        assert_eq!(
+            std::fs::read(copied.join("b.txt")).expect("reading failed"),
+            b"b.txt"
+        );
+        assert_eq!(
+            std::fs::read(copied.join("locked").join("d.txt")).expect("reading failed"),
+            b"d.txt"
+        );
+        // The first run wrote a.txt and c.txt, the second only b.txt and d.txt.
+        assert_eq!(writer.write_offsets.lock().expect("poisoned").len(), 4);
+    }
+    std::fs::remove_dir_all(directory).expect("cleaning up failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn entries_of_a_folder_that_cannot_be_created_fail_with_it() {
+    let directory = temporary_directory("transfer", "folder-blocked");
+    let source = directory.join("source");
+    std::fs::create_dir_all(source.join("sub").join("deeper")).expect("creating failed");
+    std::fs::write(source.join("sub").join("x.txt"), b"x").expect("writing failed");
+    std::fs::write(source.join("sub").join("deeper").join("y.txt"), b"y").expect("writing failed");
+    std::fs::write(source.join("w.txt"), b"w").expect("writing failed");
+    std::fs::write(source.join("z.txt"), b"z").expect("writing failed");
+    let target = directory.join("target");
+    let copied = target.join("source");
+    std::fs::create_dir_all(&copied).expect("creating failed");
+    std::fs::write(copied.join("sub"), b"a file in the way").expect("writing failed");
+    let server = Arc::new(TestFileSystem {
+        denied: Mutex::new(vec!["w.txt"]),
+        ..TestFileSystem::default()
+    });
+    let writer = Arc::new(TestFileSystem::default());
+    let queue = TransferQueue::default();
+    let mut events = start(&queue);
+
+    let id = queue.add_with_policy(
+        request(
+            Arc::clone(&server) as Arc<dyn FileSystem>,
+            &source,
+            Arc::clone(&writer) as Arc<dyn FileSystem>,
+            &target,
+        ),
+        ConflictPolicy::Overwrite,
+    );
+    let failed = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    let JobStatus::Failed(error) = &failed.status else {
+        panic!("the job did not fail: {:?}", failed.status);
+    };
+    // The folder is named once for all its entries; errors of different kinds name no kind.
+    assert_eq!(error.kind(), ErrorKind::Other);
+    assert_eq!(
+        error.detail(),
+        format!(
+            "{}, {}",
+            text(&copied.join("sub")),
+            text(&source.join("w.txt"))
+        )
+    );
+    assert_eq!(failed.files_done, 1);
+    assert_eq!(
+        std::fs::read(copied.join("z.txt")).expect("reading failed"),
+        b"z"
+    );
+    assert_eq!(writer.write_offsets.lock().expect("poisoned").len(), 1);
+
+    std::fs::remove_file(copied.join("sub")).expect("removing failed");
+    server.denied.lock().expect("poisoned").clear();
+    queue.retry(id);
+    let done = wait_for_status(&mut events, id, JobStatus::is_finished).await;
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(done.files_done, 4);
+    assert_eq!(
+        std::fs::read(copied.join("sub").join("deeper").join("y.txt")).expect("reading failed"),
+        b"y"
+    );
+    assert_eq!(writer.write_offsets.lock().expect("poisoned").len(), 4);
     std::fs::remove_dir_all(directory).expect("cleaning up failed");
 }
 
