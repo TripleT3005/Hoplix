@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::{Error, ErrorKind, Result};
@@ -12,10 +13,21 @@ const UNAVAILABLE: &str = "the keyring is turned off";
 
 type Memory = Arc<Mutex<MemoryStore>>;
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct MemoryStore {
     secrets: HashMap<String, String>,
     unavailable: bool,
+}
+
+// A failed assert_eq! on a Keyring prints it, so the saved secrets must not appear here.
+impl fmt::Debug for MemoryStore {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MemoryStore")
+            .field("secrets", &self.secrets.len())
+            .field("unavailable", &self.unavailable)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -109,7 +121,7 @@ fn available(memory: &Memory) -> Result<MutexGuard<'_, MemoryStore>> {
     }
 }
 
-fn storage_error(detail: impl std::fmt::Display) -> Error {
+fn storage_error(detail: impl fmt::Display) -> Error {
     Error::new(ErrorKind::SecretStorage, detail.to_string())
 }
 
@@ -365,6 +377,22 @@ mod tests {
                 .expect("reading failed")
                 .is_none(),
             "the secret is still there after deleting it from the copy"
+        );
+    }
+
+    #[tokio::test]
+    async fn debug_output_leaves_out_saved_secrets() {
+        let keyring = Keyring::in_memory();
+        let secret = test_password();
+        keyring.set("site/a", &secret).await.expect("saving failed");
+        let output = format!("{keyring:?}");
+        assert!(
+            !output.contains(&secret),
+            "the debug output contains the saved secret"
+        );
+        assert!(
+            output.contains("secrets: 1"),
+            "the debug output does not count the saved secrets"
         );
     }
 
