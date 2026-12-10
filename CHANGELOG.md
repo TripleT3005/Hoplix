@@ -36,6 +36,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Passwords that `hoplix-cli` or a second Hoplix window saved in `secrets.vault` while the app was open were lost as soon as the app saved or removed a password, and a master password changed in one window could be undone by another. Hoplix now reads the file again before every change and keeps the other passwords; if the master password was changed elsewhere, it asks for it again before saving.
 - Importing sites while the site list could not be saved, for example because `sites.conf` could not be read at startup or was locked by another program, reported the sites as imported, although they were gone after a restart, and saved their passwords for sites that no longer existed. The message now says why the list was not saved, and the passwords are not saved.
 - If `bookmarks.conf` could not be read at startup, bookmarking or editing the bookmarks of a local folder replaced the file with only the new bookmarks. Like the other lists, the file now stays untouched until the next start, and Hoplix says so.
+- WebDAV: a file opened as a folder on an Apache server from version 2.4.72 showed *The path does not exist* instead of *This is not a folder*, because Apache answers this request differently since that version.
 
 #### Security
 
@@ -78,6 +79,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Passwörter, die `hoplix-cli` oder ein zweites Hoplix-Fenster in `secrets.vault` gespeichert hatte, während die App offen war, gingen verloren, sobald die App ein Passwort speicherte oder entfernte, und ein in einem Fenster geändertes Master-Passwort konnte ein anderes Fenster rückgängig machen. Hoplix liest die Datei jetzt vor jeder Änderung neu ein und behält die übrigen Passwörter; wurde das Master-Passwort anderswo geändert, fragt Hoplix vor dem Speichern erneut danach.
 - Ein Import von Servern, während die Serverliste nicht gespeichert werden konnte, etwa weil `sites.conf` beim Start nicht lesbar war oder von einem anderen Programm gesperrt war, meldete die Server als importiert, obwohl sie nach einem Neustart fehlten, und speicherte ihre Passwörter für Server, die es dann nicht mehr gab. Die Meldung sagt jetzt, warum die Liste nicht gespeichert wurde, und die Passwörter werden nicht gespeichert.
 - Konnte `bookmarks.conf` beim Start nicht gelesen werden, ersetzte ein neues oder bearbeitetes Lesezeichen eines lokalen Ordners die Datei durch die neuen Lesezeichen. Wie die anderen Listen bleibt die Datei jetzt bis zum nächsten Start unverändert, und Hoplix weist darauf hin.
+- WebDAV: Eine als Ordner geöffnete Datei auf einem Apache-Server ab Version 2.4.72 zeigte *Der Pfad existiert nicht* statt *Das ist kein Ordner*, weil Apache diese Anfrage seit dieser Version anders beantwortet.
 
 #### Sicherheit
 
