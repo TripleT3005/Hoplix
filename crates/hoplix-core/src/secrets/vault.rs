@@ -5,9 +5,9 @@ use std::io;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use ring::pbkdf2;
-use ring::rand::{self, SystemRandom};
+use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use aws_lc_rs::pbkdf2;
+use aws_lc_rs::rand::{self, SystemRandom};
 
 use crate::key_value::{self, from_hex, to_hex};
 use crate::storage::{read_if_present, remove_if_present, write_atomically};

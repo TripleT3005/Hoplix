@@ -27,7 +27,7 @@ The CI checks the language files with the shared [`languages` action](https://gi
 
 ## Third-party licenses
 
-The license list for releases is created with [`third_party_licenses.py`](https://github.com/TripleT3005/TripleT3005/blob/main/scripts/third_party_licenses.py), which needs Python 3 (standard library only): `python third_party_licenses.py --title Hoplix --rust-std --platform x86_64-pc-windows-msvc --platform x86_64-unknown-linux-gnu --notice-file ring=LICENSE --notice-file ring=src/polyfill/once_cell/LICENSE-MIT --output THIRD-PARTY-LICENSES.txt`. The installer and the packages need this file. The script and its tests are shared by several projects and maintained in [TripleT3005/TripleT3005](https://github.com/TripleT3005/TripleT3005); the workflows use it through the shared actions there.
+The license list for releases is created with [`third_party_licenses.py`](https://github.com/TripleT3005/TripleT3005/blob/main/scripts/third_party_licenses.py), which needs Python 3 (standard library only): `python third_party_licenses.py --title Hoplix --rust-std --platform x86_64-pc-windows-msvc --platform x86_64-unknown-linux-gnu --output THIRD-PARTY-LICENSES.txt`. The installer and the packages need this file. The script and its tests are shared by several projects and maintained in [TripleT3005/TripleT3005](https://github.com/TripleT3005/TripleT3005); the workflows use it through the shared actions there.
 
 ## Releases
 
