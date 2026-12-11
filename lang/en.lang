@@ -93,6 +93,11 @@ error.prompt_cancelled = The sign-in to {target} was cancelled.
 error.prompt_unavailable = {target} asks for more sign-in details, but nobody can answer here.
 error.at_hop = At {hop}: {detail}
 error.server_closed = {target} closed the connection: “{message}”
+error.timed_out = {target} did not answer in time. The server may be offline or a firewall may be dropping the connection; some servers also block an address for a while after several failed sign-ins.
+error.refused = {target} refused the connection. Check the server name and port; no such service may be running there, or a firewall turns the connection away.
+error.host_not_found = The server {host} was not found. Check the name and the network connection.
+error.unreachable = {target} cannot be reached from this network. Check the network connection.
+error.not_connected = Not connected to {target}.
 
 # Status
 status.items.one = 1 item

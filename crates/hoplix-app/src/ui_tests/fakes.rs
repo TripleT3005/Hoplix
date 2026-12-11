@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use hoplix_core::{
     AGENT_MISSING, ANONYMOUS_USER, Authentication, BoxFuture, ConnectionOptions, ConnectionParams,
     Entry, EntryKind, Error, ErrorKind, FileSystem, FtpMode, HostKeyTrust, LocalFileSystem,
-    Properties, Protocol, Reader, Result, Route, TrustStore, Writer, encode_url_path,
+    Properties, Protocol, Reader, Reason, Result, Route, TrustStore, Writer, encode_url_path,
     ensure_passive_mode,
 };
 use tokio::sync::Semaphore;
@@ -383,6 +383,24 @@ pub fn connector(remote: PathBuf) -> Connector {
     })
 }
 
+// Servers named after a failure fail with the reason the real connection would report.
+fn unreachable(host: &str, port: u16) -> Option<Error> {
+    let reason = if host.starts_with("silent.") {
+        Reason::TimedOut
+    } else if host.starts_with("closed.") {
+        Reason::Refused
+    } else if host.starts_with("unknown.") {
+        Reason::HostNotFound
+    } else {
+        return None;
+    };
+    let error = Error::new(
+        ErrorKind::ConnectionFailed,
+        format!("{host}:{port}: {reason:?}"),
+    );
+    Some(error.at_address(host, port).because(reason))
+}
+
 fn connect(
     remote: &Path,
     params: &ConnectionParams,
@@ -439,6 +457,9 @@ fn connect(
     }
     if params.host.starts_with("offline.") {
         return Err(Error::new(ErrorKind::ConnectionFailed, params.host.clone()));
+    }
+    if let Some(error) = unreachable(&params.host, params.port) {
+        return Err(error);
     }
     connections()
         .lock()

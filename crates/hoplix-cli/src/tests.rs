@@ -579,6 +579,39 @@ fn hop_names_in_errors_are_shown_once_and_without_control_characters() {
 }
 
 #[test]
+fn failed_connections_name_the_reason_and_the_server() {
+    let late = Error::timed_out("files.example.test", 22);
+    assert_eq!(
+        describe(late),
+        "no answer from files.example.test:22 in time: the server may be offline or a firewall may drop the connection; some servers also block an address for a while after failed sign-ins"
+    );
+    let failed = |reason| {
+        Error::new(ErrorKind::ConnectionFailed, "files.example.test: os error")
+            .at_address("files.example.test", 2121)
+            .because(reason)
+    };
+    assert_eq!(
+        describe(failed(Reason::Refused)),
+        "files.example.test:2121 refused the connection: check the host name and port"
+    );
+    assert_eq!(
+        describe(failed(Reason::HostNotFound)),
+        "host not found: files.example.test"
+    );
+    assert_eq!(
+        describe(failed(Reason::Unreachable)),
+        "files.example.test:2121 cannot be reached from this network"
+    );
+    let proxied = failed(Reason::Refused).at_hop("socks5://proxy.example.test:1080");
+    assert_eq!(
+        describe(proxied),
+        "files.example.test:2121 refused the connection: check the host name and port (at socks5://proxy.example.test:1080)"
+    );
+    let hostile = Error::timed_out("h\u{202e}ost.example.test", 22);
+    assert_no_raw_controls(&describe(hostile));
+}
+
+#[test]
 fn host_key_notices_show_the_hop_without_control_characters() {
     let (_, notice) = next_trust(
         unknown(JUMP, Some(HOSTILE_HOP)),

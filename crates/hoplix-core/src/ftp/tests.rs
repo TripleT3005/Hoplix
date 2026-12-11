@@ -1,5 +1,7 @@
 use super::*;
-use crate::test_support::test_password;
+use crate::Reason;
+use crate::connection::HostAddress;
+use crate::test_support::{closed_port, silent_listener, test_password};
 use std::sync::atomic::{AtomicBool, Ordering};
 use suppaftp::types::Response;
 
@@ -1789,4 +1791,65 @@ async fn stalled_downloads_fail_while_slow_ones_go_on() {
     let error = Error::from_io(&error, STALLED_FILE);
     assert_eq!(error.kind(), ErrorKind::ConnectionFailed, "{error}");
     file_system.close().await;
+}
+
+// Failed connections
+
+const SHORT: Option<Duration> = Some(Duration::from_millis(300));
+
+// Windows only gives up on a refused connection after about two seconds.
+async fn failed_connect(port: u16, proxy: Option<&Proxy>, timeout: Option<Duration>) -> Error {
+    let params = ConnectionParams {
+        protocol: Protocol::Ftp,
+        host: "127.0.0.1".to_string(),
+        port,
+        username: "test".to_string(),
+        authentication: Authentication::Password(test_password()),
+    };
+    let options = ConnectionOptions {
+        connect_timeout: timeout,
+        ..ConnectionOptions::default()
+    };
+    let certificates = std::env::temp_dir().join("hoplix-mock-certificates");
+    let attempt = FtpFileSystem::connect_via_with(&params, proxy, &options, &certificates, None);
+    match tokio::time::timeout(Duration::from_secs(30), attempt)
+        .await
+        .expect("the connection attempt did not end")
+    {
+        Ok(_) => panic!("connected to port {port}"),
+        Err(error) => error,
+    }
+}
+
+#[tokio::test]
+async fn refused_connections_name_the_address() {
+    let port = closed_port();
+    let error = failed_connect(port, None, None).await;
+    assert_eq!(error.kind(), ErrorKind::ConnectionFailed);
+    assert_eq!(error.reason(), Some(Reason::Refused), "{error}");
+    assert_eq!(error.address(), Some(&HostAddress::new("127.0.0.1", port)));
+}
+
+#[tokio::test]
+async fn servers_that_never_greet_time_out_with_their_address() {
+    let (_listener, port) = silent_listener();
+    let error = failed_connect(port, None, SHORT).await;
+    assert_eq!(error.reason(), Some(Reason::TimedOut), "{error}");
+    assert_eq!(error.address(), Some(&HostAddress::new("127.0.0.1", port)));
+    assert_eq!(error.hop(), None);
+}
+
+#[tokio::test]
+async fn timeouts_through_a_silent_proxy_name_the_proxy() {
+    let (_listener, port) = silent_listener();
+    let proxy = Proxy {
+        kind: crate::ProxyKind::Socks5,
+        host: "127.0.0.1".to_string(),
+        port,
+        credentials: None,
+    };
+    let error = failed_connect(21, Some(&proxy), SHORT).await;
+    assert_eq!(error.reason(), Some(Reason::TimedOut), "{error}");
+    assert_eq!(error.address(), Some(&HostAddress::new("127.0.0.1", 21)));
+    assert_eq!(error.hop(), Some(proxy.label().as_str()));
 }

@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use hoplix_core::key_value::{self, Section};
 use hoplix_core::{
-    BoxFuture, Entry, Error, ErrorKind, FileSystem, Reader, Result, Writer, write_atomically,
+    BoxFuture, Entry, Error, ErrorKind, FileSystem, Reader, Reason, Result, Writer,
+    write_atomically,
 };
 
 use crate::preview::{
@@ -191,7 +192,7 @@ impl Offline {
     }
 
     fn error(&self) -> Error {
-        Error::new(ErrorKind::ConnectionFailed, self.name.clone())
+        Error::new(ErrorKind::ConnectionFailed, self.name.clone()).because(Reason::NotConnected)
     }
 }
 
@@ -390,6 +391,11 @@ mod tests {
         assert_eq!(offline.label().as_deref(), Some("Server"));
         let error = offline.list("/").await.expect_err("listing worked");
         assert_eq!(error.kind(), ErrorKind::ConnectionFailed);
+        assert_eq!(error.reason(), Some(Reason::NotConnected));
+        assert_eq!(
+            crate::ui::error_text(&crate::i18n::load("en"), &error),
+            "Not connected to Server."
+        );
         assert_eq!(offline.join("/a/", "b"), "/a/b");
     }
 }

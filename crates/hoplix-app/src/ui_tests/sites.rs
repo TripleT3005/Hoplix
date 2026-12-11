@@ -210,6 +210,39 @@ fn the_connect_form_can_be_saved_as_a_site() {
 // Sessions
 
 #[test]
+fn restored_site_tabs_show_why_the_reconnect_failed() {
+    let saved = Site {
+        host: "silent.files.test".to_string(),
+        auth: hoplix_core::SiteAuth::Agent,
+        ..site("Web", "")
+    };
+    let id = saved.id.clone();
+    let mut harness = Harness::start("session-failure", Layout::Modern, move |root| {
+        let mut list = SiteList::default();
+        list.upsert(saved);
+        list.save(&root.config()).expect("saving the sites failed");
+        Session {
+            window: None,
+            focused_pane: 0,
+            preview: None,
+            tabs: vec![SavedTab {
+                pane: 0,
+                origin: TabOrigin::Site(id),
+                path: "/srv".to_string(),
+                active: true,
+            }],
+        }
+        .save(&root.config())
+        .expect("saving the session failed");
+    });
+    assert_eq!(harness.tab().state, LoadState::Disconnected);
+    harness.click_nth("Connect", 1);
+    assert_eq!(harness.app.page, Page::Connect);
+    assert!(harness.contains("silent.files.test:22 did not answer in time."));
+    assert_eq!(harness.tab().state, LoadState::Disconnected);
+}
+
+#[test]
 fn restored_site_tabs_reconnect_in_place() {
     let saved = site("Web", "");
     let id = saved.id.clone();
