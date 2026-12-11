@@ -94,6 +94,11 @@ error.prompt_cancelled = Die Anmeldung bei {target} wurde abgebrochen.
 error.prompt_unavailable = {target} fragt nach weiteren Anmeldedaten, aber hier kann niemand antworten.
 error.at_hop = Bei {hop}: {detail}
 error.server_closed = {target} hat die Verbindung beendet: „{message}“
+error.timed_out = {target} hat nicht rechtzeitig geantwortet. Vielleicht ist der Server offline oder eine Firewall verwirft die Verbindung; manche Server sperren eine Adresse auch eine Zeit lang nach mehreren fehlgeschlagenen Anmeldungen.
+error.refused = {target} hat die Verbindung abgelehnt. Prüfe Servername und Port; vielleicht läuft dort kein solcher Dienst oder eine Firewall weist die Verbindung ab.
+error.host_not_found = Der Server {host} wurde nicht gefunden. Prüfe den Namen und die Netzwerkverbindung.
+error.unreachable = {target} ist aus diesem Netzwerk nicht erreichbar. Prüfe die Netzwerkverbindung.
+error.not_connected = Nicht mit {target} verbunden.
 
 # Status
 status.items.one = 1 Eintrag

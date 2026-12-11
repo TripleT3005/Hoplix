@@ -13,7 +13,7 @@ mod watching;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use hoplix_core::{ErrorKind, FileSystem, PROMPT_UNAVAILABLE, SERVER_CLOSED, shown_name};
+use hoplix_core::{ErrorKind, FileSystem, PROMPT_UNAVAILABLE, Reason, SERVER_CLOSED, shown_name};
 
 use crate::arguments::{Command, Invocation, USAGE};
 use crate::connection::open;
@@ -165,6 +165,9 @@ fn describe(error: hoplix_core::Error) -> String {
 }
 
 fn describe_kind(error: &hoplix_core::Error) -> String {
+    if let Some(text) = describe_reason(error) {
+        return text;
+    }
     let detail = shown_name(error.detail());
     match error.kind() {
         ErrorKind::NotFound => format!("not found: {detail}"),
@@ -207,6 +210,25 @@ fn describe_kind(error: &hoplix_core::Error) -> String {
         ErrorKind::Unsupported => format!("not supported here: {detail}"),
         ErrorKind::Other => detail.to_string(),
     }
+}
+
+fn describe_reason(error: &hoplix_core::Error) -> Option<String> {
+    let reason = error.reason()?;
+    let address = error.address();
+    let target = address.map_or_else(|| error.detail().to_string(), ToString::to_string);
+    let target = shown_name(&target);
+    Some(match reason {
+        Reason::TimedOut => format!(
+            "no answer from {target} in time: the server may be offline or a firewall may drop the connection; some servers also block an address for a while after failed sign-ins"
+        ),
+        Reason::Refused => format!("{target} refused the connection: check the host name and port"),
+        Reason::HostNotFound => format!(
+            "host not found: {}",
+            shown_name(address.map_or(error.detail(), |address| &address.host))
+        ),
+        Reason::Unreachable => format!("{target} cannot be reached from this network"),
+        Reason::NotConnected => format!("not connected to {target}"),
+    })
 }
 
 // Platform

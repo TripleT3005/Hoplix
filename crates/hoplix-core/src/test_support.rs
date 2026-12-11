@@ -37,6 +37,20 @@ pub fn temporary_directory(area: &str, name: &str) -> PathBuf {
     directory
 }
 
+// Connections
+
+pub fn closed_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binding failed");
+    listener.local_addr().expect("no address").port()
+}
+
+// The system completes the TCP handshake for the backlog, but nothing ever answers.
+pub fn silent_listener() -> (std::net::TcpListener, u16) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binding failed");
+    let port = listener.local_addr().expect("no address").port();
+    (listener, port)
+}
+
 // Links
 
 #[cfg(unix)]

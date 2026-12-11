@@ -37,6 +37,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Importing sites while the site list could not be saved, for example because `sites.conf` could not be read at startup or was locked by another program, reported the sites as imported, although they were gone after a restart, and saved their passwords for sites that no longer existed. The message now says why the list was not saved, and the passwords are not saved.
 - If `bookmarks.conf` could not be read at startup, bookmarking or editing the bookmarks of a local folder replaced the file with only the new bookmarks. Like the other lists, the file now stays untouched until the next start, and Hoplix says so.
 - WebDAV: a file opened as a folder on an Apache server from version 2.4.72 showed *The path does not exist* instead of *This is not a folder*, because Apache answers this request differently since that version.
+- A failed connection only showed the server name, such as *The connection failed: example.com*, also when connecting a tab restored after a restart. The message now names the server with its port and the cause: no answer in time, with the hint that a firewall or a server that blocks an address after failed sign-ins can be the reason, a refused connection, an unknown server name or no route through the network. Behind a jump host or proxy, it also says where the connection failed. `hoplix-cli` reports the same.
 
 #### Security
 
@@ -80,6 +81,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 - Ein Import von Servern, während die Serverliste nicht gespeichert werden konnte, etwa weil `sites.conf` beim Start nicht lesbar war oder von einem anderen Programm gesperrt war, meldete die Server als importiert, obwohl sie nach einem Neustart fehlten, und speicherte ihre Passwörter für Server, die es dann nicht mehr gab. Die Meldung sagt jetzt, warum die Liste nicht gespeichert wurde, und die Passwörter werden nicht gespeichert.
 - Konnte `bookmarks.conf` beim Start nicht gelesen werden, ersetzte ein neues oder bearbeitetes Lesezeichen eines lokalen Ordners die Datei durch die neuen Lesezeichen. Wie die anderen Listen bleibt die Datei jetzt bis zum nächsten Start unverändert, und Hoplix weist darauf hin.
 - WebDAV: Eine als Ordner geöffnete Datei auf einem Apache-Server ab Version 2.4.72 zeigte *Der Pfad existiert nicht* statt *Das ist kein Ordner*, weil Apache diese Anfrage seit dieser Version anders beantwortet.
+- Eine fehlgeschlagene Verbindung zeigte nur den Servernamen, etwa *Die Verbindung ist fehlgeschlagen: example.com*, auch beim Verbinden eines nach einem Neustart wiederhergestellten Tabs. Die Meldung nennt jetzt den Server mit Port und den Grund: keine rechtzeitige Antwort, mit dem Hinweis, dass eine Firewall oder ein Server, der eine Adresse nach fehlgeschlagenen Anmeldungen sperrt, die Ursache sein kann, eine abgelehnte Verbindung, ein unbekannter Servername oder kein Weg durch das Netzwerk. Hinter einem Jump-Host oder Proxy sagt sie auch, wo die Verbindung scheiterte. `hoplix-cli` meldet dasselbe.
 
 #### Sicherheit
 

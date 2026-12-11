@@ -57,7 +57,7 @@ pub use connection::{
 };
 pub use encoding::{decode_windows_1252, encode_windows_1252};
 pub use entry::{Entry, EntryKind, SortKey, SortOrder, compare_names, sort_entries};
-pub use error::{Error, ErrorKind, Result};
+pub use error::{Error, ErrorKind, Reason, Result};
 pub use file_system::{
     BoxFuture, FileSystem, Reader, WINDOWS_RESERVED_NAMES, Writer, can_resume, copy_file,
     create_directory_all, fallback_name, invalid_name, is_safe_local_name, is_safe_name,

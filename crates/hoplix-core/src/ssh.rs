@@ -150,6 +150,12 @@ struct NextHop<'a> {
     password: Option<&'a str>,
 }
 
+struct KeyTrust<'a> {
+    known_hosts: &'a Path,
+    trusted: Vec<HostKeyTrust>,
+    approver: Option<HostKeyApprover>,
+}
+
 struct PausingPrompter {
     inner: SharedPrompter,
     deadline: Arc<Mutex<Instant>>,
@@ -307,16 +313,13 @@ impl SshTarget {
         prompter: Option<SharedPrompter>,
         approver: Option<HostKeyApprover>,
     ) -> Result<(Self, SshLink)> {
-        let (link, accepted_keys) = establish(
-            params,
-            route,
-            options,
+        let keys = KeyTrust {
             known_hosts,
-            trusted.to_vec(),
-            prompter.clone(),
+            trusted: trusted.to_vec(),
             approver,
-        )
-        .await?;
+        };
+        let (link, accepted_keys) =
+            establish(params, route, options, keys, prompter.clone()).await?;
         let target = Self {
             params: params.clone(),
             route: route.clone(),
@@ -329,14 +332,17 @@ impl SshTarget {
     }
 
     pub async fn reconnect(&self) -> Result<SshLink> {
+        let keys = KeyTrust {
+            known_hosts: &self.known_hosts,
+            trusted: self.accepted_keys.clone(),
+            approver: None,
+        };
         establish(
             &self.params,
             &self.route,
             &self.options,
-            &self.known_hosts,
-            self.accepted_keys.clone(),
+            keys,
             self.prompter.clone(),
-            None,
         )
         .await
         .map(|(link, _)| link)
@@ -393,10 +399,8 @@ async fn establish(
     params: &ConnectionParams,
     route: &Route,
     options: &ConnectionOptions,
-    known_hosts: &Path,
-    trusted: Vec<HostKeyTrust>,
+    keys: KeyTrust<'_>,
     prompter: Option<SharedPrompter>,
-    approver: Option<HostKeyApprover>,
 ) -> Result<(SshLink, Vec<HostKeyTrust>)> {
     let deadline = Arc::new(Mutex::new(
         Instant::now() + options.timeout_or(DEFAULT_CONNECT_TIMEOUT),
@@ -407,14 +411,14 @@ async fn establish(
             deadline: Arc::clone(&deadline),
         }) as SharedPrompter
     });
+    let waiting: Slot<Error> = Arc::new(Mutex::new(None));
     let mut work = std::pin::pin!(open_connection(
         params,
         route,
         options,
-        known_hosts,
-        trusted,
+        keys,
         prompter.as_ref(),
-        approver
+        &waiting
     ));
     loop {
         let until = deadline
@@ -426,7 +430,8 @@ async fn establish(
             () = tokio::time::sleep_until(until) => {
                 let expired = deadline.lock().map_or(true, |deadline| *deadline <= Instant::now());
                 if expired {
-                    return Err(Error::new(ErrorKind::ConnectionFailed, params.host.clone()));
+                    let late = waiting.lock().ok().and_then(|mut slot| slot.take());
+                    return Err(late.unwrap_or_else(|| Error::timed_out(&params.host, params.port)));
                 }
             }
         }
@@ -480,19 +485,22 @@ async fn open_connection(
     params: &ConnectionParams,
     route: &Route,
     options: &ConnectionOptions,
-    known_hosts: &Path,
-    trusted: Vec<HostKeyTrust>,
+    keys: KeyTrust<'_>,
     prompter: Option<&SharedPrompter>,
-    approver: Option<HostKeyApprover>,
+    waiting: &Slot<Error>,
 ) -> Result<(SshLink, Vec<HostKeyTrust>)> {
     let mut accepted_keys = Vec::new();
     let mut jumps: Vec<Handle<HostKeyCheck>> = Vec::new();
     let mut target = None;
     let mut farewells: Vec<Farewell> = Vec::new();
     for hop in hops(params, route) {
-        let config = hop_config(&hop, options, known_hosts);
+        let proxy = route.proxy.as_ref().filter(|_| jumps.is_empty());
+        if let Ok(mut slot) = waiting.lock() {
+            *slot = Some(at_hop(proxy::timed_out(proxy, hop.host, hop.port), &hop));
+        }
+        let config = hop_config(&hop, options, keys.known_hosts);
         let (check, rejection, accepted) =
-            host_key_check(&hop, known_hosts, &trusted, approver.clone());
+            host_key_check(&hop, keys.known_hosts, &keys.trusted, keys.approver.clone());
         farewells.push(Farewell {
             label: hop.label.clone(),
             is_target: hop.is_target,
@@ -846,7 +854,8 @@ pub(crate) fn connection_error(host: &str, error: &russh::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{JumpHost, Protocol};
+    use crate::test_support::{closed_port, silent_listener};
+    use crate::{JumpHost, Protocol, Reason};
 
     const SHARED_KEY: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
@@ -1554,6 +1563,85 @@ mod tests {
             clean_farewell(&"x".repeat(400)).map(|text| text.len()),
             Some(300)
         );
+    }
+
+    // Failed connections
+
+    const SHORT: Option<Duration> = Some(Duration::from_millis(300));
+
+    fn local_target(port: u16) -> ConnectionParams {
+        ConnectionParams {
+            protocol: Protocol::Sftp,
+            host: TARGET.to_string(),
+            port,
+            username: "demo".to_string(),
+            authentication: Authentication::Agent,
+        }
+    }
+
+    // Windows only gives up on a refused connection after about two seconds.
+    async fn failed_connect(
+        params: &ConnectionParams,
+        route: &Route,
+        timeout: Option<Duration>,
+        name: &str,
+    ) -> Error {
+        let options = ConnectionOptions {
+            connect_timeout: timeout,
+            ..ConnectionOptions::default()
+        };
+        let known_hosts = known_hosts(name);
+        let attempt = SshTarget::connect(params, route, &options, &known_hosts, &[], None, None);
+        let Err(error) = tokio::time::timeout(Duration::from_secs(30), attempt)
+            .await
+            .expect("the connection attempt did not end")
+        else {
+            panic!("connected to {name}");
+        };
+        error
+    }
+
+    #[tokio::test]
+    async fn refused_connections_name_the_target_address() {
+        let port = closed_port();
+        let error = failed_connect(&local_target(port), &Route::default(), None, "refused").await;
+        assert_eq!(error.reason(), Some(Reason::Refused), "{error}");
+        assert_eq!(error.address(), Some(&HostAddress::new(TARGET, port)));
+        assert_eq!(error.hop(), None);
+    }
+
+    #[tokio::test]
+    async fn silent_servers_time_out_with_their_address() {
+        let (_listener, port) = silent_listener();
+        let error = failed_connect(&local_target(port), &Route::default(), SHORT, "silent").await;
+        assert_eq!(error.kind(), ErrorKind::ConnectionFailed);
+        assert_eq!(error.reason(), Some(Reason::TimedOut), "{error}");
+        assert_eq!(error.address(), Some(&HostAddress::new(TARGET, port)));
+        assert_eq!(error.hop(), None);
+    }
+
+    #[tokio::test]
+    async fn a_silent_jump_host_is_named_as_the_hop_that_timed_out() {
+        let (_listener, port) = silent_listener();
+        let jump = JumpHost {
+            host: TARGET.to_string(),
+            port,
+            username: "hop".to_string(),
+            authentication: Authentication::Agent,
+        };
+        let route = Route {
+            proxy: None,
+            jump_hosts: vec![jump.clone()],
+            relay: None,
+        };
+        let target = ConnectionParams {
+            host: "files.example.test".to_string(),
+            ..local_target(22)
+        };
+        let error = failed_connect(&target, &route, SHORT, "silent-jump").await;
+        assert_eq!(error.reason(), Some(Reason::TimedOut), "{error}");
+        assert_eq!(error.address(), Some(&HostAddress::new(TARGET, port)));
+        assert_eq!(error.hop(), Some(jump.label().as_str()));
     }
 
     // Methods

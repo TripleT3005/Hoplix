@@ -94,6 +94,16 @@ impl HostAddress {
     }
 }
 
+impl fmt::Display for HostAddress {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.host.contains(':') {
+            write!(formatter, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(formatter, "{}:{}", self.host, self.port)
+        }
+    }
+}
+
 pub type HostKeyApprover = Arc<dyn Fn(&Error) -> Option<HostKeyTrust> + Send + Sync>;
 
 impl HostKeyTrust {
@@ -297,6 +307,15 @@ mod tests {
             username: "demo".to_string(),
             authentication,
         }
+    }
+
+    #[test]
+    fn addresses_show_the_port_and_bracket_ipv6() {
+        assert_eq!(
+            HostAddress::new("files.test", 22).to_string(),
+            "files.test:22"
+        );
+        assert_eq!(HostAddress::new("::1", 2222).to_string(), "[::1]:2222");
     }
 
     #[test]

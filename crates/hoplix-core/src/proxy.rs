@@ -1,5 +1,6 @@
 use std::fmt;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::io;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use data_encoding::BASE64;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -75,9 +76,9 @@ impl Proxy {
     }
 
     pub async fn connect(&self, host: &str, port: u16) -> Result<TcpStream> {
-        let mut stream = TcpStream::connect((self.host.as_str(), self.port))
+        let mut stream = connect_direct(&self.host, self.port)
             .await
-            .map_err(|error| self.error(ErrorKind::ConnectionFailed, &error.to_string()))?;
+            .map_err(|error| self.not_reached(error))?;
         let _ = stream.set_nodelay(true);
         match self.kind {
             ProxyKind::Socks5 => {
@@ -94,15 +95,43 @@ impl Proxy {
     fn error(&self, kind: ErrorKind, detail: &str) -> Error {
         Error::new(kind, format!("proxy {}: {detail}", self.label())).at_hop(self.label())
     }
+
+    fn not_reached(&self, error: Error) -> Error {
+        let detail = format!("proxy {}: {}", self.label(), error.detail());
+        error.with_detail(detail).at_hop(self.label())
+    }
+}
+
+// Through a proxy the time may also run out at the proxy, so the message names it.
+pub(crate) fn timed_out(proxy: Option<&Proxy>, host: &str, port: u16) -> Error {
+    let error = Error::timed_out(host, port);
+    match proxy {
+        Some(proxy) => error.at_hop(proxy.label()),
+        None => error,
+    }
 }
 
 pub(crate) async fn open_tcp(proxy: Option<&Proxy>, host: &str, port: u16) -> Result<TcpStream> {
     match proxy {
         Some(proxy) => proxy.connect(host, port).await,
-        None => TcpStream::connect((host, port))
-            .await
-            .map_err(|error| Error::new(ErrorKind::ConnectionFailed, format!("{host}: {error}"))),
+        None => connect_direct(host, port).await,
     }
+}
+
+// The name is resolved on its own, so that an unknown host can be told apart from a server
+// that does not answer.
+async fn connect_direct(host: &str, port: u16) -> Result<TcpStream> {
+    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|error| Error::from_lookup(&error, host, port))?
+        .collect();
+    if addresses.is_empty() {
+        let error = io::Error::new(io::ErrorKind::NotFound, "no address");
+        return Err(Error::from_lookup(&error, host, port));
+    }
+    TcpStream::connect(addresses.as_slice())
+        .await
+        .map_err(|error| Error::from_connect(&error, host, port))
 }
 
 impl fmt::Debug for ProxyCredentials {
@@ -365,7 +394,9 @@ fn protocol_error(detail: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::test_password;
+    use crate::Reason;
+    use crate::connection::HostAddress;
+    use crate::test_support::{closed_port, test_password};
     use tokio::io::{DuplexStream, duplex};
 
     fn credentials() -> ProxyCredentials {
@@ -655,5 +686,69 @@ mod tests {
         let (mut client, _server) = duplex(4096);
         let injected = http_connect_handshake(&mut client, "host\r\nX: y", 22, None).await;
         assert!(injected.is_err());
+    }
+
+    // Connection failures
+
+    #[tokio::test]
+    async fn refused_connections_name_the_address() {
+        let port = closed_port();
+        let error = open_tcp(None, "127.0.0.1", port)
+            .await
+            .expect_err("connected to a closed port");
+        assert_eq!(error.kind(), ErrorKind::ConnectionFailed);
+        assert_eq!(error.reason(), Some(Reason::Refused), "{error}");
+        assert_eq!(error.address(), Some(&HostAddress::new("127.0.0.1", port)));
+        assert_eq!(error.hop(), None);
+    }
+
+    // A name with a NUL byte fails before any name server is asked.
+    #[tokio::test]
+    async fn names_that_cannot_be_resolved_are_reported_as_unknown_hosts() {
+        let error = open_tcp(None, "files\0.test", 22)
+            .await
+            .expect_err("resolved an impossible name");
+        assert_eq!(error.reason(), Some(Reason::HostNotFound), "{error}");
+        assert_eq!(error.address(), Some(&HostAddress::new("files\0.test", 22)));
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_proxy_is_named_as_the_hop() {
+        let port = closed_port();
+        let proxy = Proxy {
+            kind: ProxyKind::Socks5,
+            host: "127.0.0.1".to_string(),
+            port,
+            credentials: None,
+        };
+        let error = open_tcp(Some(&proxy), "files.test", 22)
+            .await
+            .expect_err("connected through a closed proxy");
+        assert_eq!(error.reason(), Some(Reason::Refused), "{error}");
+        assert_eq!(error.address(), Some(&HostAddress::new("127.0.0.1", port)));
+        assert_eq!(error.hop(), Some(proxy.label().as_str()));
+        assert!(
+            error
+                .detail()
+                .starts_with(&format!("proxy {}: ", proxy.label())),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn timeouts_through_a_proxy_name_it() {
+        let direct = timed_out(None, "files.test", 21);
+        assert_eq!(direct.reason(), Some(Reason::TimedOut));
+        assert_eq!(direct.address(), Some(&HostAddress::new("files.test", 21)));
+        assert_eq!(direct.hop(), None);
+        let proxy = Proxy {
+            kind: ProxyKind::Http,
+            host: "proxy.test".to_string(),
+            port: 8080,
+            credentials: None,
+        };
+        let proxied = timed_out(Some(&proxy), "files.test", 21);
+        assert_eq!(proxied.address(), direct.address());
+        assert_eq!(proxied.hop(), Some("http://proxy.test:8080"));
     }
 }

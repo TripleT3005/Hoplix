@@ -25,7 +25,7 @@ use crate::connection::{Authentication, ConnectionParams, HostKeyTrust, Protocol
 use crate::file_system::{Reader, Writer, differs_only_in_case};
 use crate::options::{ConnectionOptions, DEFAULT_CONNECT_TIMEOUT, FileNameEncoding, FtpMode};
 use crate::posix_path;
-use crate::proxy::Proxy;
+use crate::proxy::{self, Proxy};
 use crate::{
     BoxFuture, Entry, EntryKind, Error, ErrorKind, FileSystem, HashAlgorithm, Properties, Result,
     certificates, date_time, decode_windows_1252, encode_windows_1252, mode_text, parse_mode,
@@ -262,7 +262,9 @@ impl Session {
     async fn open(&self) -> Result<(Client, Capabilities)> {
         tokio::time::timeout(self.timeout(), self.establish())
             .await
-            .map_err(|_| Error::new(ErrorKind::ConnectionFailed, self.params.host.clone()))?
+            .map_err(|_| {
+                proxy::timed_out(self.proxy.as_ref(), &self.params.host, self.params.port)
+            })?
     }
 
     async fn establish(&self) -> Result<(Client, Capabilities)> {
@@ -282,34 +284,7 @@ impl Session {
                 ));
             }
         };
-        if let Some(proxy) = &self.proxy {
-            return self
-                .finish(self.connect_proxied(proxy).await?, &password)
-                .await;
-        }
-        let address = (params.host.as_str(), params.port);
-        let connected = match (params.protocol, &self.tls) {
-            (Protocol::FtpsImplicit, Some(config)) => {
-                match Client::connect_secure_implicit(address, connector(config), &params.host)
-                    .await
-                {
-                    Ok(mut client) => protect_data(&mut client).await.map(|()| client),
-                    Err(error) => Err(error),
-                }
-            }
-            (Protocol::FtpsExplicit, Some(config)) => match Client::connect(address).await {
-                Ok(client) => client.into_secure(connector(config), &params.host).await,
-                Err(error) => Err(error),
-            },
-            _ => Client::connect(address).await,
-        };
-        let client = connected.map_err(|error| self.connect_error(&error))?;
-        self.finish(client, &password).await
-    }
-
-    async fn connect_proxied(&self, proxy: &Proxy) -> Result<Client> {
-        let params = &self.params;
-        let stream = proxy.connect(&params.host, params.port).await?;
+        let stream = proxy::open_tcp(self.proxy.as_ref(), &params.host, params.port).await?;
         let connected = match (params.protocol, &self.tls) {
             (Protocol::FtpsImplicit, Some(config)) => {
                 match Client::connect_secure_implicit_with_stream(
@@ -332,18 +307,11 @@ impl Session {
             _ => Client::connect_with_stream(stream).await,
         };
         let client = connected.map_err(|error| self.connect_error(&error))?;
-        let proxy = proxy.clone();
-        let host = params.host.clone();
-        Ok(client.passive_stream_builder(move |address| {
-            let proxy = proxy.clone();
-            let host = host.clone();
-            Box::pin(async move {
-                proxy
-                    .connect(&host, address.port())
-                    .await
-                    .map_err(|error| FtpError::ConnectionError(io::Error::other(error.to_string())))
-            })
-        }))
+        let client = match &self.proxy {
+            Some(proxy) => through_proxy(client, proxy, &params.host),
+            None => client,
+        };
+        self.finish(client, &password).await
     }
 
     async fn finish(&self, mut client: Client, password: &str) -> Result<(Client, Capabilities)> {
@@ -464,6 +432,21 @@ pub fn ensure_passive_mode(proxy: Option<&Proxy>, active: bool) -> Result<()> {
 
 fn connector(config: &Arc<ClientConfig>) -> AsyncRustlsConnector {
     AsyncRustlsConnector::from(TlsConnector::from(Arc::clone(config)))
+}
+
+fn through_proxy(client: Client, proxy: &Proxy, host: &str) -> Client {
+    let proxy = proxy.clone();
+    let host = host.to_string();
+    client.passive_stream_builder(move |address| {
+        let proxy = proxy.clone();
+        let host = host.clone();
+        Box::pin(async move {
+            proxy
+                .connect(&host, address.port())
+                .await
+                .map_err(|error| FtpError::ConnectionError(io::Error::other(error.to_string())))
+        })
+    })
 }
 
 fn capabilities<'a>(features: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> Capabilities {
