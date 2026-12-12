@@ -25,7 +25,7 @@ use std::fmt;
 
 use hoplix_core::{
     AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED, ANONYMOUS_USER, Error, ErrorKind, PROMPT_CANCELLED,
-    PROMPT_UNAVAILABLE, Reason, SERVER_CLOSED, shown_name,
+    PROMPT_UNAVAILABLE, Reason, SERVER_CLOSED, revealed_name, shown_name,
 };
 use iced::widget::{Space, button, column, container, responsive, row, stack, text};
 use iced::{Alignment, Element, Length};
@@ -452,6 +452,14 @@ pub fn warning<'a>(content: String) -> Element<'a, Message> {
         .width(Length::Fill)
         .style(theme::warning)
         .into()
+}
+
+pub fn hidden_characters_warning<'a>(
+    strings: &Strings,
+    value: &str,
+) -> Option<Element<'a, Message>> {
+    revealed_name(value)
+        .map(|name| warning(strings.format("operation.hidden_characters", &[("name", &name)])))
 }
 
 #[cfg(test)]

@@ -68,6 +68,7 @@ fn server_names_are_shown_without_control_and_bidi_characters() {
         Some(Dialog::Rename { name, .. }) if name == SPOOFED_FILE
     ));
     assert!(harness.has(&format!("Rename “{SPOOFED_SHOWN}”")));
+    assert!(harness.has(r"Contains invisible characters: invoice\u{202e}fdp.exe"));
     assert_shown_safely(&mut harness, "rename");
     harness.key(Named::Escape);
 
@@ -95,6 +96,8 @@ fn server_names_are_shown_without_control_and_bidi_characters() {
     let title = harness.app.title();
     assert!(title.contains(FOLDER_SHOWN), "{title}");
     assert_eq!(shown_name(&title), title);
+    assert!(harness.contains(r"Contains invisible characters: "));
+    assert!(harness.contains(r"photos\u{2067}gpj.scr"));
     assert_shown_safely(&mut harness, "folder");
 
     let id = harness.tab().id;
