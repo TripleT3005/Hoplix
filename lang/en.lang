@@ -200,6 +200,7 @@ certificate.text = The certificate of {host} is not signed by a trusted authorit
 # Operations
 dialog.cancel = Cancel
 operation.name = Name
+operation.hidden_characters = Contains invisible characters: {name}
 operation.new_folder = New folder
 operation.new_folder.title = New folder
 operation.new_folder.confirm = Create

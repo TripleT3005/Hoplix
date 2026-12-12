@@ -430,6 +430,24 @@ pub fn shown_name(name: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+// Editable fields must keep the real name and therefore show it as it is; this spells out the
+// characters such a field hides or reorders, for a warning next to it.
+pub fn revealed_name(name: &str) -> Option<String> {
+    let is_hidden = |character: char| character.is_control() || is_bidi_control(character);
+    if !name.chars().any(is_hidden) {
+        return None;
+    }
+    let mut revealed = String::with_capacity(name.len() + 16);
+    for character in name.chars() {
+        if is_hidden(character) {
+            revealed.extend(character.escape_unicode());
+        } else {
+            revealed.push(character);
+        }
+    }
+    Some(revealed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,6 +467,19 @@ mod tests {
         assert_eq!(shown_name("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
         assert_eq!(shown_name("\u{2066}x\u{200F}"), "x");
         assert_eq!(shown_name(&shown_name("a\u{1b}b")), r"a\u{1b}b");
+    }
+
+    #[test]
+    fn revealed_names_spell_out_hidden_characters() {
+        assert_eq!(revealed_name("Grüße 日本.txt"), None);
+        assert_eq!(
+            revealed_name("invoice\u{202E}fdp.exe").as_deref(),
+            Some(r"invoice\u{202e}fdp.exe")
+        );
+        assert_eq!(
+            revealed_name("a\u{1b}[31m\tb\u{2067}").as_deref(),
+            Some(r"a\u{1b}[31m\u{9}b\u{2067}")
+        );
     }
 
     #[tokio::test]

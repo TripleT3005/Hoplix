@@ -7,6 +7,7 @@ use iced::{Alignment, Background, Color, Element, Length};
 
 use crate::app::{Dialog, Hoplix, MasterMode, Message};
 use crate::edits::{Closing, EditMessage, EditState};
+use crate::i18n::Strings;
 use crate::prompts::{FIRST_INPUT_ID, PromptDialog, PromptMessage};
 use crate::site_exchange::{RECOMMENDED_PASSWORD_LENGTH, is_short_password};
 use crate::transfers::default_decision;
@@ -26,13 +27,13 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
     let (title, body, confirm, danger): (String, Element<'a, Message>, &str, bool) = match dialog {
         Dialog::NewFolder { name, .. } => (
             strings.get("operation.new_folder.title").to_string(),
-            name_input(strings.get("operation.name"), name, dialog.can_confirm()),
+            name_input(strings, name, dialog.can_confirm()),
             "operation.new_folder.confirm",
             false,
         ),
         Dialog::Rename { original, name, .. } => (
             strings.format("operation.rename.title", &[("name", &shown_name(original))]),
-            name_input(strings.get("operation.name"), name, dialog.can_confirm()),
+            name_input(strings, name, dialog.can_confirm()),
             "operation.rename.confirm",
             false,
         ),
@@ -116,7 +117,7 @@ pub fn view<'a>(app: &'a Hoplix, dialog: &'a Dialog) -> Element<'a, Message> {
                     &[("folder", &shown_name(parent))],
                 )
             },
-            name_input(strings.get("operation.name"), name, dialog.can_confirm()),
+            name_input(strings, name, dialog.can_confirm()),
             "operation.new_folder.confirm",
             false,
         ),
@@ -569,13 +570,16 @@ fn prompt_body<'a>(app: &'a Hoplix, prompt: &'a PromptDialog) -> Element<'a, Mes
     body.push(text(strings.get("prompt.hint")).size(13)).into()
 }
 
-fn name_input<'a>(placeholder: &'a str, value: &'a str, valid: bool) -> Element<'a, Message> {
-    text_input(placeholder, value)
+fn name_input<'a>(strings: &'a Strings, value: &'a str, valid: bool) -> Element<'a, Message> {
+    let input = text_input(strings.get("operation.name"), value)
         .id(INPUT_ID)
         .on_input(Message::DialogInput)
         .on_submit_maybe(valid.then_some(Message::DialogConfirmed))
-        .padding(8)
-        .into()
+        .padding(8);
+    match ui::hidden_characters_warning(strings, value) {
+        Some(warning) => column![input, warning].spacing(6).into(),
+        None => input.into(),
+    }
 }
 
 pub fn dialog_input_id() -> &'static str {

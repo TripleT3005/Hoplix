@@ -201,6 +201,7 @@ certificate.text = Das Zertifikat von {host} ist nicht von einer vertrauenswürd
 # Operations
 dialog.cancel = Abbrechen
 operation.name = Name
+operation.hidden_characters = Enthält unsichtbare Zeichen: {name}
 operation.new_folder = Neuer Ordner
 operation.new_folder.title = Neuer Ordner
 operation.new_folder.confirm = Anlegen

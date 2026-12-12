@@ -363,7 +363,11 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
     })
     .height(Length::Shrink);
 
-    let mut content = column![toolbar(app, tab), actions].spacing(6).padding(4);
+    let mut content = column![toolbar(app, tab)].spacing(6).padding(4);
+    if let Some(warning) = ui::hidden_characters_warning(strings, &tab.path_input) {
+        content = content.push(warning);
+    }
+    content = content.push(actions);
     if let LoadState::Failed(error) = &tab.state {
         content = content.push(ui::notice(ui::error_text(strings, error)));
     }
