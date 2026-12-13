@@ -1,3 +1,4 @@
+use hoplix_core::shown_name;
 use iced::widget::{
     Column, Space, button, column, container, mouse_area, row, rule, scrollable, text,
 };
@@ -67,7 +68,7 @@ fn header(app: &Hoplix) -> Element<'_, Message> {
     let entry = &subject.entry;
     header = header.push(
         container(
-            text(entry.name.as_str())
+            text(shown_name(&entry.name))
                 .size(14)
                 .wrapping(text::Wrapping::WordOrGlyph),
         )

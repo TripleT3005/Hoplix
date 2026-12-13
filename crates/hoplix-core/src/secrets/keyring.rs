@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::{Error, ErrorKind, Result};
@@ -12,10 +13,21 @@ const UNAVAILABLE: &str = "the keyring is turned off";
 
 type Memory = Arc<Mutex<MemoryStore>>;
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct MemoryStore {
     secrets: HashMap<String, String>,
     unavailable: bool,
+}
+
+// A failed assert_eq! on a Keyring prints it, so the saved secrets must not appear here.
+impl fmt::Debug for MemoryStore {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MemoryStore")
+            .field("secrets", &self.secrets.len())
+            .field("unavailable", &self.unavailable)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -109,7 +121,7 @@ fn available(memory: &Memory) -> Result<MutexGuard<'_, MemoryStore>> {
     }
 }
 
-fn storage_error(detail: impl std::fmt::Display) -> Error {
+fn storage_error(detail: impl fmt::Display) -> Error {
     Error::new(ErrorKind::SecretStorage, detail.to_string())
 }
 
@@ -336,6 +348,7 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_password;
 
     #[test]
     fn the_default_service_is_hoplix() {
@@ -347,26 +360,51 @@ mod tests {
     async fn memory_keyrings_stay_apart_from_the_system() {
         let keyring = Keyring::in_memory();
         let copy = keyring.clone();
+        let secret = test_password();
         assert_ne!(keyring, Keyring::in_memory());
         assert_ne!(keyring, Keyring::default());
         assert_eq!(keyring, copy);
-        keyring.set("site/a", "alpha").await.expect("saving failed");
-        assert_eq!(
-            copy.get("site/a").await.expect("reading failed").as_deref(),
-            Some("alpha")
+        keyring.set("site/a", &secret).await.expect("saving failed");
+        assert!(
+            copy.get("site/a").await.expect("reading failed") == Some(secret),
+            "the copy does not share the secret"
         );
         copy.delete("site/a").await.expect("deleting failed");
-        assert_eq!(keyring.get("site/a").await.expect("reading failed"), None);
+        assert!(
+            keyring
+                .get("site/a")
+                .await
+                .expect("reading failed")
+                .is_none(),
+            "the secret is still there after deleting it from the copy"
+        );
+    }
+
+    #[tokio::test]
+    async fn debug_output_leaves_out_saved_secrets() {
+        let keyring = Keyring::in_memory();
+        let secret = test_password();
+        keyring.set("site/a", &secret).await.expect("saving failed");
+        let output = format!("{keyring:?}");
+        assert!(
+            !output.contains(&secret),
+            "the debug output contains the saved secret"
+        );
+        assert!(
+            output.contains("secrets: 1"),
+            "the debug output does not count the saved secrets"
+        );
     }
 
     #[tokio::test]
     async fn memory_keyrings_can_be_turned_off() {
         let keyring = Keyring::in_memory();
-        keyring.set("site/a", "alpha").await.expect("saving failed");
+        let secret = test_password();
+        keyring.set("site/a", &secret).await.expect("saving failed");
         keyring.set_available(false);
         for error in [
             keyring.get("site/a").await.map(|_| ()),
-            keyring.set("site/b", "beta").await,
+            keyring.set("site/b", &test_password()).await,
             keyring.delete("site/a").await,
         ] {
             assert_eq!(
@@ -375,15 +413,18 @@ mod tests {
             );
         }
         keyring.set_available(true);
-        assert_eq!(
+        assert!(
+            keyring.get("site/a").await.expect("reading failed") == Some(secret),
+            "the secret is gone after turning the keyring back on"
+        );
+        assert!(
             keyring
-                .get("site/a")
+                .get("site/b")
                 .await
                 .expect("reading failed")
-                .as_deref(),
-            Some("alpha")
+                .is_none(),
+            "a secret was saved while the keyring was off"
         );
-        assert_eq!(keyring.get("site/b").await.expect("reading failed"), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -391,19 +432,29 @@ mod tests {
     async fn secrets_round_trip_through_the_system_keyring() {
         let keyring = Keyring::with_service(&format!("Hoplix-test-{}", std::process::id()));
         let name = "site/roundtrip";
+        let replacement = format!("{} äö", test_password());
         keyring.delete(name).await.expect("cleaning up failed");
-        assert_eq!(keyring.get(name).await.expect("reading failed"), None);
-        keyring.set(name, "pässwörd").await.expect("saving failed");
+        assert!(
+            keyring.get(name).await.expect("reading failed").is_none(),
+            "an old secret is left over"
+        );
         keyring
-            .set(name, "pässwörd 2")
+            .set(name, &format!("{}äö", test_password()))
+            .await
+            .expect("saving failed");
+        keyring
+            .set(name, &replacement)
             .await
             .expect("replacing failed");
-        assert_eq!(
-            keyring.get(name).await.expect("reading failed").as_deref(),
-            Some("pässwörd 2")
+        assert!(
+            keyring.get(name).await.expect("reading failed") == Some(replacement),
+            "the replaced secret differs"
         );
         keyring.delete(name).await.expect("deleting failed");
         keyring.delete(name).await.expect("deleting twice failed");
-        assert_eq!(keyring.get(name).await.expect("reading failed"), None);
+        assert!(
+            keyring.get(name).await.expect("reading failed").is_none(),
+            "the secret is still there after deleting it"
+        );
     }
 }

@@ -211,7 +211,14 @@ fn sorting_toggles_the_order() {
 fn dialogs_open_for_the_selection_and_validate_names() {
     let mut app = app_with_layout(Layout::Modern);
     app.panes[0].tabs[0].entries = vec![entry("docs", EntryKind::Directory), file("a.txt")];
+    let _ = app.update(Message::Tab(1, TabMessage::Select(0)));
+    let _ = app.update(Message::Tab(1, TabMessage::Delete));
+    assert_eq!(app.dialog, None, "the tab has not listed a folder yet");
 
+    let tab = &mut app.panes[0].tabs[0];
+    tab.path = "/data".to_string();
+    tab.state = LoadState::Ready;
+    tab.clear_selection();
     let _ = app.update(Message::Tab(1, TabMessage::Rename));
     assert_eq!(app.dialog, None);
 
@@ -221,6 +228,7 @@ fn dialogs_open_for_the_selection_and_validate_names() {
         app.dialog,
         Some(Dialog::Delete {
             tab: 1,
+            directory: "/data".to_string(),
             names: vec!["docs".to_string()],
             is_directory: true
         })

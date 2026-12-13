@@ -167,7 +167,10 @@ fn saved_passwords_connect_directly() {
     assert_eq!(harness.app.page, Page::Browser);
     let id = stored(&harness)[0].id.clone();
     assert!(stored(&harness)[0].save_secrets);
-    assert_eq!(harness.keyring_secret(&id).as_deref(), Some(password()));
+    assert!(
+        harness.keyring_secret(&id).as_deref() == Some(password()),
+        "the keyring did not get the password"
+    );
 
     harness.click("Sites");
     harness.double_click("Web");
@@ -179,7 +182,10 @@ fn saved_passwords_connect_directly() {
     harness.click("Save password");
     harness.click("Save");
     assert!(!stored(&harness)[0].save_secrets);
-    assert_eq!(harness.keyring_secret(&id), None);
+    assert!(
+        harness.keyring_secret(&id).is_none(),
+        "the password was not forgotten"
+    );
 }
 
 #[test]
@@ -202,6 +208,39 @@ fn the_connect_form_can_be_saved_as_a_site() {
 }
 
 // Sessions
+
+#[test]
+fn restored_site_tabs_show_why_the_reconnect_failed() {
+    let saved = Site {
+        host: "silent.files.test".to_string(),
+        auth: hoplix_core::SiteAuth::Agent,
+        ..site("Web", "")
+    };
+    let id = saved.id.clone();
+    let mut harness = Harness::start("session-failure", Layout::Modern, move |root| {
+        let mut list = SiteList::default();
+        list.upsert(saved);
+        list.save(&root.config()).expect("saving the sites failed");
+        Session {
+            window: None,
+            focused_pane: 0,
+            preview: None,
+            tabs: vec![SavedTab {
+                pane: 0,
+                origin: TabOrigin::Site(id),
+                path: "/srv".to_string(),
+                active: true,
+            }],
+        }
+        .save(&root.config())
+        .expect("saving the session failed");
+    });
+    assert_eq!(harness.tab().state, LoadState::Disconnected);
+    harness.click_nth("Connect", 1);
+    assert_eq!(harness.app.page, Page::Connect);
+    assert!(harness.contains("silent.files.test:22 did not answer in time."));
+    assert_eq!(harness.tab().state, LoadState::Disconnected);
+}
 
 #[test]
 fn restored_site_tabs_reconnect_in_place() {

@@ -2,12 +2,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use aws_lc_rs::hmac;
 use hoplix_core::{
     Authentication, BoxFuture, ConnectionOptions, ConnectionParams, Error, ErrorKind, FileSystem,
     HostKeyTrust, JumpHost, PROMPT_UNAVAILABLE, PromptRequest, Prompter, Protocol, Route,
     SharedPrompter, TrustStore, connect_via_prompting, is_cancelled, is_password_prompt,
 };
-use ring::hmac;
 
 // Setup
 

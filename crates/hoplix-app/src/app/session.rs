@@ -206,6 +206,14 @@ impl Hoplix {
 // Window
 
 impl Hoplix {
+    pub(crate) fn close_window(&mut self, id: window::Id) -> Task<Message> {
+        self.save_pending_settings();
+        self.save_session();
+        self.persist(true);
+        self.remove_edit_folder();
+        window::close(id)
+    }
+
     pub(super) fn settle_window(&mut self, change: WindowChange, normal: bool) {
         if !normal {
             return;

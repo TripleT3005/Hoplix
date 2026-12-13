@@ -36,7 +36,7 @@ pub(crate) struct CertificateCheck {
 // Fingerprints
 
 pub fn certificate_fingerprint(der: &[u8]) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, der);
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, der);
     let hex: Vec<String> = digest
         .as_ref()
         .iter()
@@ -47,6 +47,11 @@ pub fn certificate_fingerprint(der: &[u8]) -> String {
 
 // Configuration
 
+/// The TLS crypto provider for every connection: FTPS, WebDAV and the update check.
+pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 pub(crate) fn client_config(
     host: &str,
     port: u16,
@@ -54,7 +59,7 @@ pub(crate) fn client_config(
     trust: Option<HostKeyTrust>,
     rejection: Arc<Mutex<Option<Error>>>,
 ) -> Result<Arc<ClientConfig>> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crypto_provider();
     // On Linux the platform verifier fails without any system CA certificates (no
     // ca-certificates package); certificates the user trusted must still work then.
     let platform = Verifier::new(Arc::clone(&provider)).ok();
@@ -257,6 +262,15 @@ mod tests {
         decide(&offer, stored, trust)
     }
 
+    // Configuration
+
+    #[test]
+    fn tls_offers_the_post_quantum_key_exchange_first() {
+        let provider = crypto_provider();
+        let first = provider.kx_groups.first().map(|group| group.name());
+        assert_eq!(first, Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+
     // Fingerprints
 
     #[test]
@@ -322,7 +336,7 @@ mod tests {
 
     fn check_without_platform(trust: Option<HostKeyTrust>, store: PathBuf) -> CertificateCheck {
         CertificateCheck {
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: crypto_provider(),
             platform: None,
             host: HOST.to_string(),
             port: PORT,

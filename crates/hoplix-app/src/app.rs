@@ -23,7 +23,7 @@ use crate::commands::{Action, Palette};
 use crate::compare::{CompareMessage, CompareState, SyncDialog};
 use crate::connect_form::{ConnectForm, Field};
 use crate::context_menu::{ContextMessage, ContextState, ContextTarget};
-use crate::edits::{EditMessage, Edits, Opener};
+use crate::edits::{Closing, EditMessage, Edits, Opener};
 use crate::file_drop::FileDrop;
 use crate::file_list::{BookmarksDialog, ListMessage, ListState};
 use crate::folder_chooser::{ChooserMessage, FolderChooser};
@@ -120,19 +120,24 @@ pub enum MasterMode {
     Change,
 }
 
+// The file dialogs keep the folder they were opened in: the tab may show another one by the
+// time they are confirmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dialog {
     NewFolder {
         tab: TabId,
+        directory: String,
         name: String,
     },
     Rename {
         tab: TabId,
+        directory: String,
         original: String,
         name: String,
     },
     Delete {
         tab: TabId,
+        directory: String,
         names: Vec<String>,
         is_directory: bool,
     },
@@ -184,6 +189,13 @@ pub enum Dialog {
     CopyId(Box<CopyIdDialog>),
     Watch(Box<WatchDialog>),
     BatchRename(Box<BatchRenameDialog>),
+    // Asks before closing drops edited files that are not uploaded yet; the dialog it covered
+    // comes back when the question is cancelled.
+    PendingEdits {
+        closing: Closing,
+        waiting: bool,
+        previous: Option<Box<Dialog>>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,6 +353,8 @@ pub struct Hoplix {
     pub recent: RecentList,
     pub dialog: Option<Dialog>,
     pub(crate) parked_dialog: Option<Dialog>,
+    // Questions that arrive while another dialog is open wait here instead of replacing it.
+    pub(crate) waiting_dialogs: VecDeque<Dialog>,
     pub sites: SiteList,
     pub(crate) known_sites: KnownSites,
     pub(crate) unreadable_files: HashSet<&'static str>,
@@ -506,6 +520,12 @@ impl Tab {
         !self.path.is_empty() && self.state != LoadState::Disconnected
     }
 
+    // While another folder loads, the rows of the previous one stay visible and selectable, but
+    // the tab is about to change its path.
+    pub(crate) fn is_listed(&self) -> bool {
+        self.is_open() && self.state != LoadState::Loading
+    }
+
     pub(crate) fn shows_folder(&self, path: &str) -> bool {
         let shown = if self.path.is_empty() {
             self.start_path.as_deref().unwrap_or_default()
@@ -593,6 +613,7 @@ impl Dialog {
             Self::CopyId(dialog) => dialog.can_confirm(),
             Self::Watch(dialog) => dialog.can_start(),
             Self::BatchRename(dialog) => dialog.can_confirm(),
+            Self::PendingEdits { waiting, .. } => !waiting,
             Self::Bookmarks(_) | Self::Prompt(_) => true,
             Self::Delete { .. }
             | Self::Conflict { .. }
@@ -679,6 +700,7 @@ impl Hoplix {
             recent: RecentList::default(),
             dialog: None,
             parked_dialog: None,
+            waiting_dialogs: VecDeque::new(),
             sites: SiteList::default(),
             known_sites: KnownSites::default(),
             unreadable_files: HashSet::new(),
@@ -779,6 +801,7 @@ impl Hoplix {
         let page = self.page;
         let notice = self.notice.clone();
         let overlay_was_open = self.has_overlay();
+        let dialog_was_open = self.dialog.is_some();
         let task = self.handle(message);
         if page == Page::Settings && self.page != page {
             self.save_pending_settings();
@@ -796,6 +819,16 @@ impl Hoplix {
         } else {
             task
         };
+        if self.dialog.is_none() {
+            self.dialog = self.waiting_dialogs.pop_front();
+        }
+        self.show_next_conflict();
+        if !dialog_was_open && self.dialog.is_some() {
+            // Menus are drawn above dialogs and would still replace one that appeared on its
+            // own, and the palette behind it would keep the keys meant for it.
+            self.menu = None;
+            self.palette = None;
+        }
         let task = match self.sync_preview() {
             Some(preview) => Task::batch([task, preview]),
             None => task,
@@ -809,7 +842,7 @@ impl Hoplix {
         task
     }
 
-    fn has_overlay(&self) -> bool {
+    pub(crate) fn has_overlay(&self) -> bool {
         self.dialog.is_some() || self.palette.is_some()
     }
 
@@ -855,7 +888,7 @@ impl Hoplix {
             Message::SelectTab(id) => {
                 self.activate_tab(id);
             }
-            Message::CloseTab(id) => return self.close_tab(id),
+            Message::CloseTab(id) => return self.request_close(Closing::Tab(id)),
             Message::Tab(id, message) => return self.update_tab(id, message),
             Message::HomeResolved(id, result) => return self.resolve_home(id, result),
             Message::Listed(id, request, path, result) => {
@@ -921,9 +954,14 @@ impl Hoplix {
                     return self.answer_prompt(false);
                 }
                 if let Some(Dialog::Conflict { conflict, .. }) = &self.dialog {
-                    self.transfers.cancel(conflict.job);
+                    let job = conflict.job;
+                    self.transfers.cancel(job);
+                    self.forget_conflict(job);
                     self.dialog = None;
                     self.show_next_conflict();
+                    return Task::none();
+                }
+                if self.dismiss_pending_edits() {
                     return Task::none();
                 }
                 if matches!(self.dialog, Some(Dialog::MasterPassword { .. })) {
@@ -969,11 +1007,7 @@ impl Hoplix {
             Message::WindowSettled(change, normal) => self.settle_window(change, normal),
             Message::WindowClosing(id, maximized) => {
                 self.window.maximized = maximized;
-                self.save_pending_settings();
-                self.save_session();
-                self.persist(true);
-                self.remove_edit_folder();
-                return window::close(id);
+                return self.request_close(Closing::Window(id));
             }
             message @ (Message::TransferEvent(_)
             | Message::Transfer(_)
@@ -1081,9 +1115,12 @@ impl Hoplix {
                 tab.clear_selection();
                 sort_entries(&mut tab.entries, tab.sort_key, tab.sort_order);
             }
+            TabMessage::NewFolder | TabMessage::Rename | TabMessage::Edit | TabMessage::Delete
+                if !tab.is_listed() => {}
             TabMessage::NewFolder => {
                 self.dialog = Some(Dialog::NewFolder {
                     tab: id,
+                    directory: tab.path.clone(),
                     name: String::new(),
                 });
                 return ui::focus_input();
@@ -1092,6 +1129,7 @@ impl Hoplix {
                 if let Some(entry) = tab.selected_entry() {
                     self.dialog = Some(Dialog::Rename {
                         tab: id,
+                        directory: tab.path.clone(),
                         original: entry.name.clone(),
                         name: entry.name.clone(),
                     });
@@ -1108,6 +1146,7 @@ impl Hoplix {
                 if !entries.is_empty() {
                     self.dialog = Some(Dialog::Delete {
                         tab: id,
+                        directory: tab.path.clone(),
                         names: entries.iter().map(|entry| entry.name.clone()).collect(),
                         is_directory: entries.iter().any(|entry| entry.is_directory()),
                     });

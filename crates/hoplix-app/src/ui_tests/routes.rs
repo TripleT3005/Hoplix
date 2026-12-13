@@ -577,14 +577,17 @@ fn jump_hosts_and_proxies_are_saved_with_the_site_and_removed_with_it() {
     );
     let text = fs::read_to_string(harness.root.config().join("sites.conf")).expect("sites");
     assert!(!text.contains(password()));
-    assert_eq!(harness.keyring_secret(&id).as_deref(), Some(password()));
-    assert_eq!(
-        harness.keyring_named(&jump_secret_name(&id, 0)).as_deref(),
-        Some(password())
+    assert!(
+        harness.keyring_secret(&id).as_deref() == Some(password()),
+        "the keyring did not get the site password"
     );
-    assert_eq!(
-        harness.keyring_named(&proxy_secret_name(&id)).as_deref(),
-        Some(password())
+    assert!(
+        harness.keyring_named(&jump_secret_name(&id, 0)).as_deref() == Some(password()),
+        "the keyring did not get the jump host password"
+    );
+    assert!(
+        harness.keyring_named(&proxy_secret_name(&id)).as_deref() == Some(password()),
+        "the keyring did not get the proxy password"
     );
 
     harness.restart();
@@ -610,9 +613,18 @@ fn jump_hosts_and_proxies_are_saved_with_the_site_and_removed_with_it() {
     harness.send(Message::SiteDelete);
     harness.send(Message::DialogConfirmed);
     assert!(stored(&harness).sites.is_empty());
-    assert_eq!(harness.keyring_secret(&id), None);
-    assert_eq!(harness.keyring_named(&jump_secret_name(&id, 0)), None);
-    assert_eq!(harness.keyring_named(&proxy_secret_name(&id)), None);
+    assert!(
+        harness.keyring_secret(&id).is_none(),
+        "the site password outlived the site"
+    );
+    assert!(
+        harness.keyring_named(&jump_secret_name(&id, 0)).is_none(),
+        "the jump host password outlived the site"
+    );
+    assert!(
+        harness.keyring_named(&proxy_secret_name(&id)).is_none(),
+        "the proxy password outlived the site"
+    );
 }
 
 #[test]
@@ -634,10 +646,13 @@ fn unticking_save_password_forgets_the_route_secrets() {
     click_revealed(&mut harness, "Save");
     let saved = stored(&harness).get(&id).cloned().expect("site");
     assert!(!saved.jump.expect("jump").save_secret);
-    assert_eq!(harness.keyring_named(&jump_secret_name(&id, 0)), None);
-    assert_eq!(
-        harness.keyring_named(&proxy_secret_name(&id)).as_deref(),
-        Some(password())
+    assert!(
+        harness.keyring_named(&jump_secret_name(&id, 0)).is_none(),
+        "the jump host password was not forgotten"
+    );
+    assert!(
+        harness.keyring_named(&proxy_secret_name(&id)).as_deref() == Some(password()),
+        "the proxy password was forgotten too"
     );
 
     harness.send(Message::SiteConnect(id.clone()));
@@ -749,7 +764,10 @@ fn exports_and_imports_carry_jump_and_proxy_passwords() {
         ]
     );
     for name in copy.saved_secret_names() {
-        assert_eq!(harness.keyring_named(&name).as_deref(), Some(password()));
+        assert!(
+            harness.keyring_named(&name).as_deref() == Some(password()),
+            "the copy did not get every route password"
+        );
     }
 }
 
@@ -778,10 +796,13 @@ fn switching_the_password_store_moves_route_secrets() {
     assert_eq!(names.len(), 3);
     let vault = Vault::unlock(&harness.root.config(), &master).expect("vault");
     for name in &names {
-        assert_eq!(harness.keyring_named(name), None);
-        assert_eq!(
-            vault.get(name).expect("readable").as_deref(),
-            Some(password())
+        assert!(
+            harness.keyring_named(name).is_none(),
+            "a route password is still in the keyring"
+        );
+        assert!(
+            vault.get(name).expect("readable").as_deref() == Some(password()),
+            "the vault did not get every route password"
         );
     }
 
@@ -793,7 +814,13 @@ fn switching_the_password_store_moves_route_secrets() {
     assert_eq!(harness.app.secret_backend, SecretBackend::Keyring);
     assert!(!Vault::exists(&harness.root.config()));
     for name in &names {
-        assert_eq!(harness.keyring_named(name).as_deref(), Some(password()));
+        assert!(
+            harness.keyring_named(name).as_deref() == Some(password()),
+            "the keyring did not get every route password back"
+        );
     }
-    assert_eq!(harness.keyring_secret(&id).as_deref(), Some(password()));
+    assert!(
+        harness.keyring_secret(&id).as_deref() == Some(password()),
+        "the keyring did not get the site password back"
+    );
 }

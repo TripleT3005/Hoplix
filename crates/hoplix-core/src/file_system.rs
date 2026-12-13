@@ -30,6 +30,14 @@ pub trait FileSystem: Debug + Send + Sync {
         None
     }
 
+    /// A key that two paths share exactly when they reach the same file or folder, also through
+    /// links or another spelling of the path; `None` where that cannot be told. On a server the
+    /// key is the address, so two connections to the same server find the same file.
+    fn file_key(&self, path: &str) -> BoxFuture<'_, Option<String>> {
+        let key = self.url(&normal_server_path(path));
+        Box::pin(async move { key })
+    }
+
     fn root_name(&self) -> Option<String> {
         let label = self.label()?;
         let host = label
@@ -215,6 +223,49 @@ pub fn can_resume(source: &dyn FileSystem, target: &dyn FileSystem) -> bool {
     source.can_read_from_offset() && target.can_append()
 }
 
+/// Whether both paths reach the same file or folder, as far as that can be told, so a copy
+/// would replace its own source.
+pub async fn is_same_file(
+    source: &dyn FileSystem,
+    source_path: &str,
+    target: &dyn FileSystem,
+    target_path: &str,
+) -> bool {
+    if source.is_remote() != target.is_remote() {
+        return false;
+    }
+    match source.file_key(source_path).await {
+        Some(key) => target.file_key(target_path).await == Some(key),
+        None => false,
+    }
+}
+
+/// Whether the path is the folder itself or lies somewhere inside it, also where the path does
+/// not exist yet.
+pub async fn is_same_or_inside(
+    file_system: &dyn FileSystem,
+    folder: &str,
+    other: &dyn FileSystem,
+    path: &str,
+) -> bool {
+    if file_system.is_remote() != other.is_remote() {
+        return false;
+    }
+    let Some(key) = file_system.file_key(folder).await else {
+        return false;
+    };
+    let mut current = Some(path.to_string());
+    while let Some(path) = current {
+        if other.file_key(&path).await.as_ref() == Some(&key) {
+            return true;
+        }
+        current = other
+            .parent(&path)
+            .filter(|parent| parent.len() < path.len());
+    }
+    false
+}
+
 pub async fn copy_file(
     source: &dyn FileSystem,
     from: &str,
@@ -258,6 +309,20 @@ pub async fn read_head(file_system: &dyn FileSystem, path: &str, limit: usize) -
         .await
         .map_err(|error| Error::from_io(&error, path))?;
     Ok(bytes)
+}
+
+// Servers skip empty and `.` parts of a path, so `/srv//a/./b/` and `/srv/a/b` are one file.
+fn normal_server_path(path: &str) -> String {
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    let joined = parts.join("/");
+    if path.starts_with('/') {
+        format!("/{joined}")
+    } else {
+        joined
+    }
 }
 
 pub(crate) fn differs_only_in_case(from: &str, to: &str) -> bool {
@@ -365,6 +430,24 @@ pub fn shown_name(name: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+// Editable fields must keep the real name and therefore show it as it is; this spells out the
+// characters such a field hides or reorders, for a warning next to it.
+pub fn revealed_name(name: &str) -> Option<String> {
+    let is_hidden = |character: char| character.is_control() || is_bidi_control(character);
+    if !name.chars().any(is_hidden) {
+        return None;
+    }
+    let mut revealed = String::with_capacity(name.len() + 16);
+    for character in name.chars() {
+        if is_hidden(character) {
+            revealed.extend(character.escape_unicode());
+        } else {
+            revealed.push(character);
+        }
+    }
+    Some(revealed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +467,19 @@ mod tests {
         assert_eq!(shown_name("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
         assert_eq!(shown_name("\u{2066}x\u{200F}"), "x");
         assert_eq!(shown_name(&shown_name("a\u{1b}b")), r"a\u{1b}b");
+    }
+
+    #[test]
+    fn revealed_names_spell_out_hidden_characters() {
+        assert_eq!(revealed_name("Grüße 日本.txt"), None);
+        assert_eq!(
+            revealed_name("invoice\u{202E}fdp.exe").as_deref(),
+            Some(r"invoice\u{202e}fdp.exe")
+        );
+        assert_eq!(
+            revealed_name("a\u{1b}[31m\tb\u{2067}").as_deref(),
+            Some(r"a\u{1b}[31m\u{9}b\u{2067}")
+        );
     }
 
     #[tokio::test]
@@ -457,6 +553,73 @@ mod tests {
             .expect_err("a file is not a folder");
         assert_eq!(error.kind(), ErrorKind::NotADirectory);
         std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[tokio::test]
+    async fn the_same_file_is_found_however_the_path_is_written() {
+        let directory = crate::test_support::temporary_directory("files", "same");
+        let folder = directory.join("folder");
+        std::fs::create_dir_all(folder.join("sub")).expect("creating failed");
+        std::fs::create_dir_all(directory.join("folder2")).expect("creating failed");
+        let file = folder.join("a.txt");
+        std::fs::write(&file, b"a").expect("writing failed");
+        std::fs::write(folder.join("b.txt"), b"a").expect("writing failed");
+        let linked = directory.join("linked");
+        crate::test_support::link_folder(&folder, &linked);
+        let text = |path: &std::path::Path| path.to_string_lossy().into_owned();
+        let local = LocalFileSystem;
+
+        let mut same = vec![
+            text(&file),
+            text(&linked.join("a.txt")),
+            text(&folder.join("sub").join("..").join("a.txt")),
+        ];
+        if cfg!(windows) {
+            same.push(text(&file).to_uppercase().replace('\\', "/"));
+        }
+        for path in &same {
+            assert!(
+                is_same_file(&local, &text(&file), &local, path).await,
+                "{path}"
+            );
+        }
+        for path in [
+            folder.join("b.txt"),
+            folder.join("missing.txt"),
+            directory.join("a.txt"),
+        ] {
+            assert!(!is_same_file(&local, &text(&file), &local, &text(&path)).await);
+        }
+
+        let inside = [
+            text(&folder),
+            format!("{}{}", text(&folder), std::path::MAIN_SEPARATOR),
+            text(&folder.join("sub")),
+            text(&folder.join("new").join("deeper")),
+            text(&linked.join("new")),
+        ];
+        for path in &inside {
+            assert!(
+                is_same_or_inside(&local, &text(&folder), &local, path).await,
+                "{path}"
+            );
+        }
+        for path in [directory.clone(), directory.join("folder2").join("new")] {
+            assert!(!is_same_or_inside(&local, &text(&folder), &local, &text(&path)).await);
+        }
+        LocalFileSystem
+            .remove_file(&text(&linked))
+            .await
+            .expect("removing the link failed");
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn server_paths_lose_empty_and_dot_parts() {
+        assert_eq!(normal_server_path("/srv//www/./a.txt"), "/srv/www/a.txt");
+        assert_eq!(normal_server_path("/srv/www/"), "/srv/www");
+        assert_eq!(normal_server_path("/"), "/");
+        assert_eq!(normal_server_path("docs/../a.txt"), "docs/../a.txt");
     }
 
     #[test]

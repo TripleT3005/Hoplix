@@ -235,6 +235,41 @@ fn folder_downloads_skip_listed_names_that_leave_the_target() {
 }
 
 #[test]
+fn a_second_connection_to_the_same_server_folder_is_no_copy_target() {
+    let mut harness = Harness::start("same-server", Layout::Classic, |root| {
+        write_files(&root.remote(), &["a.txt"]);
+    });
+    let mut tabs = Vec::new();
+    for pane in 0..2 {
+        harness.app.focused_pane = pane;
+        let server =
+            fakes::Folder::remote(&harness.root.remote(), "demo@files.example.test".into());
+        harness.send(Message::Connected(Ok(server)));
+        assert!(harness.tab().file_system.label().is_some());
+        tabs.push(harness.tab().id);
+    }
+    let left = harness.find_all("a.txt")[0];
+    harness.click_at(left.center());
+    harness.send(Message::Tab(
+        tabs[0],
+        crate::app::TabMessage::CopyToOtherPane,
+    ));
+    assert!(harness.app.transfers.snapshots().is_empty());
+    assert!(harness.has("Source and target are the same folder."));
+    assert!(
+        harness
+            .app
+            .transfer_destinations(tabs[0])
+            .iter()
+            .all(|(tab, _)| *tab != tabs[1])
+    );
+    assert_eq!(
+        fs::read(harness.root.remote().join("a.txt")).expect("reading failed"),
+        b"a.txt"
+    );
+}
+
+#[test]
 fn the_copy_to_list_sends_the_selection_to_another_tab() {
     let mut harness = Harness::start("copy-to", Layout::Modern, |root| {
         write_files(&root.data(), &["a.txt", "target/"]);

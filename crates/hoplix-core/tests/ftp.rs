@@ -239,6 +239,14 @@ async fn file_operations_work_remotely() {
         .rename(&file, &renamed)
         .await
         .expect("renaming failed");
+    let hidden = file_system.join(&root, ".hidden");
+    let mut writer = file_system
+        .open_write(&hidden, 0)
+        .await
+        .expect("opening failed");
+    writer.write_all(b"dot").await.expect("writing failed");
+    writer.shutdown().await.expect("closing failed");
+    drop(writer);
     let mut names: Vec<_> = file_system
         .list(&root)
         .await
@@ -250,6 +258,7 @@ async fn file_operations_work_remotely() {
     assert_eq!(
         names,
         [
+            (".hidden".to_string(), false, Some(3)),
             ("nested folder".to_string(), true, None),
             ("renamed.txt".to_string(), false, Some(11))
         ]

@@ -1,4 +1,4 @@
-use hoplix_core::{Side, SyncAction, SyncDirection, SyncMode, SyncPlan};
+use hoplix_core::{Side, SyncAction, SyncDirection, SyncMode, SyncPlan, shown_name};
 use iced::widget::{
     Column, Space, button, checkbox, column, container, pick_list, row, scrollable, text,
     text_input,
@@ -258,7 +258,7 @@ pub fn sync_body<'a>(app: &'a Hoplix, dialog: &'a SyncDialog) -> Element<'a, Mes
         return body.push(text(strings.get("sync.loading")).size(13)).into();
     };
     let options = dialog.options();
-    if let Some(side) = options.target_ignores_modified() {
+    for side in options.targets_ignoring_modified() {
         let name = match side {
             Side::Left => &dialog.left_title,
             Side::Right => &dialog.right_title,
@@ -386,13 +386,19 @@ fn summary<'a>(app: &'a Hoplix, dialog: &SyncDialog, plan: &SyncPlan) -> Element
 fn preview<'a>(strings: &crate::i18n::Strings, plan: &SyncPlan) -> Element<'a, Message> {
     let lines = plan.actions.iter().take(PREVIEW_LIMIT).map(|action| {
         let line = match action {
-            SyncAction::Copy { from, path, .. } => format!("{} {path}", arrow(*from)),
+            SyncAction::Copy { from, path, .. } => {
+                format!("{} {}", arrow(*from), shown_name(path))
+            }
             SyncAction::CreateDirectory { side, path } => {
-                format!("{} {path}/", arrow(side.other()))
+                format!("{} {}/", arrow(side.other()), shown_name(path))
             }
             SyncAction::Delete {
                 path, is_directory, ..
-            } => format!("✕ {path}{}", if *is_directory { "/" } else { "" }),
+            } => format!(
+                "✕ {}{}",
+                shown_name(path),
+                if *is_directory { "/" } else { "" }
+            ),
         };
         text(line)
             .size(12)

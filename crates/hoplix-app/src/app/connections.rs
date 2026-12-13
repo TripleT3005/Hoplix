@@ -71,7 +71,12 @@ impl Hoplix {
             Err(error) => error,
         };
         if let Some(pending) = pending_trust(&error, &self.trusted, &self.connect_form) {
-            self.dialog = Some(host_key_dialog(&error, pending, &self.connect_form, None));
+            let question = host_key_dialog(&error, pending, &self.connect_form, None);
+            if self.dialog.is_some() {
+                self.waiting_dialogs.push_back(question);
+            } else {
+                self.dialog = Some(question);
+            }
             return Task::none();
         }
         self.trusted.clear();

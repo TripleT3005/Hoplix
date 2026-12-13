@@ -220,7 +220,11 @@ impl WebDavFileSystem {
     ) -> Result<Vec<Resource>> {
         let target = self.collection_target(path);
         match self.propfind(&target, depth, body, shown).await {
-            Err(error) if error.kind() == ErrorKind::Other && self.is_file(path).await => {
+            // A folder request for a file fails with 400 up to Apache 2.4.71 and with 404 since 2.4.72.
+            Err(error)
+                if matches!(error.kind(), ErrorKind::Other | ErrorKind::NotFound)
+                    && self.is_file(path).await =>
+            {
                 Err(Error::new(ErrorKind::NotADirectory, shown.to_string()))
             }
             result => result,

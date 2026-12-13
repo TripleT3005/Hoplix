@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use hoplix_core::{SecretBackend, Site, SiteList, Vault, secret_name};
+use hoplix_core::{Protocol, SecretBackend, Site, SiteAuth, SiteList, Vault, secret_name};
 use iced::keyboard::key::Named;
 
 use super::fakes::{fingerprint, password};
@@ -91,11 +91,14 @@ fn a_master_password_moves_keyring_secrets_into_the_vault() {
     assert_eq!(harness.app.secret_backend, SecretBackend::Vault);
     assert!(harness.has("Saved passwords are now protected by your master password."));
     assert!(harness.has("Change master password"));
-    assert_eq!(harness.keyring_secret(&id), None);
+    assert!(
+        harness.keyring_secret(&id).is_none(),
+        "the password is still in the keyring"
+    );
     let vault = Vault::unlock(&harness.root.config(), &chosen).expect("vault missing");
-    assert_eq!(
-        vault.get(&secret_name(&id)).expect("readable").as_deref(),
-        Some(password())
+    assert!(
+        vault.get(&secret_name(&id)).expect("readable").as_deref() == Some(password()),
+        "the vault did not get the password"
     );
 }
 
@@ -135,9 +138,9 @@ fn saving_a_password_into_a_locked_vault_asks_to_unlock() {
     assert!(harness.app.dialog.is_none());
     assert!(harness.app.pending.is_none());
     let vault = Vault::unlock(&harness.root.config(), master()).expect("unlock failed");
-    assert_eq!(
-        vault.get(&secret_name(&id)).expect("readable").as_deref(),
-        Some(changed.as_str())
+    assert!(
+        vault.get(&secret_name(&id)).expect("readable").as_deref() == Some(changed.as_str()),
+        "the vault did not get the changed password"
     );
 }
 
@@ -190,9 +193,9 @@ fn the_master_password_can_be_changed() {
     assert!(harness.has("The master password has been changed."));
     assert!(Vault::unlock(&harness.root.config(), master()).is_err());
     let vault = Vault::unlock(&harness.root.config(), &renewed).expect("unlock failed");
-    assert_eq!(
-        vault.get(&secret_name(&id)).expect("readable").as_deref(),
-        Some(password())
+    assert!(
+        vault.get(&secret_name(&id)).expect("readable").as_deref() == Some(password()),
+        "the vault did not get the password"
     );
 }
 
@@ -208,7 +211,10 @@ fn switching_back_moves_secrets_into_the_keyring() {
     assert_eq!(harness.app.secret_backend, SecretBackend::Keyring);
     assert!(harness.has("Saved passwords are now kept in the system keyring."));
     assert!(!Vault::exists(&harness.root.config()));
-    assert_eq!(harness.keyring_secret(&id).as_deref(), Some(password()));
+    assert!(
+        harness.keyring_secret(&id).as_deref() == Some(password()),
+        "the keyring did not get the password"
+    );
 }
 
 // Unavailable keyring
@@ -269,9 +275,9 @@ fn failed_keyring_saves_do_not_claim_a_saved_password() {
     assert_eq!(harness.app.page, Page::Browser);
     let site = stored_site(&harness);
     assert!(site.save_secrets);
-    assert_eq!(
-        harness.keyring_secret(&site.id).as_deref(),
-        Some(password())
+    assert!(
+        harness.keyring_secret(&site.id).as_deref() == Some(password()),
+        "the keyring did not get the password"
     );
     assert!(!harness.contains("could not be saved"));
     assert_eq!(harness.app.notice, None);
@@ -335,7 +341,10 @@ fn unreadable_keyrings_ask_for_the_password_and_keep_it_saved() {
     assert_eq!(harness.app.page, Page::Browser);
     assert!(harness.has("Web: remote"));
     assert!(stored_site(&harness).save_secrets);
-    assert_eq!(harness.keyring_secret(&id).as_deref(), Some(password()));
+    assert!(
+        harness.keyring_secret(&id).as_deref() == Some(password()),
+        "the keyring did not get the password"
+    );
 }
 
 #[test]
@@ -388,9 +397,92 @@ fn a_master_password_works_while_the_keyring_is_unavailable() {
     harness.key(Named::Enter);
     assert_eq!(harness.app.page, Page::Browser);
     let vault = Vault::unlock(&harness.root.config(), &chosen).expect("vault missing");
-    assert_eq!(
-        vault.get(&secret_name(&id)).expect("readable").as_deref(),
-        Some(password())
+    assert!(
+        vault.get(&secret_name(&id)).expect("readable").as_deref() == Some(password()),
+        "the vault did not get the password"
+    );
+}
+
+// Sign-in methods
+
+fn with_key_file(root: &TestRoot, id: &str) {
+    let mut list = SiteList::load(&root.config()).expect("reading the sites failed");
+    if let Some(site) = list.sites.iter_mut().find(|site| site.id == id) {
+        site.auth = SiteAuth::KeyFile;
+        site.key_path = text_of(&root.data().join("id_ed25519"));
+    }
+    list.save(&root.config()).expect("saving the sites failed");
+}
+
+fn keeps_saved_secret(harness: &Harness) -> bool {
+    harness
+        .app
+        .site_form
+        .as_ref()
+        .is_some_and(crate::site_form::SiteForm::keeps_saved_secret)
+}
+
+#[test]
+fn a_saved_passphrase_is_not_sent_as_password_after_switching_the_sign_in() {
+    let mut id = String::new();
+    let mut harness = Harness::start("switch-sign-in", Layout::Modern, |root| {
+        id = prepare(root, false);
+        with_key_file(root, &id);
+    });
+    harness.store_keyring_secret(&id, password());
+    harness.click("Sites");
+    harness.click("Web");
+    assert!(keeps_saved_secret(&harness));
+    harness.pick("Sign in with", 0);
+    assert!(!keeps_saved_secret(&harness));
+    harness.click("Save and connect");
+    assert_eq!(harness.app.page, Page::Connect);
+    assert!(harness.app.connect_form.password.is_empty());
+    let site = stored_site(&harness);
+    assert_eq!(site.auth, SiteAuth::Password);
+    assert!(!site.save_secrets);
+    assert!(
+        harness.keyring_secret(&id).is_none(),
+        "the password was not forgotten"
+    );
+}
+
+#[test]
+fn a_locked_vault_does_not_offer_a_passphrase_as_ftp_password() {
+    let mut id = String::new();
+    let mut harness = Harness::start("switch-sign-in-vault", Layout::Modern, |root| {
+        id = prepare(root, true);
+        with_key_file(root, &id);
+    });
+    harness.click("Sites");
+    harness.click("Web");
+    assert!(keeps_saved_secret(&harness));
+    harness.pick("Protocol", 1);
+    assert!(
+        harness
+            .app
+            .site_form
+            .as_ref()
+            .is_some_and(|form| form.connection.protocol == Protocol::Ftp)
+    );
+    assert!(!keeps_saved_secret(&harness));
+    harness.click("Save and connect");
+    assert_eq!(master_mode(&harness), None);
+    assert_eq!(harness.app.page, Page::Connect);
+    assert_eq!(harness.app.connect_form.protocol, Protocol::Ftp);
+    assert!(harness.app.connect_form.password.is_empty());
+    assert!(!stored_site(&harness).save_secrets);
+
+    harness.click("Back");
+    harness.click("Settings");
+    harness.click("Change master password");
+    harness.type_text(master());
+    harness.key(Named::Enter);
+    assert_eq!(master_mode(&harness), Some(MasterMode::Change));
+    let vault = Vault::unlock(&harness.root.config(), master()).expect("unlock failed");
+    assert!(
+        vault.get(&secret_name(&id)).expect("readable").is_none(),
+        "the password was not forgotten"
     );
 }
 
@@ -420,9 +512,9 @@ fn s3_sites_stay_hidden_with_their_saved_passwords() {
     assert_eq!(harness.app.page, Page::Browser);
 
     let vault = Vault::unlock(&harness.root.config(), master()).expect("vault missing");
-    assert_eq!(
-        vault.get(&secret_name("s3a")).expect("readable"),
-        Some(s3_secret)
+    assert!(
+        vault.get(&secret_name("s3a")).expect("readable") == Some(s3_secret),
+        "the hidden S3 site lost its secret"
     );
     let saved = fs::read_to_string(harness.root.config().join(hoplix_core::SITES_FILE))
         .expect("sites missing");

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use hoplix_core::{
     ConflictPolicy, DEFAULT_PARALLELISM, JobId, JobOptions, JobStatus, LocalFileSystem, Pattern,
     SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, TransferEvent, TransferQueue,
-    WatchChange, WatchOptions, Watcher, shown_name,
+    WatchChange, WatchOptions, Watcher, is_same_file, is_same_or_inside, shown_name,
 };
 
 use crate::arguments::Options;
@@ -106,6 +106,24 @@ pub(crate) fn check_local_folder(local: &str) -> Result<(), String> {
     }
 }
 
+// Uploading into the watched folder would replace each file with itself, and with `-r` a copy
+// inside the watched folder would be uploaded again, one level deeper each time.
+async fn check_target_outside(local: &str, target: &Opened, recursive: bool) -> Result<(), String> {
+    let remote = target.file_system.as_ref();
+    let inside = if recursive {
+        is_same_or_inside(&LocalFileSystem, local, remote, &target.path).await
+    } else {
+        is_same_file(&LocalFileSystem, local, remote, &target.path).await
+    };
+    if inside {
+        return Err(format!(
+            "{} is the watched folder or inside it",
+            shown_name(&target.path)
+        ));
+    }
+    Ok(())
+}
+
 fn start_line(local: &str, remote: &str, interval: Duration) -> String {
     format!(
         "watching {} for {} every {} s, press Ctrl+C to stop",
@@ -122,6 +140,7 @@ pub(crate) async fn watch(
     options: &Options,
 ) -> Result<(), String> {
     check_local_folder(local)?;
+    check_target_outside(local, target, recursive).await?;
     let root = PathBuf::from(local);
     let local_endpoint = SyncEndpoint::new(Arc::new(LocalFileSystem), local.to_string());
     let remote = SyncEndpoint::new(Arc::clone(&target.file_system), target.path.clone());

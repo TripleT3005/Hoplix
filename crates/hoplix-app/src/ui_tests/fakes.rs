@@ -7,9 +7,10 @@ use std::time::SystemTime;
 use hoplix_core::{
     AGENT_MISSING, ANONYMOUS_USER, Authentication, BoxFuture, ConnectionOptions, ConnectionParams,
     Entry, EntryKind, Error, ErrorKind, FileSystem, FtpMode, HostKeyTrust, LocalFileSystem,
-    Properties, Protocol, Reader, Result, Route, TrustStore, Writer, encode_url_path,
+    Properties, Protocol, Reader, Reason, Result, Route, TrustStore, Writer, encode_url_path,
     ensure_passive_mode,
 };
+use tokio::sync::Semaphore;
 
 use super::test_password;
 use crate::app::Connector;
@@ -63,11 +64,32 @@ fn listed_entry(line: &str) -> Entry {
     }
 }
 
+/// Holds back every write to a remote folder until the test opens it, so that a test can act
+/// while an upload is still running.
+#[derive(Debug)]
+pub struct WriteGate(Semaphore);
+
+impl WriteGate {
+    pub fn closed() -> Arc<Self> {
+        Arc::new(Self(Semaphore::new(0)))
+    }
+
+    pub fn open(&self) {
+        self.0.close();
+    }
+
+    async fn pass(&self) {
+        // No permit is ever added: acquiring returns only once `open` has closed the semaphore.
+        let _opened = self.0.acquire().await;
+    }
+}
+
 #[derive(Debug)]
 pub struct Folder {
     home: PathBuf,
     label: Option<String>,
     inner: LocalFileSystem,
+    writes: Option<Arc<WriteGate>>,
 }
 
 impl Folder {
@@ -76,6 +98,7 @@ impl Folder {
             home: home.to_path_buf(),
             label: None,
             inner: LocalFileSystem,
+            writes: None,
         })
     }
 
@@ -84,6 +107,20 @@ impl Folder {
             home: home.to_path_buf(),
             label: Some(label),
             inner: LocalFileSystem,
+            writes: None,
+        })
+    }
+
+    pub fn remote_behind(
+        home: &Path,
+        label: String,
+        writes: Arc<WriteGate>,
+    ) -> Arc<dyn FileSystem> {
+        Arc::new(Self {
+            home: home.to_path_buf(),
+            label: Some(label),
+            inner: LocalFileSystem,
+            writes: Some(writes),
         })
     }
 }
@@ -148,7 +185,14 @@ impl FileSystem for Folder {
     }
 
     fn open_write(&self, path: &str, offset: u64) -> BoxFuture<'_, Result<Writer>> {
-        self.inner.open_write(path, offset)
+        let Some(writes) = &self.writes else {
+            return self.inner.open_write(path, offset);
+        };
+        let path = path.to_string();
+        Box::pin(async move {
+            writes.pass().await;
+            self.inner.open_write(&path, offset).await
+        })
     }
 
     fn can_set_modified(&self) -> bool {
@@ -258,7 +302,7 @@ impl Updates {
 }
 
 pub fn release_page(version: &str) -> String {
-    format!("https://github.com/TripleT3005/Hoplix/releases/tag/v{version}")
+    format!("{}/releases/tag/v{version}", env!("CARGO_PKG_REPOSITORY"))
 }
 
 pub fn releases(versions: &[&str]) -> String {
@@ -339,6 +383,24 @@ pub fn connector(remote: PathBuf) -> Connector {
     })
 }
 
+// Servers named after a failure fail with the reason the real connection would report.
+fn unreachable(host: &str, port: u16) -> Option<Error> {
+    let reason = if host.starts_with("silent.") {
+        Reason::TimedOut
+    } else if host.starts_with("closed.") {
+        Reason::Refused
+    } else if host.starts_with("unknown.") {
+        Reason::HostNotFound
+    } else {
+        return None;
+    };
+    let error = Error::new(
+        ErrorKind::ConnectionFailed,
+        format!("{host}:{port}: {reason:?}"),
+    );
+    Some(error.at_address(host, port).because(reason))
+}
+
 fn connect(
     remote: &Path,
     params: &ConnectionParams,
@@ -395,6 +457,9 @@ fn connect(
     }
     if params.host.starts_with("offline.") {
         return Err(Error::new(ErrorKind::ConnectionFailed, params.host.clone()));
+    }
+    if let Some(error) = unreachable(&params.host, params.port) {
+        return Err(error);
     }
     connections()
         .lock()

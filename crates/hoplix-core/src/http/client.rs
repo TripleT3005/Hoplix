@@ -189,7 +189,7 @@ impl Client {
         };
         tokio::time::timeout(self.timeout, connect)
             .await
-            .map_err(|_| Error::new(ErrorKind::ConnectionFailed, format!("{host}: timed out")))?
+            .map_err(|_| proxy::timed_out(endpoint.proxy.as_ref(), host, endpoint.port))?
     }
 
     fn tls_failure(&self, error: &io::Error) -> Error {

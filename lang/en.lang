@@ -93,6 +93,11 @@ error.prompt_cancelled = The sign-in to {target} was cancelled.
 error.prompt_unavailable = {target} asks for more sign-in details, but nobody can answer here.
 error.at_hop = At {hop}: {detail}
 error.server_closed = {target} closed the connection: “{message}”
+error.timed_out = {target} did not answer in time. The server may be offline or a firewall may be dropping the connection; some servers also block an address for a while after several failed sign-ins.
+error.refused = {target} refused the connection. Check the server name and port; no such service may be running there, or a firewall turns the connection away.
+error.host_not_found = The server {host} was not found. Check the name and the network connection.
+error.unreachable = {target} cannot be reached from this network. Check the network connection.
+error.not_connected = Not connected to {target}.
 
 # Status
 status.items.one = 1 item
@@ -195,6 +200,7 @@ certificate.text = The certificate of {host} is not signed by a trusted authorit
 # Operations
 dialog.cancel = Cancel
 operation.name = Name
+operation.hidden_characters = Contains invisible characters: {name}
 operation.new_folder = New folder
 operation.new_folder.title = New folder
 operation.new_folder.confirm = Create
@@ -221,6 +227,14 @@ edit.open_failed = The file could not be opened: {detail}
 edit.download_failed = “{name}” could not be downloaded for editing.
 edit.upload_failed = “{name}” could not be uploaded and stays marked as changed.
 edit.folder_failed = No temporary folder for editing could be created: {detail}
+edit.pending.title = Edited files are not uploaded
+edit.pending.window = Changes to these files are not on the server yet. When Hoplix closes, it deletes its copies and stops uploads that are still running:
+edit.pending.tab = Changes to these files are not on the server yet, and Hoplix stops watching them when the tab closes:
+edit.pending.uploading = {name} (uploading…)
+edit.pending.waiting_window = Hoplix closes as soon as the uploads are finished.
+edit.pending.waiting_tab = The tab closes as soon as the uploads are finished.
+edit.pending.upload = Upload and close
+edit.pending.discard = Close without uploading
 settings.editor = Editor
 settings.editor.placeholder = Empty: the default program of the system
 settings.editor.hint = Edit ({shortcut}) opens files with this program or command line, for example code --wait %1 or "C:\\Program Files\\Notepad++\\notepad++.exe" -multiInst %1. %1 stands for the file; without it, the file is added as the last argument. Put paths with spaces in quotes. Open (double-click or Enter) uses the default program. Files from a server are downloaded to a temporary folder and watched; Hoplix offers to upload them when they change and deletes the copies when it closes.
@@ -328,6 +342,7 @@ sites.import.encrypted = The file is encrypted. Enter the password that was used
 sites.import.confirm = Import
 sites.import.done = {count} site(s) and {passwords} password(s) imported into “{folder}”.
 sites.import.skipped = Sites in the file that use S3 ({count}) were not imported because Hoplix no longer supports S3.
+sites.import.paths_removed = Local folders and key files that point to a network share, a device or a parent folder ({count}) were removed from the imported sites.
 connect.save_as_site = Save as site
 connect.save_password = Save password
 connect.save_passphrase = Save passphrase
@@ -378,6 +393,7 @@ error.secret_storage = The system keyring is not available: {detail}
 error.checksum_mismatch = The checksum of the copy does not match the original: {detail}
 error.insufficient_storage = The file does not fit: it is too large or there is not enough space: {detail}
 error.invalid_name = Skipped, the name is not allowed here: {detail}
+error.same_file = Source and target are the same file: {detail}
 
 # Transfers
 settings.parallel_transfers = Parallel transfers

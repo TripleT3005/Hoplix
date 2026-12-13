@@ -1,3 +1,4 @@
+use hoplix_core::shown_name;
 use iced::widget::{Column, Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
 
@@ -41,14 +42,15 @@ pub fn view(app: &Hoplix) -> Option<Element<'_, Message>> {
 
 fn file_row<'a>(strings: &'a Strings, file: &'a EditedFile) -> Element<'a, Message> {
     let id = file.id;
+    let name = shown_name(&file.name);
     let status = match file.state {
         EditState::Downloading => strings.get("edit.status.downloading").to_string(),
         EditState::Watching => strings.get("edit.status.watching").to_string(),
         EditState::Uploading => strings.get("edit.status.uploading").to_string(),
-        EditState::Changed => strings.format("edit.changed", &[("name", &file.name)]),
+        EditState::Changed => strings.format("edit.changed", &[("name", &name)]),
     };
     let mut line = row![
-        container(text(&file.name).size(13).wrapping(text::Wrapping::None))
+        container(text(name).size(13).wrapping(text::Wrapping::None))
             .width(NAME_WIDTH)
             .clip(true),
         text(status).size(13),

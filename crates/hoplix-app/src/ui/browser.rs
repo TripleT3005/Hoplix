@@ -1,4 +1,4 @@
-use hoplix_core::{Entry, SortKey, SortOrder};
+use hoplix_core::{Entry, SortKey, SortOrder, shown_name};
 use iced::widget::{
     Row, Space, button, column, container, mouse_area, pick_list, responsive, row, scrollable,
     text, text_input,
@@ -277,10 +277,12 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
         return container(message).center(Length::Fill).into();
     }
     let ready = !tab.path.is_empty() && tab.state != LoadState::Loading;
-    let has_single = ready && tab.selected_entry().is_some();
-    let has_any = ready && !tab.selection.is_empty();
+    // Search results hide the rows of the folder and its selection.
+    let rows = ready && tab.search.is_none();
+    let has_single = rows && tab.selected_entry().is_some();
+    let has_any = rows && !tab.selection.is_empty();
     let can_transfer = ready && tab.has_transfer_sources();
-    let has_file = ready
+    let has_file = rows
         && tab
             .selected_entry()
             .is_some_and(|entry| !entry.is_directory());
@@ -361,7 +363,11 @@ fn view_tab<'a>(app: &'a Hoplix, pane: usize, tab: &'a Tab) -> Element<'a, Messa
     })
     .height(Length::Shrink);
 
-    let mut content = column![toolbar(app, tab), actions].spacing(6).padding(4);
+    let mut content = column![toolbar(app, tab)].spacing(6).padding(4);
+    if let Some(warning) = ui::hidden_characters_warning(strings, &tab.path_input) {
+        content = content.push(warning);
+    }
+    content = content.push(actions);
     if let LoadState::Failed(error) = &tab.state {
         content = content.push(ui::notice(ui::error_text(strings, error)));
     }
@@ -777,10 +783,11 @@ fn entry_row<'a>(
         .and_then(local_time::local)
         .map(|time| local_time::format(&time, style.date_pattern))
         .unwrap_or_default();
+    let name = shown_name(&entry.name);
     let name = if entry.is_directory() {
-        format!("{}{}", entry.name, style.directory_marker)
+        format!("{name}{}", style.directory_marker)
     } else {
-        entry.name.clone()
+        name.into_owned()
     };
     let marker = mark.map(|mark| {
         text(mark.symbol())
@@ -835,7 +842,7 @@ fn entry_row<'a>(
     if columns.owner {
         cells = cells.push(Space::new().width(MODIFIED_GAP)).push(
             container(
-                text(entry.owner.as_deref().unwrap_or_default())
+                text(shown_name(entry.owner.as_deref().unwrap_or_default()))
                     .size(13)
                     .wrapping(text::Wrapping::None),
             )
@@ -868,7 +875,7 @@ pub(super) fn kind_label(strings: &Strings, entry: &Entry) -> String {
     {
         Some((_, extension)) => strings.format(
             "browser.kind.file_with_extension",
-            &[("extension", &extension.to_uppercase())],
+            &[("extension", &shown_name(&extension.to_uppercase()))],
         ),
         None => strings.get("browser.kind.file").to_string(),
     }

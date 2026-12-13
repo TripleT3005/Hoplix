@@ -13,6 +13,8 @@ const DEBIAN_CONTROL: &str = "installer/linux/control";
 const RPM_SPEC: &str = "installer/linux/hoplix.spec";
 const LINUX_COPYRIGHT: &str = "installer/linux/copyright";
 const PORTABLE_MARKER: &str = "installer/hoplix.portable";
+const RELEASE_0_2_0: &str =
+    "## [0.2.0] - 2026-12-01\n\n### English\n\n- New\n\n### Deutsch\n\n- Neu\n";
 
 // Helpers
 
@@ -59,6 +61,45 @@ fn assert_unreleased_is_valid(changelog: &str) {
         section.trim().is_empty() || is_bilingual(section),
         "the [{UNRELEASED}] entries in CHANGELOG.md need English and Deutsch"
     );
+}
+
+fn assert_newest_release_is(changelog: &str, version: &str) {
+    let newest = changelog_versions(changelog)
+        .into_iter()
+        .find(|name| name != UNRELEASED);
+    assert!(
+        newest.as_deref() == Some(version),
+        "the newest version section of CHANGELOG.md must be [{version}], not {newest:?}"
+    );
+    let section = changelog_section(changelog, version).unwrap_or_default();
+    let date = section
+        .lines()
+        .next()
+        .and_then(|heading| heading.strip_prefix(" - "));
+    assert!(
+        date.is_some_and(is_date),
+        "the heading of [{version}] in CHANGELOG.md must be '## [{version}] - YYYY-MM-DD'"
+    );
+    assert!(
+        is_bilingual(section),
+        "the [{version}] section of CHANGELOG.md needs English and Deutsch"
+    );
+}
+
+fn is_date(text: &str) -> bool {
+    let number = |part: &str, digits: usize| {
+        (part.len() == digits && part.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| part.parse::<u32>().ok())
+            .flatten()
+    };
+    let parts: Vec<&str> = text.split('-').collect();
+    let [year, month, day] = parts.as_slice() else {
+        return false;
+    };
+    matches!(
+        (number(year, 4), number(month, 2), number(day, 2)),
+        (Some(_), Some(1..=12), Some(1..=31))
+    )
 }
 
 fn is_semantic_version(text: &str) -> bool {
@@ -126,6 +167,11 @@ fn lockfile_matches_the_workspace_version() {
 #[test]
 fn changelog_keeps_unreleased_on_top() {
     assert_unreleased_is_valid(&read("CHANGELOG.md"));
+}
+
+#[test]
+fn newest_changelog_section_matches_the_version() {
+    assert_newest_release_is(&read("CHANGELOG.md"), VERSION);
 }
 
 #[test]
@@ -304,6 +350,51 @@ fn unreleased_entries_in_one_language_are_rejected() {
 }
 
 #[test]
+fn newest_release_section_is_validated() {
+    assert_newest_release_is(
+        &format!("# Changelog\n\n## [Unreleased]\n\n{RELEASE_0_2_0}\n## [0.1.0] - 2026-11-30\n"),
+        "0.2.0",
+    );
+    assert_newest_release_is(&format!("# Changelog\n\n{RELEASE_0_2_0}"), "0.2.0");
+}
+
+#[test]
+#[should_panic(expected = "must be [0.2.1], not Some(\"0.2.0\")")]
+fn version_without_changelog_section_is_rejected() {
+    assert_newest_release_is(
+        &format!("# Changelog\n\n## [Unreleased]\n\n{RELEASE_0_2_0}"),
+        "0.2.1",
+    );
+}
+
+#[test]
+#[should_panic(expected = "must be [0.2.0], not None")]
+fn changelog_without_version_sections_is_rejected() {
+    assert_newest_release_is("# Changelog\n\n## [Unreleased]\n", "0.2.0");
+}
+
+#[test]
+#[should_panic(expected = "must be '## [0.2.0] - YYYY-MM-DD'")]
+fn version_heading_without_date_is_rejected() {
+    assert_newest_release_is(
+        &format!(
+            "# Changelog\n\n{}",
+            RELEASE_0_2_0.replace(" - 2026-12-01", "")
+        ),
+        "0.2.0",
+    );
+}
+
+#[test]
+#[should_panic(expected = "[0.2.0] section of CHANGELOG.md needs English and Deutsch")]
+fn version_section_in_one_language_is_rejected() {
+    assert_newest_release_is(
+        "# Changelog\n\n## [0.2.0] - 2026-12-01\n\n### English\n\n- New\n",
+        "0.2.0",
+    );
+}
+
+#[test]
 fn version_helpers_detect_versions() {
     assert!(is_semantic_version("1.2.3"));
     assert!(is_semantic_version("0.3.0-beta.1"));
@@ -311,4 +402,9 @@ fn version_helpers_detect_versions() {
     assert!(!is_semantic_version("1.2.3-"));
     assert!(contains_version_literal("AppVersion=0.2.0"));
     assert!(!contains_version_literal("AppVersion={#AppVersion}"));
+    assert!(is_date("2026-12-07"));
+    assert!(!is_date("2026-13-01"));
+    assert!(!is_date("2026-12-7"));
+    assert!(!is_date("07.12.2026"));
+    assert!(!is_date("2026-12-07 (beta)"));
 }

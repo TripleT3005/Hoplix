@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use hoplix_core::{
-    ConnectionParams, Error, ErrorKind, ExportError, ExportFile, ExportScope, Keyring, Route,
-    SecretBackend, Site, SiteExport, SiteList, Vault, config_dir, decrypt_export, encrypt_export,
-    jump_secret_name, proxy_secret_name, secret_name, shown_name, unlock_vault, utc_date,
+    ConnectionParams, Error, ErrorKind, ExportError, ExportFile, ExportScope, ImportSummary,
+    Keyring, Route, SecretBackend, Site, SiteExport, SiteList, Vault, config_dir,
+    create_vault_from_keyring, decrypt_export, encrypt_export, is_portable, jump_secret_name,
+    proxy_secret_name, secret_name, shown_name, unlock_vault, utc_date,
 };
 
 use crate::arguments::Options;
@@ -219,14 +220,21 @@ pub(crate) async fn import_sites(file: &Path, options: &Options) -> Result<(), S
     };
     let directory = config_dir().ok_or("no Hoplix configuration folder")?;
     let mut sites = load_sites()?;
+    let saved: Vec<String> = sites
+        .sites
+        .iter()
+        .flat_map(Site::saved_secret_names)
+        .collect();
     let folder = options
         .folder
         .clone()
         .unwrap_or_else(|| format!("Imported {}", utc_date(std::time::SystemTime::now())));
     let summary = export.import_into(&mut sites, &folder);
     let mut vault = None;
-    if !summary.stored.is_empty() && SecretBackend::detect(&directory) == SecretBackend::Vault {
-        vault = Some(open_vault(&directory, options).await?);
+    if !summary.stored.is_empty()
+        && SecretBackend::configured(&directory, is_portable()) == SecretBackend::Vault
+    {
+        vault = Some(vault_for_import(&directory, options, &saved).await?);
     }
     sites
         .save(&directory)
@@ -246,13 +254,27 @@ pub(crate) async fn import_sites(file: &Path, options: &Options) -> Result<(), S
         summary.sites,
         import_place(&summary.folder)
     );
-    if summary.skipped > 0 {
-        eprintln!(
-            "{} site(s) in the file use S3, which hoplix-cli no longer supports, and were not imported",
-            summary.skipped
-        );
+    for warning in import_warnings(&summary) {
+        eprintln!("{warning}");
     }
     unsaved_passwords(summary.stored.len(), &failures)
+}
+
+fn import_warnings(summary: &ImportSummary) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if summary.skipped > 0 {
+        warnings.push(format!(
+            "{} site(s) in the file use S3, which hoplix-cli no longer supports, and were not imported",
+            summary.skipped
+        ));
+    }
+    if summary.removed_paths > 0 {
+        warnings.push(format!(
+            "{} local folder(s) and key file(s) in the file point to a network share, a device or a parent folder and were removed from the imported sites",
+            summary.removed_paths
+        ));
+    }
+    warnings
 }
 
 fn import_place(folder: &str) -> String {
@@ -290,12 +312,42 @@ async fn open_vault(directory: &Path, options: &Options) -> Result<Vault, String
         .master_password_env
         .as_deref()
         .ok_or_else(|| describe(Error::new(ErrorKind::VaultLocked, "")))?;
-    unlock_vault(
+    unlock_vault(directory.to_path_buf(), master_password(variable)?)
+        .await
+        .map_err(describe)
+}
+
+/// The vault for imported passwords. In portable mode it is created when missing, because
+/// passwords in the keyring would stay on the computer; like the app, creating it moves the
+/// passwords of the saved sites from the keyring into it.
+async fn vault_for_import(
+    directory: &Path,
+    options: &Options,
+    saved: &[String],
+) -> Result<Vault, String> {
+    if Vault::exists(directory) {
+        return open_vault(directory, options).await;
+    }
+    let variable = options.master_password_env.as_deref().ok_or(
+        "portable Hoplix saves passwords in a file protected by a master password: pass --master-password-env <name> to create it, or set it up in Hoplix under Settings > Saved passwords",
+    )?;
+    create_vault_from_keyring(
+        &Keyring::default(),
         directory.to_path_buf(),
-        secret(variable, "master password")?,
+        master_password(variable)?,
+        saved,
     )
     .await
+    .map(|moved| moved.target)
     .map_err(describe)
+}
+
+fn master_password(variable: &str) -> Result<String, String> {
+    let password = secret(variable, "master password")?;
+    if password.is_empty() {
+        return Err("the environment variable for the master password is empty".to_string());
+    }
+    Ok(password)
 }
 
 fn describe_export(error: ExportError) -> String {
@@ -558,6 +610,73 @@ auth = password
             .map(|_| ())
             .expect_err("no key file");
         assert!(message.starts_with(r"the site Plain\u{1b}[2J does not sign in"));
+    }
+
+    #[test]
+    fn portable_imports_create_the_vault_with_the_master_password() {
+        let directory =
+            std::env::temp_dir().join(format!("hoplix-cli-portable-vault-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("creating failed");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+
+        let message = runtime
+            .block_on(vault_for_import(&directory, &Options::default(), &[]))
+            .map(|_| ())
+            .expect_err("created without a master password");
+        assert!(message.contains("--master-password-env"), "{message}");
+        assert!(!Vault::exists(&directory));
+
+        let options = Options {
+            master_password_env: Some(VARIABLE.to_string()),
+            ..Options::default()
+        };
+        let mut created = runtime
+            .block_on(vault_for_import(&directory, &options, &[]))
+            .expect("created");
+        let secret = variable();
+        created.set(&secret_name("abc"), &secret).expect("stored");
+        let opened = runtime
+            .block_on(vault_for_import(&directory, &options, &[]))
+            .expect("opened");
+        assert!(
+            opened.get(&secret_name("abc")).expect("readable") == Some(secret),
+            "the reopened vault lost the secret"
+        );
+        std::fs::remove_dir_all(directory).expect("cleaning up failed");
+    }
+
+    #[test]
+    fn imports_report_skipped_sites_and_removed_paths() {
+        let export = SiteExport {
+            list: SiteList::parse(
+                "[site]
+id = s3a
+name = Media
+protocol = s3
+[site]
+id = web1
+name = Web
+protocol = sftp
+host = web.example.test
+key_path = /dev/zero
+local_path = //files.example.test/share
+",
+            ),
+            secrets: BTreeMap::new(),
+        };
+        let summary = export.import_into(&mut SiteList::default(), "");
+        assert_eq!(
+            import_warnings(&summary),
+            [
+                "1 site(s) in the file use S3, which hoplix-cli no longer supports, and were not imported",
+                "2 local folder(s) and key file(s) in the file point to a network share, a device or a parent folder and were removed from the imported sites",
+            ]
+        );
+        let plain = SiteExport::default().import_into(&mut SiteList::default(), "");
+        assert!(import_warnings(&plain).is_empty());
     }
 
     #[test]

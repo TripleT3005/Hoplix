@@ -159,7 +159,7 @@ pub(crate) async fn get(url: &str, user_agent: &str) -> Result<Vec<u8>> {
 // Connections
 
 fn tls_config() -> Result<Arc<ClientConfig>> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crate::certificates::crypto_provider();
     let verifier = Verifier::new(Arc::clone(&provider)).map_err(tls_error)?;
     let mut config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

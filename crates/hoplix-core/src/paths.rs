@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 // Constants
 
+pub const SETTINGS_FILE: &str = "settings.conf";
 const CONFIG_OVERRIDE: &str = "HOPLIX_CONFIG_DIR";
 const PORTABLE_MARKER: &str = "hoplix.portable";
 const PORTABLE_CONFIG_DIR: &str = "config";

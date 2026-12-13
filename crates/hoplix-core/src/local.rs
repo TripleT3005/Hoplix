@@ -31,6 +31,16 @@ impl FileSystem for LocalFileSystem {
         Box::pin(blocking(move || read_directory(&path)))
     }
 
+    fn file_key(&self, path: &str) -> BoxFuture<'_, Option<String>> {
+        let path = path.to_string();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || file_key(Path::new(&path)))
+                .await
+                .ok()
+                .flatten()
+        })
+    }
+
     fn metadata(&self, path: &str) -> BoxFuture<'_, Result<Entry>> {
         let path = path.to_string();
         Box::pin(blocking(move || {
@@ -280,6 +290,23 @@ fn same_file(a: &Path, b: &Path) -> bool {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }
+}
+
+// Opening a path follows links, so the key is that of the file the path finally reaches.
+#[cfg(unix)]
+fn file_key(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs::metadata(path).ok()?;
+    Some(format!("{}:{}", metadata.dev(), metadata.ino()))
+}
+
+// The final path resolves links, junctions, `subst` drives, short names, `/` and the case that
+// Windows ignores. A hard link keeps a path of its own, so it is not recognised.
+#[cfg(not(unix))]
+fn file_key(path: &Path) -> Option<String> {
+    fs::canonicalize(path)
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 // Windows removes links to folders (symbolic links and junctions, even broken ones) like folders;

@@ -1,7 +1,7 @@
 use std::fmt;
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use data_encoding::BASE64;
-use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::key_value::to_hex;
 use crate::{Error, ErrorKind, HashAlgorithm, Result};
@@ -556,13 +556,19 @@ mod tests {
             .expect("header")
             .expect("some header");
         let expected = BASE64.encode(format!("demo:{}", credentials.password).as_bytes());
-        assert_eq!(header, format!("Basic {expected}"));
+        assert!(
+            header == format!("Basic {expected}"),
+            "the Basic header differs"
+        );
         let colon = Credentials {
             username: "a:b".to_string(),
             ..credentials.clone()
         };
         assert!(State::Basic.header(&colon, "GET", "/").is_err());
-        assert_eq!(State::None.header(&credentials, "GET", "/"), Ok(None));
+        assert!(
+            State::None.header(&credentials, "GET", "/") == Ok(None),
+            "a header was sent without a challenge"
+        );
         assert!(!format!("{credentials:?}").contains(&credentials.password));
     }
 }

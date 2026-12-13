@@ -57,12 +57,12 @@ pub use connection::{
 };
 pub use encoding::{decode_windows_1252, encode_windows_1252};
 pub use entry::{Entry, EntryKind, SortKey, SortOrder, compare_names, sort_entries};
-pub use error::{Error, ErrorKind, Result};
+pub use error::{Error, ErrorKind, Reason, Result};
 pub use file_system::{
     BoxFuture, FileSystem, Reader, WINDOWS_RESERVED_NAMES, Writer, can_resume, copy_file,
     create_directory_all, fallback_name, invalid_name, is_safe_local_name, is_safe_name,
-    is_safe_windows_name, is_valid_name, is_windows_reserved, read_head, remove_recursive,
-    shown_child, shown_name,
+    is_safe_windows_name, is_same_file, is_same_or_inside, is_valid_name, is_windows_reserved,
+    read_head, remove_recursive, revealed_name, shown_child, shown_name,
 };
 pub use ftp::{FtpFileSystem, ensure_passive_mode};
 pub use history::{
@@ -78,7 +78,7 @@ pub use options::{
     ConnectionOptions, DEFAULT_CONNECT_TIMEOUT, DEFAULT_SSH_KEEPALIVE, FileNameEncoding, FtpMode,
     MAX_TIMEOUT_SECONDS, seconds_from_text, seconds_text,
 };
-pub use paths::{TrustStore, config_dir, is_portable, portable_dir};
+pub use paths::{SETTINGS_FILE, TrustStore, config_dir, is_portable, portable_dir};
 pub use properties::{
     FolderSize, PERMISSION_BITS, PermissionChange, Properties, WindowsAttributes, folder_size,
     mode_text, parse_mode, parse_permission_text, permission_text, set_permissions_with,
@@ -99,9 +99,9 @@ pub use route::{
 };
 pub use search::{NameFilter, Search, SearchBatch, SearchHit};
 pub use secrets::{
-    DEFAULT_ITERATIONS, Keyring, Moved, SecretBackend, SecretSlot, VAULT_FILE, Vault,
-    change_master_password, create_vault_from_keyring, jump_secret_name, move_to_keyring,
-    proxy_secret_name, secret_name, site_id_of, unlock_vault,
+    DEFAULT_ITERATIONS, Keyring, Moved, PORTABLE_KEYRING_SETTING, SecretBackend, SecretSlot,
+    VAULT_FILE, Vault, change_master_password, create_vault_from_keyring, jump_secret_name,
+    move_to_keyring, proxy_secret_name, secret_name, site_id_of, unlock_vault,
 };
 pub use sftp::SftpFileSystem;
 pub use site_export::{
@@ -123,7 +123,8 @@ pub use storage::{remove_if_present, write_atomically};
 pub use sync::{
     CompareOptions, CompareStatus, ComparedEntry, DEFAULT_TIME_TOLERANCE, Pattern, Side,
     SyncAction, SyncDirection, SyncEndpoint, SyncMode, SyncOptions, SyncPlan, SyncSummary,
-    build_plan, compare, compare_entries, execute_plan, execute_plan_with, plan, refine,
+    build_plan, check_separate_folders, compare, compare_entries, execute_plan, execute_plan_with,
+    plan, refine,
 };
 pub use transfer::{
     CaseCheck, Conflict, ConflictDecision, ConflictPolicy, DEFAULT_PARALLELISM, DEFAULT_RETRIES,

@@ -18,7 +18,7 @@ pub(crate) fn create_key(file: &Path, options: &Options) -> Result<(), String> {
     let passphrase = options
         .passphrase_env
         .as_deref()
-        .map(|name| secret(name, "key passphrase"))
+        .map(new_key_passphrase)
         .transpose()?;
     let comment = options.comment.clone().unwrap_or_else(default_comment);
     let created = generate_key(file, &comment, passphrase.as_deref(), options.overwrite).map_err(
@@ -38,6 +38,19 @@ pub(crate) fn create_key(file: &Path, options: &Options) -> Result<(), String> {
     println!("fingerprint:      {}", created.fingerprint);
     println!("{}", created.public_line);
     Ok(())
+}
+
+/// An empty variable usually stands for a missing value, such as a secret that a CI job did not
+/// get; using it would leave the private key unencrypted against the wish to encrypt it.
+fn new_key_passphrase(variable: &str) -> Result<String, String> {
+    let passphrase = secret(variable, "key passphrase")?;
+    if passphrase.is_empty() {
+        return Err(
+            "the environment variable for the key passphrase is empty; leave out --passphrase-env to create a key without a passphrase"
+                .to_string(),
+        );
+    }
+    Ok(passphrase)
 }
 
 fn default_comment() -> String {

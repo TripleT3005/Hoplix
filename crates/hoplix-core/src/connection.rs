@@ -94,6 +94,16 @@ impl HostAddress {
     }
 }
 
+impl fmt::Display for HostAddress {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.host.contains(':') {
+            write!(formatter, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(formatter, "{}:{}", self.host, self.port)
+        }
+    }
+}
+
 pub type HostKeyApprover = Arc<dyn Fn(&Error) -> Option<HostKeyTrust> + Send + Sync>;
 
 impl HostKeyTrust {
@@ -300,6 +310,15 @@ mod tests {
     }
 
     #[test]
+    fn addresses_show_the_port_and_bracket_ipv6() {
+        assert_eq!(
+            HostAddress::new("files.test", 22).to_string(),
+            "files.test:22"
+        );
+        assert_eq!(HostAddress::new("::1", 2222).to_string(), "[::1]:2222");
+    }
+
+    #[test]
     fn labels_hide_the_default_port() {
         let password = Authentication::Password(test_password());
         assert_eq!(params(22, password.clone()).label(), "demo@example.test");
@@ -310,17 +329,15 @@ mod tests {
     fn urls_name_user_host_and_path_but_no_secret() {
         let secret = test_password();
         let sftp = params(22, Authentication::Password(secret.clone()));
-        assert_eq!(
-            sftp.url("/var/www/a b#1.txt"),
-            "sftp://demo@example.test/var/www/a%20b%231.txt"
-        );
+        let sftp_url = sftp.url("/var/www/a b#1.txt");
         let mut ftp = params(2121, Authentication::Password(secret.clone()));
         ftp.protocol = Protocol::FtpsImplicit;
         ftp.username = "web:admin@site".to_string();
         ftp.host = "::1".to_string();
         let url = ftp.url("Grüße");
+        assert!(!url.contains(&secret) && !sftp_url.contains(&secret));
+        assert_eq!(sftp_url, "sftp://demo@example.test/var/www/a%20b%231.txt");
         assert_eq!(url, "ftps://web%3Aadmin%40site@[::1]:2121/Gr%C3%BC%C3%9Fe");
-        assert!(!url.contains(&secret) && !sftp.url("/").contains(&secret));
         assert_eq!(encode_url_path("/a:b@c/~d"), "/a:b@c/~d");
     }
 

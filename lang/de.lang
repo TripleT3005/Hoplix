@@ -94,6 +94,11 @@ error.prompt_cancelled = Die Anmeldung bei {target} wurde abgebrochen.
 error.prompt_unavailable = {target} fragt nach weiteren Anmeldedaten, aber hier kann niemand antworten.
 error.at_hop = Bei {hop}: {detail}
 error.server_closed = {target} hat die Verbindung beendet: „{message}“
+error.timed_out = {target} hat nicht rechtzeitig geantwortet. Vielleicht ist der Server offline oder eine Firewall verwirft die Verbindung; manche Server sperren eine Adresse auch eine Zeit lang nach mehreren fehlgeschlagenen Anmeldungen.
+error.refused = {target} hat die Verbindung abgelehnt. Prüfe Servername und Port; vielleicht läuft dort kein solcher Dienst oder eine Firewall weist die Verbindung ab.
+error.host_not_found = Der Server {host} wurde nicht gefunden. Prüfe den Namen und die Netzwerkverbindung.
+error.unreachable = {target} ist aus diesem Netzwerk nicht erreichbar. Prüfe die Netzwerkverbindung.
+error.not_connected = Nicht mit {target} verbunden.
 
 # Status
 status.items.one = 1 Eintrag
@@ -196,6 +201,7 @@ certificate.text = Das Zertifikat von {host} ist nicht von einer vertrauenswürd
 # Operations
 dialog.cancel = Abbrechen
 operation.name = Name
+operation.hidden_characters = Enthält unsichtbare Zeichen: {name}
 operation.new_folder = Neuer Ordner
 operation.new_folder.title = Neuer Ordner
 operation.new_folder.confirm = Anlegen
@@ -222,6 +228,14 @@ edit.open_failed = Die Datei konnte nicht geöffnet werden: {detail}
 edit.download_failed = „{name}“ konnte zum Bearbeiten nicht heruntergeladen werden.
 edit.upload_failed = „{name}“ konnte nicht hochgeladen werden und bleibt als geändert markiert.
 edit.folder_failed = Es konnte kein temporärer Ordner zum Bearbeiten angelegt werden: {detail}
+edit.pending.title = Bearbeitete Dateien sind nicht hochgeladen
+edit.pending.window = Änderungen an diesen Dateien sind noch nicht auf dem Server. Beim Beenden löscht Hoplix seine Kopien und bricht laufende Uploads ab:
+edit.pending.tab = Änderungen an diesen Dateien sind noch nicht auf dem Server, und Hoplix beobachtet sie nicht mehr, wenn der Tab geschlossen wird:
+edit.pending.uploading = {name} (wird hochgeladen …)
+edit.pending.waiting_window = Hoplix wird beendet, sobald das Hochladen abgeschlossen ist.
+edit.pending.waiting_tab = Der Tab wird geschlossen, sobald das Hochladen abgeschlossen ist.
+edit.pending.upload = Hochladen und schließen
+edit.pending.discard = Ohne Hochladen schließen
 settings.editor = Editor
 settings.editor.placeholder = Leer: Standardprogramm des Systems
 settings.editor.hint = Bearbeiten ({shortcut}) öffnet Dateien mit diesem Programm oder dieser Befehlszeile, zum Beispiel code --wait %1 oder "C:\\Program Files\\Notepad++\\notepad++.exe" -multiInst %1. %1 steht für die Datei; fehlt es, wird die Datei als letztes Argument angehängt. Pfade mit Leerzeichen in Anführungszeichen setzen. Öffnen (Doppelklick oder Eingabetaste) nutzt das Standardprogramm. Dateien vom Server werden in einen temporären Ordner heruntergeladen und beobachtet; ändern sie sich, bietet Hoplix das Hochladen an und löscht die Kopien beim Beenden.
@@ -329,6 +343,7 @@ sites.import.encrypted = Die Datei ist verschlüsselt. Gib das Passwort ein, das
 sites.import.confirm = Importieren
 sites.import.done = {count} Server und {passwords} Passwort/Passwörter nach „{folder}“ importiert.
 sites.import.skipped = Server aus der Datei, die S3 nutzen ({count}), wurden nicht importiert, weil Hoplix S3 nicht mehr unterstützt.
+sites.import.paths_removed = Lokale Ordner und Schlüsseldateien, die auf eine Netzwerkfreigabe, ein Gerät oder einen übergeordneten Ordner zeigen ({count}), wurden aus den importierten Servern entfernt.
 connect.save_as_site = Als Server speichern
 connect.save_password = Passwort speichern
 connect.save_passphrase = Passphrase speichern
@@ -379,6 +394,7 @@ error.secret_storage = Der Schlüsselbund des Systems ist nicht verfügbar: {det
 error.checksum_mismatch = Die Prüfsumme der Kopie stimmt nicht mit dem Original überein: {detail}
 error.insufficient_storage = Die Datei passt nicht: Sie ist zu groß oder es ist nicht genug Platz frei: {detail}
 error.invalid_name = Übersprungen, der Name ist hier nicht erlaubt: {detail}
+error.same_file = Quelle und Ziel sind dieselbe Datei: {detail}
 
 # Transfers
 settings.parallel_transfers = Gleichzeitige Übertragungen

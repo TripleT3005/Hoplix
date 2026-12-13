@@ -25,7 +25,7 @@ use std::fmt;
 
 use hoplix_core::{
     AGENT_EMPTY, AGENT_MISSING, AGENT_REJECTED, ANONYMOUS_USER, Error, ErrorKind, PROMPT_CANCELLED,
-    PROMPT_UNAVAILABLE, SERVER_CLOSED,
+    PROMPT_UNAVAILABLE, Reason, SERVER_CLOSED, revealed_name, shown_name,
 };
 use iced::widget::{Space, button, column, container, responsive, row, stack, text};
 use iced::{Alignment, Element, Length};
@@ -274,7 +274,7 @@ fn tab_status(app: &Hoplix) -> String {
             strings.get("session.disconnected").to_string()
         }
         Some(tab) if tab.state == LoadState::Loading => {
-            strings.format("status.loading", &[("path", &tab.path_input)])
+            strings.format("status.loading", &[("path", &shown_name(&tab.path_input))])
         }
         Some(tab) if tab.is_filtered() => strings.format(
             "status.filtered",
@@ -323,18 +323,23 @@ pub fn results_list_id(tab: TabId) -> String {
     format!("results-{tab}")
 }
 
+// Names from servers and imported site lists are shown through `shown_name`, as in the CLI: a
+// bidi override would show "invoice\u{202E}fdp.exe" as "invoiceexe.pdf". Inputs and operations
+// keep the real name.
 pub fn tab_title(tab: &Tab) -> String {
     let name = tab.file_system.file_name(&tab.path);
-    if let Some(title) = &tab.title {
-        return format!("{title}: {name}");
-    }
-    match tab.file_system.label() {
-        Some(label) => format!("{label}: {name}"),
-        None => name.to_string(),
-    }
+    let title = match (&tab.title, tab.file_system.label()) {
+        (Some(title), _) => format!("{title}: {name}"),
+        (None, Some(label)) => format!("{label}: {name}"),
+        (None, None) => name.to_string(),
+    };
+    shown_name(&title).into_owned()
 }
 
 pub fn error_text(strings: &Strings, error: &Error) -> String {
+    if let Some(text) = reason_text(strings, error) {
+        return text;
+    }
     let key = match error.kind() {
         ErrorKind::NotFound => "error.not_found",
         ErrorKind::PermissionDenied => "error.permission_denied",
@@ -354,10 +359,36 @@ pub fn error_text(strings: &Strings, error: &Error) -> String {
         ErrorKind::ChecksumMismatch => "error.checksum_mismatch",
         ErrorKind::InsufficientStorage => "error.insufficient_storage",
         ErrorKind::InvalidName => "error.invalid_name",
+        ErrorKind::SameFile => "error.same_file",
         ErrorKind::Unsupported => "error.unsupported",
         ErrorKind::Other => "error.other",
     };
-    strings.format(key, &[("detail", error.detail())])
+    strings.format(key, &[("detail", &shown_name(error.detail()))])
+}
+
+fn reason_text(strings: &Strings, error: &Error) -> Option<String> {
+    let reason = error.reason()?;
+    let address = error.address();
+    let (key, name, value) = match reason {
+        Reason::HostNotFound => (
+            "error.host_not_found",
+            "host",
+            address
+                .map_or(error.detail(), |address| &address.host)
+                .to_string(),
+        ),
+        Reason::TimedOut => ("error.timed_out", "target", target(error)),
+        Reason::Refused => ("error.refused", "target", target(error)),
+        Reason::Unreachable => ("error.unreachable", "target", target(error)),
+        Reason::NotConnected => ("error.not_connected", "target", target(error)),
+    };
+    Some(strings.format(key, &[(name, &shown_name(&value))]))
+}
+
+fn target(error: &Error) -> String {
+    error
+        .address()
+        .map_or_else(|| error.detail().to_string(), ToString::to_string)
 }
 
 pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> String {
@@ -367,7 +398,10 @@ pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> 
         && error.hop().is_none()
         && let Some(target) = detail.strip_prefix(&format!("{ANONYMOUS_USER}@"))
     {
-        return strings.format("error.anonymous_refused", &[("target", target)]);
+        return strings.format(
+            "error.anonymous_refused",
+            &[("target", &shown_name(target))],
+        );
     }
     if error.kind() == ErrorKind::AuthenticationFailed {
         let agent = [
@@ -379,7 +413,7 @@ pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> 
         ];
         for (marker, key) in agent {
             if let Some((target, _)) = detail.split_once(&format!(": {marker}")) {
-                return strings.format(key, &[("target", target)]);
+                return strings.format(key, &[("target", &shown_name(target))]);
             }
         }
     }
@@ -388,14 +422,18 @@ pub fn connect_error_text(strings: &Strings, error: &Error, anonymous: bool) -> 
     {
         return strings.format(
             "error.server_closed",
-            &[("target", target), ("message", message)],
+            &[
+                ("target", &shown_name(target)),
+                ("message", &shown_name(message)),
+            ],
         );
     }
     let text = error_text(strings, error);
     match error.hop() {
-        Some(hop) if !detail.contains(hop) => {
-            strings.format("error.at_hop", &[("hop", hop), ("detail", &text)])
-        }
+        Some(hop) if error.reason().is_some() || !detail.contains(hop) => strings.format(
+            "error.at_hop",
+            &[("hop", &shown_name(hop)), ("detail", &text)],
+        ),
         _ => text,
     }
 }
@@ -414,6 +452,14 @@ pub fn warning<'a>(content: String) -> Element<'a, Message> {
         .width(Length::Fill)
         .style(theme::warning)
         .into()
+}
+
+pub fn hidden_characters_warning<'a>(
+    strings: &Strings,
+    value: &str,
+) -> Option<Element<'a, Message>> {
+    revealed_name(value)
+        .map(|name| warning(strings.format("operation.hidden_characters", &[("name", &name)])))
 }
 
 #[cfg(test)]
@@ -435,6 +481,98 @@ mod tests {
         let other = Error::new(ErrorKind::ConnectionFailed, "bastion.test: Disconnected");
         assert!(
             connect_error_text(&crate::i18n::load("en"), &other, false).contains("Disconnected")
+        );
+    }
+
+    #[test]
+    fn failed_connections_name_the_reason_and_the_server() {
+        let en = crate::i18n::load("en");
+        let de = crate::i18n::load("de");
+        let late = Error::timed_out("files.test", 22);
+        assert_eq!(
+            connect_error_text(&en, &late, false),
+            "files.test:22 did not answer in time. The server may be offline or a firewall may be dropping the connection; some servers also block an address for a while after several failed sign-ins."
+        );
+        assert_eq!(
+            connect_error_text(&de, &late, false),
+            "files.test:22 hat nicht rechtzeitig geantwortet. Vielleicht ist der Server offline oder eine Firewall verwirft die Verbindung; manche Server sperren eine Adresse auch eine Zeit lang nach mehreren fehlgeschlagenen Anmeldungen."
+        );
+        let failed = |reason| {
+            Error::new(ErrorKind::ConnectionFailed, "::1: os error")
+                .at_address("::1", 2121)
+                .because(reason)
+        };
+        assert_eq!(
+            error_text(&en, &failed(Reason::Refused)),
+            "[::1]:2121 refused the connection. Check the server name and port; no such service may be running there, or a firewall turns the connection away."
+        );
+        assert_eq!(
+            error_text(&de, &failed(Reason::Refused)),
+            "[::1]:2121 hat die Verbindung abgelehnt. Prüfe Servername und Port; vielleicht läuft dort kein solcher Dienst oder eine Firewall weist die Verbindung ab."
+        );
+        assert_eq!(
+            error_text(&en, &failed(Reason::HostNotFound)),
+            "The server ::1 was not found. Check the name and the network connection."
+        );
+        assert_eq!(
+            error_text(&de, &failed(Reason::Unreachable)),
+            "[::1]:2121 ist aus diesem Netzwerk nicht erreichbar. Prüfe die Netzwerkverbindung."
+        );
+        let offline = Error::new(ErrorKind::ConnectionFailed, "Web").because(Reason::NotConnected);
+        assert_eq!(error_text(&en, &offline), "Not connected to Web.");
+        assert_eq!(error_text(&de, &offline), "Nicht mit Web verbunden.");
+        let plain = Error::new(ErrorKind::ConnectionFailed, "files.test: reset");
+        assert_eq!(
+            error_text(&en, &plain),
+            "The connection failed: files.test: reset"
+        );
+    }
+
+    #[test]
+    fn failures_at_a_proxy_or_jump_host_name_it() {
+        let strings = crate::i18n::load("en");
+        let proxy = "socks5://proxy.test:1080";
+        let refused = Error::new(
+            ErrorKind::ConnectionFailed,
+            format!("proxy {proxy}: proxy.test:1080: refused"),
+        )
+        .at_address("proxy.test", 1080)
+        .because(Reason::Refused)
+        .at_hop(proxy);
+        assert!(
+            connect_error_text(&strings, &refused, false).starts_with(
+                "At socks5://proxy.test:1080: proxy.test:1080 refused the connection."
+            ),
+            "{}",
+            connect_error_text(&strings, &refused, false)
+        );
+        let jump = Error::timed_out("jump\u{202E}.test", 22).at_hop("hop@jump.test");
+        assert!(
+            connect_error_text(&strings, &jump, false)
+                .starts_with("At hop@jump.test: jump.test:22 did not answer in time."),
+            "{}",
+            connect_error_text(&strings, &jump, false)
+        );
+    }
+
+    #[test]
+    fn errors_show_server_texts_without_control_and_bidi_characters() {
+        let strings = crate::i18n::load("en");
+        let missing = Error::new(ErrorKind::NotFound, "/srv/invoice\u{202E}fdp.exe");
+        assert_eq!(
+            error_text(&strings, &missing),
+            "The path does not exist: /srv/invoicefdp.exe"
+        );
+        let detail = format!("relay\u{2067}@bastion.test: {SERVER_CLOSED}: Use\u{1b}[2J relay");
+        let closed = Error::new(ErrorKind::ConnectionFailed, detail).at_hop("relay@bastion.test");
+        assert_eq!(
+            connect_error_text(&strings, &closed, false),
+            r"relay@bastion.test closed the connection: “Use\u{1b}[2J relay”"
+        );
+        let at_hop = Error::new(ErrorKind::Other, "refused").at_hop("jump\u{202E}.test");
+        assert_eq!(
+            connect_error_text(&strings, &at_hop, false),
+            "At jump.test: Something went wrong: refused"
         );
     }
 }

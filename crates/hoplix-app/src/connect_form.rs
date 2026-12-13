@@ -380,7 +380,10 @@ mod tests {
             form.apply(field);
         }
         outputs.push(format!("{form:?}"));
-        assert_eq!(&*form.jump.passphrase, secrets[3]);
+        assert!(
+            *form.jump.passphrase == secrets[3],
+            "the jump passphrase was not taken over"
+        );
         for output in &outputs {
             for secret in &secrets {
                 assert!(!output.contains(secret), "Debug output reveals a secret");
@@ -447,7 +450,7 @@ mod tests {
         form.apply(Field::Method(AuthMethod::Anonymous));
         form.apply(Field::Username(String::new()));
         assert!(form.is_anonymous() && !form.uses_secret() && form.ready_to_connect());
-        assert_eq!(form.secret(), "");
+        assert!(form.secret().is_empty(), "anonymous sign-ins have a secret");
         let params = form.to_params().expect("form is valid");
         assert_eq!(params.username, ANONYMOUS_USER);
         assert_eq!(params.authentication, Authentication::anonymous());
@@ -478,8 +481,14 @@ mod tests {
         assert!(form.save_password);
         let passphrase = test_password();
         form.set_secret(passphrase.clone());
-        assert_eq!(&*form.passphrase, passphrase);
-        assert_eq!(form.secret(), passphrase);
+        assert!(
+            *form.passphrase == passphrase,
+            "the passphrase was not filled in"
+        );
+        assert!(
+            form.secret() == passphrase,
+            "the passphrase is not the secret"
+        );
         assert_eq!(form.site_auth(), SiteAuth::KeyFile);
 
         site.protocol = Protocol::Ftp;
@@ -488,7 +497,7 @@ mod tests {
         assert_eq!(form.port, "");
         let password = test_password();
         form.set_secret(password.clone());
-        assert_eq!(&*form.password, password);
+        assert!(*form.password == password, "the password was not filled in");
         assert_eq!(form.site_auth(), SiteAuth::Password);
     }
 
@@ -563,12 +572,13 @@ mod tests {
             route.jump_hosts[0].authentication,
             Authentication::Password(password.clone())
         );
-        assert_eq!(
+        assert!(
             route
                 .proxy
                 .and_then(|proxy| proxy.credentials)
-                .map(|c| c.password),
-            Some(password.clone())
+                .map(|c| c.password)
+                == Some(password.clone()),
+            "the proxy password was not taken over"
         );
 
         form.apply(Field::Jump(JumpField::Relay(true)));

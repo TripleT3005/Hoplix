@@ -320,7 +320,7 @@ fn encrypted_exports_carry_passwords_and_check_the_password() {
     fill_id(
         &mut harness,
         crate::site_exchange::CONFIRM_INPUT,
-        "different",
+        &test_password(),
     );
     assert!(harness.has("The passwords do not match."));
     assert!(!harness.contains("Passwords shorter than 12 characters"));
@@ -341,7 +341,7 @@ fn encrypted_exports_carry_passwords_and_check_the_password() {
     fill_id(&mut harness, PATH_INPUT, &file);
     confirm_dialog(&mut harness, "Import");
     assert!(harness.has("The file is encrypted. Enter the password that was used for the export."));
-    fill_id(&mut harness, PASSWORD_INPUT, "wrong");
+    fill_id(&mut harness, PASSWORD_INPUT, &test_password());
     confirm_dialog(&mut harness, "Import");
     assert!(harness.has("The password is wrong."));
     assert!(matches!(&harness.app.dialog, Some(Dialog::ImportSites(_))));
@@ -356,9 +356,9 @@ fn encrypted_exports_carry_passwords_and_check_the_password() {
         .find(|candidate| candidate.name == "Shop" && candidate.id != id)
         .expect("Shop was not imported");
     assert!(copy.save_secrets);
-    assert_eq!(
-        harness.keyring_secret(&copy.id).as_deref(),
-        Some(secret.as_str())
+    assert!(
+        harness.keyring_secret(&copy.id).as_deref() == Some(secret.as_str()),
+        "the imported copy did not get the password"
     );
     let wiki = list
         .sites
@@ -366,6 +366,40 @@ fn encrypted_exports_carry_passwords_and_check_the_password() {
         .find(|candidate| candidate.name == "Wiki" && !candidate.folder.is_empty())
         .expect("Wiki was not imported");
     assert!(!wiki.save_secrets);
+}
+
+#[test]
+fn imported_paths_to_network_shares_and_devices_are_removed() {
+    let mut harness = with_sites("import-paths", Layout::Modern, vec![site("Mail", HOST)]);
+    let mut shared = site("Shared", HOST);
+    shared.local_path = r"\\files.example.test\share".to_string();
+    shared.key_path = "/dev/zero".to_string();
+    let mut list = SiteList::default();
+    list.upsert(shared);
+    let export = hoplix_core::SiteExport {
+        list,
+        secrets: std::collections::BTreeMap::new(),
+    };
+    let file = harness.root.data().join("shared.hoplix-sites");
+    fs::write(&file, export.to_plain_text()).expect("writing failed");
+
+    harness.click("Sites");
+    harness.click("Import…");
+    fill_id(&mut harness, PATH_INPUT, &text_of(&file));
+    confirm_dialog(&mut harness, "Import");
+    assert!(harness.app.dialog.is_none());
+    assert!(harness.contains("1 site(s) and 0 password(s) imported"));
+    assert!(
+        harness.contains("a device or a parent folder (2) were removed from the imported sites")
+    );
+    let copy = stored(&harness)
+        .sites
+        .into_iter()
+        .find(|candidate| candidate.name == "Shared")
+        .expect("Shared was not imported");
+    assert_eq!(copy.local_path, "");
+    assert_eq!(copy.key_path, "");
+    assert_eq!(copy.host, HOST);
 }
 
 // Tree buttons

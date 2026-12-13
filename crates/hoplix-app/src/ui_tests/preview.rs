@@ -276,10 +276,15 @@ fn ctrl_shift_c_copies_local_paths_and_server_urls() {
         fakes::server_url(SERVER, &text_of(&remote.join("b c.txt"))),
     ]
     .join(LINE_BREAK);
+    assert!(
+        harness
+            .clipboard
+            .iter()
+            .all(|text| !text.contains(fakes::password()))
+    );
     assert_eq!(harness.clipboard, std::slice::from_ref(&expected));
     assert!(expected.starts_with("sftp://demo@files.example.test/"));
     assert!(expected.contains("b%20c.txt"));
-    assert!(!expected.contains(fakes::password()));
     assert!(harness.has("2 paths copied to the clipboard."));
 }
 

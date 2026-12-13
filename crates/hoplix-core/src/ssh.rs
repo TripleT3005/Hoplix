@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use russh::MethodKind;
 use russh::client::{self, AuthResult, DisconnectReason, Handle, KeyboardInteractiveAuthResponse};
-use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use russh::keys::{
+    Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::Instant;
@@ -148,6 +150,12 @@ struct NextHop<'a> {
     password: Option<&'a str>,
 }
 
+struct KeyTrust<'a> {
+    known_hosts: &'a Path,
+    trusted: Vec<HostKeyTrust>,
+    approver: Option<HostKeyApprover>,
+}
+
 struct PausingPrompter {
     inner: SharedPrompter,
     deadline: Arc<Mutex<Instant>>,
@@ -189,35 +197,61 @@ impl HostKeyCheck {
 
     fn verify(&self, key: &PublicKey) -> std::result::Result<(), Error> {
         let fingerprint = fingerprint(key);
-        match russh::keys::check_known_hosts_path(&self.host, self.port, key, &self.known_hosts) {
-            Ok(true) => Ok(()),
-            Err(russh::keys::Error::KeyChanged { .. }) => {
-                Err(Error::new(ErrorKind::HostKeyChanged, fingerprint)
-                    .at_address(&self.host, self.port))
-            }
-            Err(error) => Err(Error::new(ErrorKind::Other, error.to_string())),
-            Ok(false) => match self
-                .trusted
-                .iter()
-                .find(|trust| trust.applies_to(&self.host, self.port, &fingerprint))
-            {
-                Some(trust) => {
-                    if trust.remember {
-                        russh::keys::known_hosts::learn_known_hosts_path(
-                            &self.host,
-                            self.port,
-                            key,
-                            &self.known_hosts,
-                        )
-                        .map_err(|error| Error::new(ErrorKind::Other, error.to_string()))?;
-                    }
-                    Ok(())
+        let known = known_keys(&self.host, self.port, &self.known_hosts)?;
+        if known.iter().any(|known| known.key_data() == key.key_data()) {
+            return Ok(());
+        }
+        // Like OpenSSH, any other key of a known server counts as changed, also one of another
+        // type; otherwise offering only another type would pass as a first contact.
+        if !known.is_empty() {
+            return Err(Error::new(ErrorKind::HostKeyChanged, fingerprint)
+                .at_address(&self.host, self.port));
+        }
+        match self
+            .trusted
+            .iter()
+            .find(|trust| trust.applies_to(&self.host, self.port, &fingerprint))
+        {
+            Some(trust) => {
+                if trust.remember {
+                    russh::keys::known_hosts::learn_known_hosts_path(
+                        &self.host,
+                        self.port,
+                        key,
+                        &self.known_hosts,
+                    )
+                    .map_err(|error| Error::new(ErrorKind::Other, error.to_string()))?;
                 }
-                None => Err(Error::new(ErrorKind::UnknownHostKey, fingerprint)
-                    .at_address(&self.host, self.port)),
-            },
+                Ok(())
+            }
+            None => Err(Error::new(ErrorKind::UnknownHostKey, fingerprint)
+                .at_address(&self.host, self.port)),
         }
     }
+}
+
+fn known_keys(host: &str, port: u16, known_hosts: &Path) -> Result<Vec<PublicKey>> {
+    russh::keys::known_hosts::known_host_keys_path(host, port, known_hosts)
+        .map(|keys| keys.into_iter().map(|(_, key)| key).collect())
+        .map_err(|error| Error::new(ErrorKind::Other, error.to_string()))
+}
+
+// The key types known for a server go first, as in OpenSSH, so a server that also has a key of
+// another type proves itself with the known one.
+fn known_types_first(preferred: &[Algorithm], known: &[Algorithm]) -> Vec<Algorithm> {
+    let is_known = |algorithm: &Algorithm| known.iter().any(|key| same_key_type(key, algorithm));
+    let (first, rest): (Vec<Algorithm>, Vec<Algorithm>) =
+        preferred.iter().cloned().partition(is_known);
+    first.into_iter().chain(rest).collect()
+}
+
+// RSA keys are offered with several signature hashes, and each of them checks the same key.
+fn same_key_type(key: &Algorithm, offered: &Algorithm) -> bool {
+    key == offered
+        || matches!(
+            (key, offered),
+            (Algorithm::Rsa { .. }, Algorithm::Rsa { .. })
+        )
 }
 
 impl client::Handler for HostKeyCheck {
@@ -279,16 +313,13 @@ impl SshTarget {
         prompter: Option<SharedPrompter>,
         approver: Option<HostKeyApprover>,
     ) -> Result<(Self, SshLink)> {
-        let (link, accepted_keys) = establish(
-            params,
-            route,
-            options,
+        let keys = KeyTrust {
             known_hosts,
-            trusted.to_vec(),
-            prompter.clone(),
+            trusted: trusted.to_vec(),
             approver,
-        )
-        .await?;
+        };
+        let (link, accepted_keys) =
+            establish(params, route, options, keys, prompter.clone()).await?;
         let target = Self {
             params: params.clone(),
             route: route.clone(),
@@ -301,14 +332,17 @@ impl SshTarget {
     }
 
     pub async fn reconnect(&self) -> Result<SshLink> {
+        let keys = KeyTrust {
+            known_hosts: &self.known_hosts,
+            trusted: self.accepted_keys.clone(),
+            approver: None,
+        };
         establish(
             &self.params,
             &self.route,
             &self.options,
-            &self.known_hosts,
-            self.accepted_keys.clone(),
+            keys,
             self.prompter.clone(),
-            None,
         )
         .await
         .map(|(link, _)| link)
@@ -365,10 +399,8 @@ async fn establish(
     params: &ConnectionParams,
     route: &Route,
     options: &ConnectionOptions,
-    known_hosts: &Path,
-    trusted: Vec<HostKeyTrust>,
+    keys: KeyTrust<'_>,
     prompter: Option<SharedPrompter>,
-    approver: Option<HostKeyApprover>,
 ) -> Result<(SshLink, Vec<HostKeyTrust>)> {
     let deadline = Arc::new(Mutex::new(
         Instant::now() + options.timeout_or(DEFAULT_CONNECT_TIMEOUT),
@@ -379,14 +411,14 @@ async fn establish(
             deadline: Arc::clone(&deadline),
         }) as SharedPrompter
     });
+    let waiting: Slot<Error> = Arc::new(Mutex::new(None));
     let mut work = std::pin::pin!(open_connection(
         params,
         route,
         options,
-        known_hosts,
-        trusted,
+        keys,
         prompter.as_ref(),
-        approver
+        &waiting
     ));
     loop {
         let until = deadline
@@ -398,7 +430,8 @@ async fn establish(
             () = tokio::time::sleep_until(until) => {
                 let expired = deadline.lock().map_or(true, |deadline| *deadline <= Instant::now());
                 if expired {
-                    return Err(Error::new(ErrorKind::ConnectionFailed, params.host.clone()));
+                    let late = waiting.lock().ok().and_then(|mut slot| slot.take());
+                    return Err(late.unwrap_or_else(|| Error::timed_out(&params.host, params.port)));
                 }
             }
         }
@@ -452,23 +485,22 @@ async fn open_connection(
     params: &ConnectionParams,
     route: &Route,
     options: &ConnectionOptions,
-    known_hosts: &Path,
-    trusted: Vec<HostKeyTrust>,
+    keys: KeyTrust<'_>,
     prompter: Option<&SharedPrompter>,
-    approver: Option<HostKeyApprover>,
+    waiting: &Slot<Error>,
 ) -> Result<(SshLink, Vec<HostKeyTrust>)> {
-    let config = Arc::new(client::Config {
-        inactivity_timeout: Some(INACTIVITY_TIMEOUT),
-        keepalive_interval: Some(options.keepalive().unwrap_or(DEFAULT_SSH_KEEPALIVE)),
-        ..client::Config::default()
-    });
     let mut accepted_keys = Vec::new();
     let mut jumps: Vec<Handle<HostKeyCheck>> = Vec::new();
     let mut target = None;
     let mut farewells: Vec<Farewell> = Vec::new();
     for hop in hops(params, route) {
+        let proxy = route.proxy.as_ref().filter(|_| jumps.is_empty());
+        if let Ok(mut slot) = waiting.lock() {
+            *slot = Some(at_hop(proxy::timed_out(proxy, hop.host, hop.port), &hop));
+        }
+        let config = hop_config(&hop, options, keys.known_hosts);
         let (check, rejection, accepted) =
-            host_key_check(&hop, known_hosts, &trusted, approver.clone());
+            host_key_check(&hop, keys.known_hosts, &keys.trusted, keys.approver.clone());
         farewells.push(Farewell {
             label: hop.label.clone(),
             is_target: hop.is_target,
@@ -508,6 +540,26 @@ async fn open_connection(
         return Err(Error::new(ErrorKind::ConnectionFailed, params.host.clone()));
     };
     Ok((SshLink { handle, jumps }, accepted_keys))
+}
+
+fn hop_config(
+    hop: &Hop<'_>,
+    options: &ConnectionOptions,
+    known_hosts: &Path,
+) -> Arc<client::Config> {
+    let mut config = client::Config {
+        inactivity_timeout: Some(INACTIVITY_TIMEOUT),
+        keepalive_interval: Some(options.keepalive().unwrap_or(DEFAULT_SSH_KEEPALIVE)),
+        ..client::Config::default()
+    };
+    // An unreadable file is reported by the key check of this hop.
+    let known: Vec<Algorithm> = known_keys(hop.host, hop.port, known_hosts)
+        .unwrap_or_default()
+        .iter()
+        .map(PublicKey::algorithm)
+        .collect();
+    config.preferred.key = Cow::Owned(known_types_first(&config.preferred.key, &known));
+    Arc::new(config)
 }
 
 pub(crate) fn accepted_key(hop: &Hop<'_>, fingerprint: String) -> HostKeyTrust {
@@ -802,7 +854,8 @@ pub(crate) fn connection_error(host: &str, error: &russh::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{JumpHost, Protocol};
+    use crate::test_support::{closed_port, silent_listener};
+    use crate::{JumpHost, Protocol, Reason};
 
     const SHARED_KEY: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
@@ -1041,6 +1094,134 @@ mod tests {
         if let Some(directory) = known_hosts.parent() {
             std::fs::remove_dir_all(directory).expect("cleaning up failed");
         }
+    }
+
+    // Key types
+
+    const P256: Algorithm = Algorithm::Ecdsa {
+        curve: russh::keys::EcdsaCurve::NistP256,
+    };
+
+    struct Accepting;
+
+    impl russh::server::Handler for Accepting {
+        type Error = russh::Error;
+
+        async fn auth_password(
+            &mut self,
+            _user: &str,
+            _password: &str,
+        ) -> std::result::Result<russh::server::Auth, Self::Error> {
+            Ok(russh::server::Auth::Accept)
+        }
+    }
+
+    fn ecdsa_key() -> russh::keys::PrivateKey {
+        russh::keys::PrivateKey::random(&mut russh::keys::key::safe_rng(), P256)
+            .expect("generating the key failed")
+    }
+
+    async fn server_with_keys(keys: Vec<russh::keys::PrivateKey>) -> u16 {
+        let config = Arc::new(russh::server::Config {
+            keys,
+            methods: russh::MethodSet::from(&[MethodKind::Password][..]),
+            auth_rejection_time: Duration::ZERO,
+            auth_rejection_time_initial: Some(Duration::ZERO),
+            ..russh::server::Config::default()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binding failed");
+        let port = listener.local_addr().expect("no address").port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accepting failed");
+            if let Ok(session) = russh::server::run_stream(config, stream, Accepting).await {
+                let _ = session.await;
+            }
+        });
+        port
+    }
+
+    async fn connect_knowing(
+        key: &PublicKey,
+        server_keys: Vec<russh::keys::PrivateKey>,
+        name: &str,
+        approver: Option<HostKeyApprover>,
+    ) -> Result<()> {
+        let port = server_with_keys(server_keys).await;
+        let known_hosts = known_hosts(name);
+        russh::keys::known_hosts::learn_known_hosts_path(TARGET, port, key, &known_hosts)
+            .expect("learning the key failed");
+        let params = ConnectionParams {
+            protocol: Protocol::Sftp,
+            host: TARGET.to_string(),
+            port,
+            username: "demo".to_string(),
+            authentication: Authentication::Password(crate::test_support::test_password()),
+        };
+        let result = SshTarget::connect(
+            &params,
+            &Route::default(),
+            &ConnectionOptions::default(),
+            &known_hosts,
+            &[],
+            None,
+            approver,
+        )
+        .await
+        .map(|_| ());
+        if let Some(directory) = known_hosts.parent() {
+            std::fs::remove_dir_all(directory).expect("cleaning up failed");
+        }
+        result
+    }
+
+    #[test]
+    fn known_key_types_are_preferred() {
+        let preferred = client::Config::default().preferred.key;
+        assert_eq!(known_types_first(&preferred, &[]), preferred.to_vec());
+        let ecdsa = known_types_first(&preferred, &[P256]);
+        assert_eq!(ecdsa[0], P256);
+        assert_eq!(ecdsa[1], Algorithm::Ed25519);
+        assert_eq!(ecdsa.len(), preferred.len());
+        let rsa = known_types_first(&preferred, &[Algorithm::Rsa { hash: None }]);
+        assert!(
+            rsa[..3]
+                .iter()
+                .all(|algorithm| matches!(algorithm, Algorithm::Rsa { .. })),
+            "{rsa:?}"
+        );
+        assert_eq!(rsa[3], Algorithm::Ed25519);
+    }
+
+    #[tokio::test]
+    async fn a_server_proves_itself_with_the_known_key_type() {
+        let ecdsa = ecdsa_key();
+        let result = connect_knowing(
+            ecdsa.public_key(),
+            vec![server_key(), ecdsa.clone()],
+            "known-type",
+            None,
+        )
+        .await;
+        assert_eq!(result, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keys_of_another_type_count_as_changed_and_are_never_asked_about() {
+        let (approver, asked) = approving(|error| HostKeyTrust::for_error(error, true));
+        let error = connect_knowing(
+            server_key().public_key(),
+            vec![ecdsa_key()],
+            "other-type",
+            Some(approver),
+        )
+        .await
+        .expect_err("a key of another type was accepted");
+        assert_eq!(error.kind(), ErrorKind::HostKeyChanged);
+        assert_eq!(error.hop(), None);
+        assert!(asked.lock().expect("poisoned").is_empty());
+        assert_eq!(HostKeyTrust::for_error(&error, true), None);
     }
 
     // Closed connections
@@ -1314,7 +1495,7 @@ mod tests {
             host: TARGET.to_string(),
             port,
             username: "demo".to_string(),
-            authentication: Authentication::Password("x".repeat(8)),
+            authentication: Authentication::Password(crate::test_support::test_password()),
         };
         let trust = HostKeyTrust {
             address: HostAddress::new(TARGET, port),
@@ -1384,6 +1565,85 @@ mod tests {
         );
     }
 
+    // Failed connections
+
+    const SHORT: Option<Duration> = Some(Duration::from_millis(300));
+
+    fn local_target(port: u16) -> ConnectionParams {
+        ConnectionParams {
+            protocol: Protocol::Sftp,
+            host: TARGET.to_string(),
+            port,
+            username: "demo".to_string(),
+            authentication: Authentication::Agent,
+        }
+    }
+
+    // Windows only gives up on a refused connection after about two seconds.
+    async fn failed_connect(
+        params: &ConnectionParams,
+        route: &Route,
+        timeout: Option<Duration>,
+        name: &str,
+    ) -> Error {
+        let options = ConnectionOptions {
+            connect_timeout: timeout,
+            ..ConnectionOptions::default()
+        };
+        let known_hosts = known_hosts(name);
+        let attempt = SshTarget::connect(params, route, &options, &known_hosts, &[], None, None);
+        let Err(error) = tokio::time::timeout(Duration::from_secs(30), attempt)
+            .await
+            .expect("the connection attempt did not end")
+        else {
+            panic!("connected to {name}");
+        };
+        error
+    }
+
+    #[tokio::test]
+    async fn refused_connections_name_the_target_address() {
+        let port = closed_port();
+        let error = failed_connect(&local_target(port), &Route::default(), None, "refused").await;
+        assert_eq!(error.reason(), Some(Reason::Refused), "{error}");
+        assert_eq!(error.address(), Some(&HostAddress::new(TARGET, port)));
+        assert_eq!(error.hop(), None);
+    }
+
+    #[tokio::test]
+    async fn silent_servers_time_out_with_their_address() {
+        let (_listener, port) = silent_listener();
+        let error = failed_connect(&local_target(port), &Route::default(), SHORT, "silent").await;
+        assert_eq!(error.kind(), ErrorKind::ConnectionFailed);
+        assert_eq!(error.reason(), Some(Reason::TimedOut), "{error}");
+        assert_eq!(error.address(), Some(&HostAddress::new(TARGET, port)));
+        assert_eq!(error.hop(), None);
+    }
+
+    #[tokio::test]
+    async fn a_silent_jump_host_is_named_as_the_hop_that_timed_out() {
+        let (_listener, port) = silent_listener();
+        let jump = JumpHost {
+            host: TARGET.to_string(),
+            port,
+            username: "hop".to_string(),
+            authentication: Authentication::Agent,
+        };
+        let route = Route {
+            proxy: None,
+            jump_hosts: vec![jump.clone()],
+            relay: None,
+        };
+        let target = ConnectionParams {
+            host: "files.example.test".to_string(),
+            ..local_target(22)
+        };
+        let error = failed_connect(&target, &route, SHORT, "silent-jump").await;
+        assert_eq!(error.reason(), Some(Reason::TimedOut), "{error}");
+        assert_eq!(error.address(), Some(&HostAddress::new(TARGET, port)));
+        assert_eq!(error.hop(), Some(jump.label().as_str()));
+    }
+
     // Methods
 
     #[test]
@@ -1431,13 +1691,14 @@ mod tests {
             std::env::temp_dir().join(format!("hoplix-ssh-key-load-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let path = folder.join("id_ed25519");
-        let generated = crate::generate_key(&path, "demo", Some("secret words"), false)
+        let passphrase = crate::test_support::test_password();
+        let generated = crate::generate_key(&path, "demo", Some(passphrase.as_str()), false)
             .expect("generating the key failed");
-        let key = load_key(path.clone(), Some("secret words".to_string()))
+        let key = load_key(path.clone(), Some(passphrase))
             .await
             .expect("loading failed");
         assert_eq!(fingerprint(key.public_key()), generated.fingerprint);
-        let wrong = load_key(path.clone(), Some("wrong".to_string()))
+        let wrong = load_key(path.clone(), Some(crate::test_support::test_password()))
             .await
             .expect_err("a wrong passphrase was accepted");
         assert_eq!(wrong.kind(), ErrorKind::InvalidKey);

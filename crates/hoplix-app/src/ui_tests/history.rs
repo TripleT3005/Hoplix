@@ -140,10 +140,10 @@ fn restarting_restores_paused_jobs_and_connect_resumes_them() {
     assert_eq!(statuses(&harness), [JobStatus::Paused]);
     flush(&mut harness);
     let saved = queue_file(&harness).expect("queue.conf was not written");
+    assert!(!saved.contains(password()));
     assert!(saved.contains("source = local"), "{saved}");
     assert!(saved.contains("target = site"), "{saved}");
     assert!(saved.contains(&id), "{saved}");
-    assert!(!saved.contains(password()));
 
     harness.restart();
     assert_eq!(statuses(&harness), [JobStatus::Paused]);

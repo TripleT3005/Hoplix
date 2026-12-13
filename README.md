@@ -133,7 +133,7 @@ All commands, targets and options are described in [docs/cli.md](https://github.
 
 ### How it works
 
-- `crates/hoplix-core` defines a common file system interface with a local, an SFTP, an FTP/FTPS and a WebDAV backend, all in pure Rust; `crates/hoplix-app` contains the iced user interface, `crates/hoplix-cli` the command-line tool.
+- `crates/hoplix-core` defines a common file system interface with a local, an SFTP, an FTP/FTPS and a WebDAV backend, with the protocols implemented in Rust; `crates/hoplix-app` contains the iced user interface, `crates/hoplix-cli` the command-line tool.
 - HTTP for WebDAV and the update check uses `hyper` (HTTP/1.1 only), XML from servers is read with `quick-xml` and the release list with `serde_json`. The SOCKS5 and HTTP CONNECT proxies are small in-house implementations; TLS uses `rustls` with the system certificate store.
 - The transfer queue streams every file from the source to the target in 128 KiB blocks, so copies between two servers never touch the local disk; it handles parallel and speed limits, retries, resuming and checksums.
 - Comparing and synchronising match both folders by name and compare size and modification time; a sync builds a plan first. Keeping a server folder up to date reads the local folder at each check, without file system notifications. Every target path is checked so that nothing is written outside the chosen folder.
@@ -147,7 +147,7 @@ Hoplix has no telemetry: it connects only to the servers you enter and, for the 
 
 - **Update check (app only):** once a day and on *Check now*, an HTTPS request to `api.github.com` for the list of Hoplix releases; it sends only the installed version in the `User-Agent`, no identifier or system data. It can be turned off in the settings; `hoplix-cli` never checks.
 - **SFTP:** an encrypted SSH connection to the server you entered; it sends your user name and your password or a key signature (never the key), and folder listings and file contents go only through it.
-- **Sign-in questions:** your answers go only to the server or jump host that asked and are not stored; the saved password is sent only to an exact `Password:` prompt, at most once per sign-in attempt.
+- **Sign-in questions:** your answers go only to the server or jump host that asked and are not stored; the saved password is sent only to a plain password prompt (`Password:` or `<name>'s password:`), at most once per sign-in attempt.
 - **WebDAV:** one HTTP request per action to the server you entered; over HTTPS encrypted, over HTTP **unencrypted**, including the password with Basic sign-in. No cookies.
 - **FTP and FTPS:** FTP sends user name, password, listings and files **unencrypted**; FTPS encrypts all of it with TLS. Checksums are asked from the server and only the checksum comes back.
 - **Proxy:** Hoplix connects only to the proxy, which sees your IP address, the target server and the amount of data; the proxy sign-in is readable, encrypted protocols stay encrypted.
@@ -314,7 +314,7 @@ Alle Befehle, Ziele und Optionen beschreibt [docs/cli.de.md](https://github.com/
 
 ### Funktionsweise
 
-- `crates/hoplix-core` legt eine gemeinsame Schnittstelle für Dateisysteme fest und enthält das lokale Dateisystem, SFTP, FTP/FTPS und WebDAV, alles in reinem Rust; `crates/hoplix-app` enthält die Oberfläche mit iced, `crates/hoplix-cli` das Kommandozeilenwerkzeug.
+- `crates/hoplix-core` legt eine gemeinsame Schnittstelle für Dateisysteme fest und enthält das lokale Dateisystem, SFTP, FTP/FTPS und WebDAV, die Protokolle in Rust umgesetzt; `crates/hoplix-app` enthält die Oberfläche mit iced, `crates/hoplix-cli` das Kommandozeilenwerkzeug.
 - HTTP für WebDAV und die Update-Prüfung nutzt `hyper` (nur HTTP/1.1), XML von Servern liest `quick-xml` und die Release-Liste `serde_json`. Die Proxys SOCKS5 und HTTP CONNECT sind kleine eigene Implementierungen; TLS nutzt `rustls` mit dem Zertifikatsspeicher des Systems.
 - Die Übertragungswarteschlange reicht jede Datei in Blöcken von 128 KiB von der Quelle zum Ziel durch, Kopien zwischen zwei Servern berühren daher nie die lokale Festplatte; sie kümmert sich um Parallel- und Tempolimits, Wiederholungen, Fortsetzen und Prüfsummen.
 - Vergleichen und Synchronisieren ordnen die Einträge beider Ordner über den Namen zu und vergleichen Größe und Änderungszeit; eine Synchronisierung erstellt zuerst einen Plan. Server-Ordner aktuell halten liest den lokalen Ordner bei jeder Prüfung, ohne Dateisystem-Benachrichtigungen. Jeder Zielpfad wird geprüft, damit nie etwas außerhalb des gewählten Ordners geschrieben wird.
@@ -328,7 +328,7 @@ Hoplix hat keine Telemetrie: Es verbindet sich nur mit den Servern, die du eingi
 
 - **Update-Prüfung (nur die App):** einmal am Tag und bei *Jetzt prüfen* eine HTTPS-Anfrage an `api.github.com` nach der Liste der Hoplix-Versionen; gesendet wird nur die installierte Version im `User-Agent`, keine Kennung und keine Angaben zum System. Sie lässt sich in den Einstellungen ausschalten; `hoplix-cli` prüft nie.
 - **SFTP:** eine verschlüsselte SSH-Verbindung zum eingegebenen Server; gesendet werden Benutzername und Passwort oder eine Schlüsselsignatur (nie der Schlüssel), Ordnerlisten und Dateiinhalte laufen nur darüber.
-- **Anmeldefragen:** Deine Antworten gehen nur an den fragenden Server oder Jump-Host und werden nicht gespeichert; das gespeicherte Passwort geht nur auf eine Frage, die genau `Password:` lautet, höchstens einmal pro Anmeldeversuch.
+- **Anmeldefragen:** Deine Antworten gehen nur an den fragenden Server oder Jump-Host und werden nicht gespeichert; das gespeicherte Passwort geht nur auf eine einfache Passwortfrage (`Password:` oder `<Name>'s password:`), höchstens einmal pro Anmeldeversuch.
 - **WebDAV:** pro Aktion eine HTTP-Anfrage an den eingegebenen Server; über HTTPS verschlüsselt, über HTTP **unverschlüsselt**, bei Basic-Anmeldung samt Passwort. Keine Cookies.
 - **FTP und FTPS:** FTP sendet Benutzername, Passwort, Ordnerlisten und Dateien **unverschlüsselt**; FTPS verschlüsselt alles mit TLS. Prüfsummen werden beim Server erfragt, zurück kommt nur die Prüfsumme.
 - **Proxy:** Hoplix verbindet sich nur mit dem Proxy, der deine IP-Adresse, den Zielserver und die Datenmenge sieht; die Proxy-Anmeldung ist lesbar, verschlüsselte Protokolle bleiben verschlüsselt.

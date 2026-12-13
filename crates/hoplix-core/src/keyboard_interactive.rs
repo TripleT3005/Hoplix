@@ -531,14 +531,15 @@ mod tests {
         let code = test_password();
         let answers = Answers::new(vec![Some(vec![code.clone()])]);
         assert_eq!(run(&mut script, None, &shared(&answers)).await, Ok(()));
-        assert_eq!(
-            script.calls,
-            [
-                Call::Probe,
-                Call::Primary,
-                Call::Start,
-                Call::Respond(vec![code])
-            ]
+        assert!(
+            script.calls
+                == [
+                    Call::Probe,
+                    Call::Primary,
+                    Call::Start,
+                    Call::Respond(vec![code])
+                ],
+            "the code was not sent after the key"
         );
         let requests = answers.requests();
         assert_eq!(requests.len(), 1);
@@ -565,15 +566,16 @@ mod tests {
             run(&mut script, Some(&password), &shared(&answers)).await,
             Ok(())
         );
-        assert_eq!(
-            script.calls,
-            [
-                Call::Probe,
-                Call::Start,
-                Call::Respond(vec![password]),
-                Call::Respond(vec![typed]),
-                Call::Respond(vec![code]),
-            ]
+        assert!(
+            script.calls
+                == [
+                    Call::Probe,
+                    Call::Start,
+                    Call::Respond(vec![password]),
+                    Call::Respond(vec![typed]),
+                    Call::Respond(vec![code]),
+                ],
+            "the saved password, the typed password and the code were not sent in order"
         );
         let repeated: Vec<bool> = answers.requests().iter().map(|r| r.repeated).collect();
         assert_eq!(repeated, [true, false]);
@@ -601,17 +603,18 @@ mod tests {
             run(&mut script, Some(&password), &shared(&answers)).await,
             Ok(())
         );
-        assert_eq!(
-            script.calls,
-            [
-                Call::Probe,
-                Call::Start,
-                Call::Respond(vec![password.clone()]),
-                Call::Respond(vec![first]),
-                Call::Start,
-                Call::Respond(vec![password]),
-                Call::Respond(vec![second]),
-            ]
+        assert!(
+            script.calls
+                == [
+                    Call::Probe,
+                    Call::Start,
+                    Call::Respond(vec![password.clone()]),
+                    Call::Respond(vec![first]),
+                    Call::Start,
+                    Call::Respond(vec![password]),
+                    Call::Respond(vec![second]),
+                ],
+            "the saved password was not sent again with each code"
         );
         let requests = answers.requests();
         assert_eq!(requests.len(), 2);
@@ -683,7 +686,10 @@ mod tests {
             run(&mut script, Some(&password), &shared(&answers)).await,
             Ok(())
         );
-        assert_eq!(script.calls, [Call::Probe, Call::Password(password)]);
+        assert!(
+            script.calls == [Call::Probe, Call::Password(password)],
+            "the password method was not used"
+        );
         assert!(answers.requests().is_empty());
     }
 
@@ -701,9 +707,9 @@ mod tests {
             run(&mut script, Some(&empty), &shared(&answers)).await,
             Ok(())
         );
-        assert_eq!(
-            script.calls,
-            [Call::Probe, Call::Start, Call::Respond(vec![code])]
+        assert!(
+            script.calls == [Call::Probe, Call::Start, Call::Respond(vec![code])],
+            "the empty password was not skipped"
         );
     }
 
@@ -786,7 +792,10 @@ mod tests {
             next: None,
         };
         assert_eq!(super::sign_in(&mut script, &sign_in).await, Ok(()));
-        assert_eq!(script.calls[3], Call::Respond(Vec::new()));
+        assert!(
+            script.calls[3] == Call::Respond(Vec::new()),
+            "the empty request was not answered silently"
+        );
         let request = &answers.requests()[0];
         assert!(request.jump);
         assert_eq!(request.host, "hop@bastion.test");
@@ -828,7 +837,10 @@ mod tests {
             .await
             .expect_err("signed in");
         assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
-        assert_eq!(script.calls, [Call::Probe, Call::Password(password)]);
+        assert!(
+            script.calls == [Call::Probe, Call::Password(password)],
+            "more than the password was tried"
+        );
     }
 
     const PASSWORD: Methods = Methods {
@@ -848,9 +860,9 @@ mod tests {
             run(&mut script, Some(&first), &shared(&answers)).await,
             Ok(())
         );
-        assert_eq!(
-            script.calls,
-            [Call::Probe, Call::Password(first), Call::Password(second)]
+        assert!(
+            script.calls == [Call::Probe, Call::Password(first), Call::Password(second)],
+            "the second password was not sent after the first"
         );
         let requests = answers.requests();
         assert_eq!(requests.len(), 1);
@@ -868,9 +880,9 @@ mod tests {
         script.primary = partial(PASSWORD);
         let answers = Answers::new(vec![Some(vec![typed.clone()])]);
         assert_eq!(run(&mut script, None, &shared(&answers)).await, Ok(()));
-        assert_eq!(
-            script.calls,
-            [Call::Probe, Call::Primary, Call::Password(typed)]
+        assert!(
+            script.calls == [Call::Probe, Call::Primary, Call::Password(typed)],
+            "the typed password was not sent after the key"
         );
     }
 
@@ -929,7 +941,10 @@ mod tests {
             run(&mut script, Some(&empty), &shared(&answers)).await,
             Ok(())
         );
-        assert_eq!(script.calls, [Call::Probe, Call::Password(typed)]);
+        assert!(
+            script.calls == [Call::Probe, Call::Password(typed)],
+            "the typed password was not sent instead of the empty one"
+        );
         let requests = answers.requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(
@@ -965,7 +980,10 @@ mod tests {
         );
         let mut expected = vec![Call::Probe];
         expected.extend(typed.iter().cloned().map(Call::Password));
-        assert_eq!(script.calls, expected);
+        assert!(
+            script.calls == expected,
+            "the typed passwords were not sent in order"
+        );
         let repeated: Vec<bool> = answers.requests().iter().map(|r| r.repeated).collect();
         assert_eq!(repeated, [false, true, true]);
 
@@ -992,7 +1010,10 @@ mod tests {
             .await
             .expect_err("signed in");
         assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
-        assert_eq!(script.calls, [Call::Probe, Call::Password(saved)]);
+        assert!(
+            script.calls == [Call::Probe, Call::Password(saved)],
+            "the stored password was retried"
+        );
         assert!(answers.requests().is_empty());
     }
 

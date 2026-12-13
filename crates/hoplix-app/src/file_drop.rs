@@ -6,7 +6,7 @@ use iced::window;
 
 use crate::app::{Hoplix, Message, Pane, TabId};
 use crate::queue_store::Endpoints;
-use crate::transfers::{Direction, DropTarget, TransferTarget, same_file_system};
+use crate::transfers::{Direction, DropTarget, TransferTarget, same_folder_on, same_server};
 
 // Types
 
@@ -110,8 +110,10 @@ impl Hoplix {
         }
         let source_path = path.to_str().ok_or(Refusal::Unreadable)?.to_string();
         let source = Arc::clone(&self.services.local);
-        if same_file_system(&source, &tab.file_system)
-            && source.parent(&source_path).as_deref() == Some(tab.path.as_str())
+        if same_server(&source, &tab.file_system)
+            && source
+                .parent(&source_path)
+                .is_some_and(|parent| same_folder_on(source.as_ref(), &parent, &tab.path))
         {
             return Err(Refusal::SameFolder);
         }

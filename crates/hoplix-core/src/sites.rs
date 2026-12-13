@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 
-use ring::rand::{SecureRandom, SystemRandom};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 
 use crate::key_value::{self, Section};
 use crate::options::{self, ConnectionOptions, FileNameEncoding, FtpMode};
@@ -802,7 +802,8 @@ max_transfers = 0
             [jump_secret_name(&inner.id, 0), proxy_secret_name(&inner.id)]
         );
 
-        let route = inner.route(Some("jump".to_string()), Some("proxy".to_string()));
+        let jump_passphrase = test_password();
+        let route = inner.route(Some(jump_passphrase.clone()), Some(test_password()));
         assert_eq!(
             route.jump_hosts,
             [JumpHost {
@@ -811,7 +812,7 @@ max_transfers = 0
                 username: "hop".to_string(),
                 authentication: Authentication::KeyFile {
                     path: PathBuf::from("C:\\keys\\hop"),
-                    passphrase: Some("jump".to_string()),
+                    passphrase: Some(jump_passphrase),
                 },
             }]
         );

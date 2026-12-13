@@ -1,4 +1,7 @@
-use hoplix_core::{Conflict, ExistingName, PromptField, PromptRequest};
+use hoplix_core::{
+    Conflict, Error, ErrorKind, ExistingName, JobId, JobSnapshot, JobStatus, PromptField,
+    PromptRequest,
+};
 use iced::futures::channel::oneshot;
 use iced::keyboard::key::Named;
 
@@ -63,9 +66,9 @@ fn prompts_show_the_server_text_and_return_the_answers() {
     assert!(answer.try_recv().expect("dropped").is_none());
     harness.click("Sign in");
     assert!(harness.app.dialog.is_none());
-    assert_eq!(
-        answered(&mut answer),
-        Some(Some(vec![code.clone(), "laptop".to_string()]))
+    assert!(
+        answered(&mut answer) == Some(Some(vec![code.clone(), "laptop".to_string()])),
+        "the answers did not arrive in order"
     );
     assert!(!harness.contains(&code));
 }
@@ -105,7 +108,10 @@ fn a_code_asked_again_after_a_wrong_code_shows_the_hint() {
     let wrong = test_password();
     harness.type_text(&wrong);
     harness.key(Named::Enter);
-    assert_eq!(answered(&mut first), Some(Some(vec![wrong])));
+    assert!(
+        answered(&mut first) == Some(Some(vec![wrong])),
+        "the first code did not arrive"
+    );
     assert!(harness.app.dialog.is_none());
 
     let mut again = request("demo@files.example.test", false, &code);
@@ -117,7 +123,10 @@ fn a_code_asked_again_after_a_wrong_code_shows_the_hint() {
     let right = test_password();
     harness.type_text(&right);
     harness.click("Sign in");
-    assert_eq!(answered(&mut second), Some(Some(vec![right])));
+    assert!(
+        answered(&mut second) == Some(Some(vec![right])),
+        "the second code did not arrive"
+    );
 }
 
 #[test]
@@ -128,11 +137,12 @@ fn jump_host_prompts_name_the_hop_and_enter_confirms() {
         request("hop@bastion.example.test:2222", true, &[("Code:", false)]),
     );
     assert!(harness.has("The jump host hop@bastion.example.test:2222 asks for sign-in details"));
-    harness.type_text("123456");
+    let code = short_test_password();
+    harness.type_text(&code);
     harness.key(Named::Enter);
-    assert_eq!(
-        answered(&mut answer),
-        Some(Some(vec!["123456".to_string()]))
+    assert!(
+        answered(&mut answer) == Some(Some(vec![code])),
+        "the code was not answered"
     );
 }
 
@@ -179,6 +189,86 @@ fn prompts_wait_for_an_open_dialog() {
     assert!(matches!(harness.app.dialog, Some(Dialog::Prompt(_))));
     harness.click("Cancel");
     assert_eq!(answered(&mut answer), Some(None));
+}
+
+fn conflict_arrives(harness: &mut Harness, job: JobId) {
+    harness.app.transfer_jobs.push(JobSnapshot {
+        id: job,
+        name: format!("{job}.txt"),
+        source_path: format!("/local/{job}.txt"),
+        target_path: format!("/srv/{job}.txt"),
+        is_directory: false,
+        status: JobStatus::WaitingForDecision,
+        transferred: 0,
+        existing_bytes: 0,
+        total: Some(2),
+        files_done: 0,
+        files_total: Some(1),
+        skipped: 0,
+        rejected: Vec::new(),
+        bytes_per_second: 0.0,
+        current_file: None,
+        checksum: None,
+        elapsed: Duration::ZERO,
+    });
+    harness.send(Message::TransferEvent(TransferEvent::Conflict(Conflict {
+        job,
+        target_path: format!("/srv/{job}.txt"),
+        source_size: 2,
+        target_size: 1,
+        can_resume: false,
+        existing_name: None,
+        run: job,
+    })));
+}
+
+fn shows_conflict(harness: &Harness, job: JobId) -> bool {
+    matches!(&harness.app.dialog, Some(Dialog::Conflict { conflict, .. }) if conflict.job == job)
+}
+
+#[test]
+fn conflicts_and_server_keys_wait_for_an_open_dialog() {
+    let mut harness = Harness::new("conflict-wait");
+    harness.click("New folder");
+    assert!(matches!(harness.app.dialog, Some(Dialog::NewFolder { .. })));
+    conflict_arrives(&mut harness, 1);
+    let error =
+        Error::new(ErrorKind::UnknownHostKey, "SHA256:abc").at_address("new.example.test", 22);
+    harness.send(Message::Connected(Err(error)));
+    assert!(matches!(harness.app.dialog, Some(Dialog::NewFolder { .. })));
+
+    harness.key(Named::Escape);
+    assert!(matches!(harness.app.dialog, Some(Dialog::HostKey { .. })));
+    harness.key(Named::Escape);
+    assert!(shows_conflict(&harness, 1));
+    harness.click("Skip");
+    assert!(harness.app.dialog.is_none());
+    assert!(harness.app.conflicts.is_empty());
+}
+
+#[test]
+fn a_dialog_that_appears_by_itself_closes_menus_and_the_palette() {
+    let mut harness = Harness::start("conflict-menu", Layout::Modern, |root| {
+        write_files(&root.data(), &["a.txt"]);
+    });
+    let toolbar = harness.find_all("Rename").len();
+    harness.right_click("a.txt");
+    assert!(harness.app.menu.is_some());
+    assert_eq!(harness.find_all("Rename").len(), toolbar + 1);
+    conflict_arrives(&mut harness, 1);
+    assert!(shows_conflict(&harness, 1));
+    assert!(harness.app.menu.is_none());
+    assert_eq!(harness.find_all("Rename").len(), toolbar);
+
+    harness.key(Named::Escape);
+    assert!(harness.app.dialog.is_none());
+    harness.shortcut("k", Modifiers::CTRL);
+    assert!(harness.app.palette.is_some());
+    conflict_arrives(&mut harness, 2);
+    assert!(shows_conflict(&harness, 2));
+    assert!(harness.app.palette.is_none());
+    harness.key(Named::Enter);
+    assert!(harness.app.dialog.is_none());
 }
 
 #[test]

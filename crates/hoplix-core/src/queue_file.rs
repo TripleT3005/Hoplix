@@ -108,6 +108,9 @@ impl SavedJob {
         for target in &self.resume.fresh {
             pairs.push(("fresh", target.clone()));
         }
+        for target in &self.resume.failed {
+            pairs.push(("failed", target.clone()));
+        }
         let mut text = format!("\n[{JOB_SECTION}]\n{}", key_value::write(&pairs));
         for (name, location) in [
             (SOURCE_SECTION, &self.source),
@@ -147,6 +150,7 @@ impl SavedJob {
             .filter(|path| !path.is_empty())?;
         let mut partial: Vec<(String, String)> = Vec::new();
         let mut fresh = Vec::new();
+        let mut failed = Vec::new();
         let mut pending_target: Option<String> = None;
         for (key, value) in &job.pairs {
             match key.as_str() {
@@ -159,6 +163,7 @@ impl SavedJob {
                     }
                 }
                 "fresh" if !value.is_empty() => fresh.push(value.clone()),
+                "failed" if !value.is_empty() => failed.push(value.clone()),
                 _ => {}
             }
         }
@@ -187,6 +192,7 @@ impl SavedJob {
                 checkpoint: checkpoint.filter(|_| next_item > 0),
                 partial,
                 fresh,
+                failed,
             },
         })
     }
@@ -305,6 +311,7 @@ mod tests {
                             "/var/www/new\nline (1).bin".to_string(),
                         )],
                         fresh: vec!["/var/www/new\nline.bin".to_string()],
+                        failed: Vec::new(),
                     },
                 },
                 SavedJob {
@@ -320,6 +327,10 @@ mod tests {
                         checkpoint: Some("D:\\Backup\\photos 2026\\b.jpg".to_string()),
                         partial: Vec::new(),
                         fresh: Vec::new(),
+                        failed: vec![
+                            "D:\\Backup\\photos 2026\\a.jpg".to_string(),
+                            "D:\\Backup\\photos 2026\\locked".to_string(),
+                        ],
                     },
                 },
             ],

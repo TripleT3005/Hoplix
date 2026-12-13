@@ -208,6 +208,7 @@ impl Hoplix {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_tests::test_password;
     use hoplix_core::PromptField;
 
     fn request() -> PromptRequest {
@@ -231,14 +232,19 @@ mod tests {
         assert_eq!(dialog, copy);
         let (other, _) = PromptDialog::new(request());
         assert_ne!(dialog, other);
-        dialog.ticket.send(Some(vec!["1".to_string()]));
+        let code = test_password();
+        dialog.ticket.send(Some(vec![code.clone()]));
         copy.ticket.send(None);
-        assert_eq!(answer.try_recv(), Ok(Some(Some(vec!["1".to_string()]))));
+        assert!(
+            answer.try_recv() == Ok(Some(Some(vec![code]))),
+            "the first answer did not arrive"
+        );
     }
 
     #[test]
     fn requests_reach_the_subscription_and_answers_flow_back() {
         let broker = PromptBroker::default();
+        let code = test_password();
         let answered = iced_test::futures::futures::executor::block_on(async {
             let mut stream = std::pin::pin!(prompt_requests(&broker));
             let asking = broker.answer(request());
@@ -249,20 +255,21 @@ mod tests {
                 };
                 assert_eq!(dialog.request, request());
                 assert_eq!(dialog.answers, [SecretText::default()]);
-                dialog.ticket.send(Some(vec!["42".to_string()]));
+                dialog.ticket.send(Some(vec![code.clone()]));
             };
             iced::futures::join!(asking, replying).0
         });
-        assert_eq!(answered, Some(vec!["42".to_string()]));
+        assert!(answered == Some(vec![code]), "the answer did not flow back");
     }
 
     #[test]
     fn debug_output_hides_the_answers() {
         let (mut dialog, _answer) = PromptDialog::new(request());
-        dialog.answers[0] = SecretText::from("one-time-code-4711");
-        let input = PromptMessage::Input(0, SecretText::from("one-time-code-4711"));
+        let code = test_password();
+        dialog.answers[0] = SecretText::from(code.as_str());
+        let input = PromptMessage::Input(0, SecretText::from(code.as_str()));
         for output in [format!("{dialog:?}"), format!("{input:?}")] {
-            assert!(!output.contains("4711"), "Debug output reveals the answer");
+            assert!(!output.contains(&code), "Debug output reveals the answer");
         }
     }
 

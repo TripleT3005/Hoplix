@@ -49,6 +49,16 @@ fn inside(harness: &Harness, bounds: Rectangle) -> bool {
         && bounds.y + bounds.height <= size.height
 }
 
+// The dialog without its folder, which lies in the own test folder of each harness.
+fn dialog_in_test_folder(harness: &Harness) -> Option<Dialog> {
+    let mut dialog = harness.app.dialog.clone();
+    if let Some(Dialog::Rename { directory, .. } | Dialog::Delete { directory, .. }) = &mut dialog {
+        assert_eq!(*directory, text_of(&harness.root.data()));
+        directory.clear();
+    }
+    dialog
+}
+
 fn finished(app: &Hoplix) -> bool {
     !app.transfer_jobs.is_empty() && app.transfer_jobs.iter().all(|job| job.status.is_finished())
 }
@@ -126,7 +136,11 @@ fn menu_entries_do_the_same_as_the_toolbar() {
         menu.right_click("b.txt");
         choose(&mut menu, label);
         assert!(menu.app.dialog.is_some() || label == "Edit", "{label}");
-        assert_eq!(menu.app.dialog, toolbar.app.dialog, "{label}");
+        assert_eq!(
+            dialog_in_test_folder(&menu),
+            dialog_in_test_folder(&toolbar),
+            "{label}"
+        );
         assert_eq!(
             menu.opened.lock().expect("opened").len(),
             toolbar.opened.lock().expect("opened").len(),

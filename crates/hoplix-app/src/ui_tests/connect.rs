@@ -41,6 +41,30 @@ fn remote_tabs(harness: &Harness) -> usize {
         .count()
 }
 
+// Failed connections
+
+#[test]
+fn failed_connections_name_the_cause_and_the_server() {
+    let mut harness = connect_page("failures");
+    fill_login(&mut harness, password());
+    harness.fill("Server", "silent.files.test");
+    harness.click("Connect");
+    assert!(harness.has(
+        "silent.files.test:22 did not answer in time. The server may be offline or a firewall may be dropping the connection; some servers also block an address for a while after several failed sign-ins."
+    ));
+    harness.fill("Server", "closed.files.test");
+    harness.fill_input(1, "2222");
+    harness.click("Connect");
+    assert!(harness.contains("closed.files.test:2222 refused the connection."));
+    harness.fill("Server", "unknown.files.test");
+    harness.click("Connect");
+    assert!(harness.has(
+        "The server unknown.files.test was not found. Check the name and the network connection."
+    ));
+    assert_eq!(harness.app.page, Page::Connect);
+    assert_eq!(remote_tabs(&harness), 0);
+}
+
 // Validation
 
 #[test]
@@ -148,7 +172,10 @@ fn a_dialog_takes_the_keys_from_the_field_behind_it() {
     harness.key(Named::Enter);
     assert!(matches!(harness.app.dialog, Some(Dialog::HostKey { .. })));
     harness.type_text("x");
-    assert_eq!(&*harness.app.connect_form.password, password());
+    assert!(
+        &*harness.app.connect_form.password == password(),
+        "the dialog let the key reach the password field"
+    );
     harness.key(Named::Enter);
     assert!(harness.app.dialog.is_none());
     assert_eq!(remote_tabs(&harness), 1);
