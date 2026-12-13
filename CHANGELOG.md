@@ -4,13 +4,14 @@ All notable changes to Hoplix, grouped by version in the style of [Keep a Change
 
 Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep a Changelog](https://keepachangelog.com/de/). Der Abschnitt einer Version wird als ihre Release-Notizen verwendet. Änderungen auf `dev`, die noch nicht veröffentlicht sind, stehen unter [Unreleased] und wandern mit der nächsten Version in deren Abschnitt.
 
-## [Unreleased]
+## [0.8.1] - 2026-12-13
 
 ### English
 
 #### Changed
 
 - The privacy page now also names the `X-OC-MTime` and `Content-Length` headers of WebDAV uploads, the FTP commands Hoplix sends after signing in, the anonymous sign-in of the app and everything that a site list exported without passwords contains.
+- Updated third-party components: crc32fast 1.5.6, jiff 1.1.1, quick-xml 0.42.0, russh 0.66.1, rustls 0.23.49.
 
 #### Fixed
 
@@ -56,6 +57,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 #### Geändert
 
 - Die Datenschutzseite nennt jetzt auch die Header `X-OC-MTime` und `Content-Length` bei WebDAV-Uploads, die FTP-Befehle nach der Anmeldung, die anonyme Anmeldung der App und alles, was eine ohne Passwörter exportierte Serverliste enthält.
+- Fremdkomponenten aktualisiert: crc32fast 1.5.6, jiff 1.1.1, quick-xml 0.42.0, russh 0.66.1, rustls 0.23.49.
 
 #### Behoben
 
