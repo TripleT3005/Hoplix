@@ -4,7 +4,7 @@
 
 ## Building
 
-Requires Rust 1.89 or newer.
+Requires Rust 1.90 or newer.
 On Debian or Ubuntu, install `pkg-config`, `libxkbcommon-dev` and `libwayland-dev` first.
 
 ```sh

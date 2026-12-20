@@ -5,7 +5,7 @@ resolver = "3"
 [workspace.package]
 version = "0.8.1"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.90"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/TripleT3005/Hoplix"
 publish = false
