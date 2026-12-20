@@ -47,7 +47,8 @@ use crate::transfers::{Drag, DropTarget, TransferAction, TransferTarget};
 use crate::updates::{CheckState, UpdateMessage, UpdateSource};
 use crate::watch::{FolderWatch, WatchDialog, WatchMessage};
 use crate::{
-    edits, file_list, opener, preview, prompts, queue_store, theme, transfers, ui, updates, watch,
+    edits, file_list, opener, preview, prompts, queue_store, system_theme, theme, transfers, ui,
+    updates, watch,
 };
 
 mod connections;
@@ -776,7 +777,7 @@ impl Hoplix {
         let theme_changes = if theme::mode_override().is_some() {
             Subscription::none()
         } else {
-            iced::system::theme_changes().map(Message::SystemThemeChanged)
+            system_theme::changes().map(Message::SystemThemeChanged)
         };
         Subscription::batch([
             theme_changes,
@@ -1336,6 +1337,6 @@ fn read_system_theme() -> Task<Message> {
     if theme::mode_override().is_some() {
         Task::none()
     } else {
-        iced::system::theme().map(Message::SystemThemeChanged)
+        system_theme::current().map(Message::SystemThemeChanged)
     }
 }
