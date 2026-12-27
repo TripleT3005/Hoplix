@@ -94,7 +94,7 @@ fn direction_from(key: &str) -> Option<TransferDirection> {
 impl HistoryEntry {
     pub fn bytes_per_second(&self) -> Option<f64> {
         (self.duration_ms > 0 && self.size > 0)
-            .then(|| self.size as f64 * 1000.0 / self.duration_ms as f64)
+            .then_some(self.size as f64 * 1000.0 / self.duration_ms as f64)
     }
 
     fn pairs(&self) -> Vec<(&'static str, String)> {
