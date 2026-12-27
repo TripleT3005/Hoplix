@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-russh = { version = "0.66", default-features = false, features = [
+russh = { version = "0.67", default-features = false, features = [
     "aws-lc-rs",
     "flate2",
     "cipher-aes-cbc",
@@ -25,7 +25,7 @@ russh = { version = "0.66", default-features = false, features = [
 ] }
 russh-sftp = "4"
 jiff = { version = "1", default-features = false, features = ["std"] }
-quick-xml = "0.42"
+quick-xml = "0.43"
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"

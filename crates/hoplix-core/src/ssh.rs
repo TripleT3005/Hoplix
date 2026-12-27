@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use russh::MethodKind;
 use russh::client::{self, AuthResult, DisconnectReason, Handle, KeyboardInteractiveAuthResponse};
+use russh::kex;
 use russh::keys::{
     Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
 };
@@ -28,6 +29,13 @@ use crate::{BoxFuture, ConnectionOptions, Error, ErrorKind, Result, proxy, ssh_a
 // Constants
 
 const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(600);
+// russh offers these groups only on request, but some hardened servers accept nothing else.
+const FALLBACK_KEY_EXCHANGES: [kex::Name; 4] = [
+    kex::DH_G18_SHA512,
+    kex::DH_G17_SHA512,
+    kex::DH_G16_SHA512,
+    kex::DH_G15_SHA512,
+];
 const PROMPT_PAUSE: Duration = Duration::from_secs(24 * 60 * 60);
 const MIN_REMAINING: Duration = Duration::from_secs(5);
 const MAX_FAREWELL: usize = 300;
@@ -547,11 +555,10 @@ fn hop_config(
     options: &ConnectionOptions,
     known_hosts: &Path,
 ) -> Arc<client::Config> {
-    let mut config = client::Config {
-        inactivity_timeout: Some(INACTIVITY_TIMEOUT),
-        keepalive_interval: Some(options.keepalive().unwrap_or(DEFAULT_SSH_KEEPALIVE)),
-        ..client::Config::default()
-    };
+    let mut config = client::Config::default();
+    config.inactivity_timeout = Some(INACTIVITY_TIMEOUT);
+    config.keepalive_interval = Some(options.keepalive().unwrap_or(DEFAULT_SSH_KEEPALIVE));
+    config.preferred.kex.to_mut().extend(FALLBACK_KEY_EXCHANGES);
     // An unreadable file is reported by the key check of this hop.
     let known: Vec<Algorithm> = known_keys(hop.host, hop.port, known_hosts)
         .unwrap_or_default()
@@ -1121,14 +1128,17 @@ mod tests {
             .expect("generating the key failed")
     }
 
-    async fn server_with_keys(keys: Vec<russh::keys::PrivateKey>) -> u16 {
-        let config = Arc::new(russh::server::Config {
-            keys,
-            methods: russh::MethodSet::from(&[MethodKind::Password][..]),
-            auth_rejection_time: Duration::ZERO,
-            auth_rejection_time_initial: Some(Duration::ZERO),
-            ..russh::server::Config::default()
-        });
+    fn password_server(keys: Vec<russh::keys::PrivateKey>) -> russh::server::Config {
+        let mut config = russh::server::Config::default();
+        config.keys = keys;
+        config.methods = russh::MethodSet::from(&[MethodKind::Password][..]);
+        config.auth_rejection_time = Duration::ZERO;
+        config.auth_rejection_time_initial = Some(Duration::ZERO);
+        config
+    }
+
+    async fn serve(config: russh::server::Config) -> u16 {
+        let config = Arc::new(config);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("binding failed");
@@ -1148,7 +1158,16 @@ mod tests {
         name: &str,
         approver: Option<HostKeyApprover>,
     ) -> Result<()> {
-        let port = server_with_keys(server_keys).await;
+        let port = serve(password_server(server_keys)).await;
+        connect_to(port, key, name, approver).await.map(|_| ())
+    }
+
+    async fn connect_to(
+        port: u16,
+        key: &PublicKey,
+        name: &str,
+        approver: Option<HostKeyApprover>,
+    ) -> Result<SshLink> {
         let known_hosts = known_hosts(name);
         russh::keys::known_hosts::learn_known_hosts_path(TARGET, port, key, &known_hosts)
             .expect("learning the key failed");
@@ -1169,7 +1188,7 @@ mod tests {
             approver,
         )
         .await
-        .map(|_| ());
+        .map(|(_, link)| link);
         if let Some(directory) = known_hosts.parent() {
             std::fs::remove_dir_all(directory).expect("cleaning up failed");
         }
@@ -1222,6 +1241,52 @@ mod tests {
         assert_eq!(error.hop(), None);
         assert!(asked.lock().expect("poisoned").is_empty());
         assert_eq!(HostKeyTrust::for_error(&error, true), None);
+    }
+
+    // Protocol
+
+    #[tokio::test]
+    async fn servers_that_only_accept_a_large_group_are_reached() {
+        let key = server_key();
+        let mut config = password_server(vec![key.clone()]);
+        config.preferred.kex = Cow::Borrowed(&[kex::DH_G16_SHA512]);
+        let port = serve(config).await;
+        let result = connect_to(port, key.public_key(), "large-group", None).await;
+        assert_eq!(result.map(|_| ()), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn channels_opened_by_the_server_are_refused() {
+        let key = server_key();
+        let config = Arc::new(password_server(vec![key.clone()]));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binding failed");
+        let port = listener.local_addr().expect("no address").port();
+        let (signed_in, wait_for_sign_in) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accepting failed");
+            let session = russh::server::run_stream(config, stream, Accepting)
+                .await
+                .expect("the session failed");
+            let handle = session.handle();
+            tokio::spawn(session);
+            wait_for_sign_in.await.expect("the sign-in failed");
+            handle.channel_open_session().await.map(|_| ())
+        });
+        let link = connect_to(port, key.public_key(), "server-channel", None)
+            .await
+            .map_err(|error| error.to_string());
+        assert!(link.is_ok(), "{:?}", link.err());
+        signed_in.send(()).expect("the server stopped");
+        let opened = tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the client did not answer")
+            .expect("the server failed");
+        assert!(
+            matches!(opened, Err(russh::Error::ChannelOpenFailure(_))),
+            "{opened:?}"
+        );
     }
 
     // Closed connections
@@ -1309,13 +1374,7 @@ mod tests {
     ) -> (u16, HostKeyTrust, Arc<Mutex<Vec<String>>>) {
         let key = server_key();
         let trusted_fingerprint = fingerprint(key.public_key());
-        let config = Arc::new(russh::server::Config {
-            keys: vec![key],
-            methods: russh::MethodSet::from(&[MethodKind::Password][..]),
-            auth_rejection_time: Duration::ZERO,
-            auth_rejection_time_initial: Some(Duration::ZERO),
-            ..russh::server::Config::default()
-        });
+        let config = Arc::new(password_server(vec![key]));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("binding failed");
@@ -1468,12 +1527,11 @@ mod tests {
     async fn the_reason_of_a_closing_server_is_shown() {
         let key = server_key();
         let trusted_fingerprint = fingerprint(key.public_key());
-        let config = Arc::new(russh::server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::ZERO,
-            auth_rejection_time_initial: Some(Duration::ZERO),
-            ..russh::server::Config::default()
-        });
+        let mut config = russh::server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::ZERO;
+        config.auth_rejection_time_initial = Some(Duration::ZERO);
+        let config = Arc::new(config);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("binding failed");

@@ -163,7 +163,7 @@ Full details: [docs/privacy.md](https://github.com/TripleT3005/Hoplix/blob/main/
 
 ### Building
 
-Requires Rust 1.89 or newer.
+Requires Rust 1.90 or newer.
 On Debian or Ubuntu, install `pkg-config`, `libxkbcommon-dev` and `libwayland-dev` first.
 
 ```sh
@@ -344,7 +344,7 @@ Ausführlich: [docs/privacy.de.md](https://github.com/TripleT3005/Hoplix/blob/ma
 
 ### Bauen
 
-Benötigt Rust 1.89 oder neuer.
+Benötigt Rust 1.90 oder neuer.
 Unter Debian oder Ubuntu vorher `pkg-config`, `libxkbcommon-dev` und `libwayland-dev` installieren.
 
 ```sh

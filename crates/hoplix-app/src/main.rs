@@ -35,6 +35,7 @@ mod shortcuts;
 mod site_actions;
 mod site_exchange;
 mod site_form;
+mod system_theme;
 mod theme;
 mod title_bar;
 mod transfer_settings;
