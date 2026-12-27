@@ -17,6 +17,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - An SSH server (SFTP and jump host) could make Hoplix use more and more memory by opening channels that Hoplix had not asked for. Hoplix now refuses them (GHSA-m769-ww2m-fh88 in russh).
 - Hoplix now ends an SSH connection when the server presents a different key while the connection is running. Before, the key was only checked when connecting, and a later change went unnoticed (GHSA-2g9f-8rqf-xc75 in russh).
+- Linux: updated rustix to 1.1.7, which fixes three security advisories rated low.
 
 ### Deutsch
 
@@ -29,6 +30,7 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 - Ein SSH-Server (SFTP und Jump-Host) konnte den Speicherverbrauch von Hoplix immer weiter wachsen lassen, indem er Kanäle öffnete, die Hoplix nicht angefordert hatte. Hoplix lehnt sie jetzt ab (GHSA-m769-ww2m-fh88 in russh).
 - Hoplix beendet eine SSH-Verbindung jetzt, wenn der Server während der laufenden Verbindung einen anderen Schlüssel vorlegt. Bisher wurde der Schlüssel nur beim Verbinden geprüft, und ein späterer Wechsel blieb unbemerkt (GHSA-2g9f-8rqf-xc75 in russh).
+- Linux: rustix auf 1.1.7 aktualisiert; das behebt drei niedrig eingestufte Sicherheitsmeldungen.
 
 ## [0.8.1] - 2026-12-13
 
