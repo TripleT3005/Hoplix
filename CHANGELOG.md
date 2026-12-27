@@ -10,15 +10,25 @@ Alle wichtigen Änderungen an Hoplix, gegliedert nach Version im Stil von [Keep 
 
 #### Changed
 
-- Updated third-party components: russh 0.66.2, ssh-key 0.7.1, ssh-encoding 0.4.2, ssh-cipher 0.4.0, ml-kem 0.3.8, zbus 6.8.0, zlib-rs 0.6.10, swash 0.2.11 with skrifa 0.50.0 for drawing text. With russh 0.66.2, a compressed SSH connection (SFTP and jump host) ends with an error when the server ends the compressed data stream in the middle of the session; before, everything the server sent after that was lost without notice. ssh-key, ssh-encoding and ssh-cipher are now final releases instead of release candidates.
+- Updated third-party components: russh 0.67.1, ssh-key 0.7.1, ssh-encoding 0.4.3, ssh-cipher 0.4.0, ml-kem 0.3.8, quick-xml 0.43.0, tokio 1.55.0, zbus 6.9.0, zlib-rs 0.6.10, swash 0.2.11 with skrifa 0.50.0 for drawing text. With the new russh, a compressed SSH connection (SFTP and jump host) ends with an error when the server ends the compressed data stream in the middle of the session; before, everything the server sent after that was lost without notice. ssh-key, ssh-encoding and ssh-cipher are now final releases instead of release candidates.
 - On Linux, Hoplix now reads the system's light or dark mode from the desktop portal itself, through zbus 6. This drops mundy and zbus 5 with zvariant, zvariant_derive and zbus_names, which no longer receive updates.
+
+#### Security
+
+- An SSH server (SFTP and jump host) could make Hoplix use more and more memory by opening channels that Hoplix had not asked for. Hoplix now refuses them (GHSA-m769-ww2m-fh88 in russh).
+- Hoplix now ends an SSH connection when the server presents a different key while the connection is running. Before, the key was only checked when connecting, and a later change went unnoticed (GHSA-2g9f-8rqf-xc75 in russh).
 
 ### Deutsch
 
 #### Geändert
 
-- Fremdkomponenten aktualisiert: russh 0.66.2, ssh-key 0.7.1, ssh-encoding 0.4.2, ssh-cipher 0.4.0, ml-kem 0.3.8, zbus 6.8.0, zlib-rs 0.6.10, swash 0.2.11 mit skrifa 0.50.0 zum Zeichnen von Text. Mit russh 0.66.2 bricht eine komprimierte SSH-Verbindung (SFTP und Jump-Host) mit einem Fehler ab, wenn der Server den komprimierten Datenstrom mitten in der Sitzung beendet; bisher ging alles, was der Server danach sendete, unbemerkt verloren. ssh-key, ssh-encoding und ssh-cipher sind jetzt fertige Versionen statt Vorabversionen.
+- Fremdkomponenten aktualisiert: russh 0.67.1, ssh-key 0.7.1, ssh-encoding 0.4.3, ssh-cipher 0.4.0, ml-kem 0.3.8, quick-xml 0.43.0, tokio 1.55.0, zbus 6.9.0, zlib-rs 0.6.10, swash 0.2.11 mit skrifa 0.50.0 zum Zeichnen von Text. Mit dem neuen russh bricht eine komprimierte SSH-Verbindung (SFTP und Jump-Host) mit einem Fehler ab, wenn der Server den komprimierten Datenstrom mitten in der Sitzung beendet; bisher ging alles, was der Server danach sendete, unbemerkt verloren. ssh-key, ssh-encoding und ssh-cipher sind jetzt fertige Versionen statt Vorabversionen.
 - Unter Linux liest Hoplix den hellen oder dunklen Modus des Systems jetzt selbst über das Desktop-Portal, mit zbus 6. Dadurch entfallen mundy und zbus 5 mit zvariant, zvariant_derive und zbus_names, die keine Updates mehr bekommen.
+
+#### Sicherheit
+
+- Ein SSH-Server (SFTP und Jump-Host) konnte den Speicherverbrauch von Hoplix immer weiter wachsen lassen, indem er Kanäle öffnete, die Hoplix nicht angefordert hatte. Hoplix lehnt sie jetzt ab (GHSA-m769-ww2m-fh88 in russh).
+- Hoplix beendet eine SSH-Verbindung jetzt, wenn der Server während der laufenden Verbindung einen anderen Schlüssel vorlegt. Bisher wurde der Schlüssel nur beim Verbinden geprüft, und ein späterer Wechsel blieb unbemerkt (GHSA-2g9f-8rqf-xc75 in russh).
 
 ## [0.8.1] - 2026-12-13
 
